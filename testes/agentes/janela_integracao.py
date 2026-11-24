@@ -38,7 +38,7 @@ os.environ["PATH"] = f"{_bin}:{os.environ['PATH']}"
 sys.path.insert(0, str(RAIZ))
 import motor as M  # noqa: E402
 import app as A  # noqa: E402
-from gi.repository import GLib  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 FALSO = home / "agente_falso.py"
 FALSO.write_text('''import sys, time
@@ -555,8 +555,25 @@ class Teste:
                "voltar mostra a lista de agentes e solta a tela")
         w.detalhes.mostrar_bloco(None)
         w.btn_barra.set_active(True)
-        yield 0.2
+        w.btn_detalhes.set_active(True)
+        yield 0.3
         checar(w.split_barra.get_show_sidebar(), "painel de conversas abre pelo botão")
+        # os dois painéis abertos juntos não podem esconder nem empurrar Detalhes
+        # para fora da janela (regressão: o chat largo empurrava e a tela travava)
+        ok, area = w.detalhes.compute_bounds(w)
+        checar(area.size.width > 100 and area.origin.x + area.size.width <= w.get_width() + 2,
+               "com Conversas aberta, Detalhes fica visível dentro da janela")
+        largo = Gtk.Label(label="X" * 400)   # texto sem quebra, mais largo que a janela
+        w.box_mensagens.append(largo)
+        yield 0.4
+        ok, area = w.detalhes.compute_bounds(w)
+        checar(area.origin.x + area.size.width <= w.get_width() + 2,
+               "conteúdo largo não empurra o painel de Detalhes para fora")
+        largo.unparent()
+        w._ajustar_detalhes()
+        yield 0.5
+        checar(w.split_barra.get_show_sidebar() and w.split_detalhes.get_show_sidebar(),
+               "reavaliar os painéis mantém os dois abertos (sem laço/travamento)")
         # teste do bloco pensando: dentro dele só o último pensamento/ação
         ultimo = getattr(w, "ultimo_bloco", None)
         if ultimo is not None:
@@ -578,7 +595,6 @@ class Teste:
             if getattr(linha_img, "imagem", None) is not None:
                 checar(linha_img.imagem.get_child() is not None, "miniatura da imagem montada")
                 import atividade
-                from gi.repository import Gtk
                 visor = atividade._abrir_imagem(linha_img, captura)
                 yield 0.2
                 checar(isinstance(visor, Gtk.Window) and visor.get_visible(),

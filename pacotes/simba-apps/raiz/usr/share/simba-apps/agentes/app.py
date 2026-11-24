@@ -416,7 +416,11 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
 
         # Área Central de Mensagens: coluna central ergonômica para leitura agradável
         self.scroller = Gtk.ScrolledWindow()
-        self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Nunca deixar um conteúdo largo (texto sem quebra, comando longo) aumentar a
+        # largura mínima da conversa: isso empurrava o painel de Detalhes para fora da
+        # janela quando o painel de Conversas estava aberto. Na prática o texto quebra
+        # sozinho; a barra horizontal só aparece no caso extremo.
+        self.scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         self.scroller.set_vexpand(True)
         self.scroller.set_hexpand(True)
         self.scroller.add_css_class("chat-scroll")

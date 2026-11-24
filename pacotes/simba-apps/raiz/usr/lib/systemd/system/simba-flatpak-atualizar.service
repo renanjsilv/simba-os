@@ -1,4 +1,6 @@
 [Unit]
+# não gasta bateria: roda quando estiver na tomada (o timer tenta de novo depois)
+ConditionACPower=true
 Description=Simba OS: atualiza os apps da Loja (Flatpak)
 Wants=network-online.target
 After=network-online.target
@@ -9,3 +11,5 @@ ExecStart=/usr/bin/flatpak update --system -y --noninteractive
 ExecStartPost=/usr/bin/flatpak uninstall --system -y --noninteractive --unused
 Nice=10
 IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+CPUWeight=idle

@@ -18,6 +18,9 @@ if ! atrasados=$("$R/ferramentas/verificar-aur" --silencioso); then
   printf 'AVISO: receitas do AUR atrasadas — atualize e construa antes de publicar:\n%s\n' "$atrasados" >&2
 fi
 [[ -n ${PUBLICAR_SEM_CONSTRUIR:-} ]] || "$R/ferramentas/construir"
+# teste de ponta a ponta do Simba Remoto como pacote instalado (o defeito do DTLS com o OpenSSL
+# do sistema passou porque só o ambiente de desenvolvimento era testado). Falhou → não publica.
+"$R/ferramentas/testar-remoto" || { echo "ERRO: Simba Remoto reprovado no teste; nada foi publicado" >&2; exit 1; }
 if [[ ${1:-} == --direto ]]; then
   echo "ATENÇÃO: publicando direto no canal estável, sem passar pelo teste" >&2
   enviar_repo "$RELEASE_TAG" "$REPO_NOME" "$R/dist"

@@ -32,7 +32,7 @@ foot btop fastfetch flatpak bazaar mise rclone tesseract tesseract-data-eng webk
 gvfs-mtp gvfs-smb udiskie ffmpegthumbnailer xdg-terminal-exec
 
 # terminal
-git jq gum bat eza fd fzf ripgrep zoxide starship tmux neovim
+git jq gum bat eza fd fzf ripgrep zoxide starship  neovim
 wl-clipboard grim slurp wtype imagemagick inotify-tools socat plocate yay-bin
 
 # jogos: Steam (oficial, multilib) com os drivers 32 bits que ele pede (sem isso o pacman

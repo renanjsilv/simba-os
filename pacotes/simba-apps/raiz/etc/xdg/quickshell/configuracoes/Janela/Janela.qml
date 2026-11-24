@@ -30,6 +30,7 @@ Scope {
       { id: "notificacoes", titulo: I18n.t("Notificações"), glifo: Icones.bell },
       { id: "energia", titulo: I18n.t("Energia e bateria"), aba: I18n.t("Energia"), glifo: Icones.batteryHeart },
       { id: "restauracao", titulo: I18n.t("Restauração do sistema"), aba: I18n.t("Restauração"), glifo: Icones.backupRestore },
+      { id: "saude", titulo: I18n.t("Saúde do sistema"), aba: I18n.t("Saúde"), glifo: Icones.speedometer },
       { id: "sistema", titulo: I18n.t("Sobre o sistema"), aba: I18n.t("Sobre"), glifo: Icones.informationOutline } ] },
     { id: "g-dispositivos", titulo: I18n.t("Bluetooth e dispositivos"), glifo: Icones.devices, paginas: [
       { id: "bluetooth", titulo: I18n.t("Bluetooth"), glifo: Icones.bluetooth },

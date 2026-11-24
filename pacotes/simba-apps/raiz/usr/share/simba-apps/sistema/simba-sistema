@@ -6,6 +6,9 @@
 #   simba-sistema menu-restauracao                  mostra o menu de inicialização (com os pontos
 #                                                   de restauração) só na próxima vez que ligar
 #   simba-sistema menu-volta                        desfaz o anterior (roda sozinho no boot)
+#   simba-sistema limpar-cache                      cache do pacman: só a versão instalada
+#   simba-sistema limpar-registros                  registros do sistema (journal) até 200 MB
+#   simba-sistema reiniciar-servico <unit>          reinicia um serviço do sistema que falhou
 set -euo pipefail
 [ "$(id -u)" = 0 ] || exec pkexec "$(readlink -f "$0")" "$@"
 CONF=/boot/limine.conf
@@ -13,6 +16,12 @@ MARCA_BOOT=/boot/simba-menu-uma-vez       # guarda o timeout original (fica na E
 MARCA_VER=/var/lib/simba/menu-uma-vez     # cópia legível pelas Configurações
 mkdir -p /var/lib/simba
 case "${1:-}:${2:-}" in
+  limpar-cache:) paccache -rk1 >/dev/null; paccache -ruk0 >/dev/null ;;
+  limpar-registros:) journalctl --vacuum-size=200M >/dev/null 2>&1 ;;
+  reiniciar-servico:*)
+    [[ $2 =~ ^[A-Za-z0-9@._:-]+\.(service|socket|timer|mount)$ ]] || exit 2
+    systemctl reset-failed "$2" 2>/dev/null || true
+    systemctl restart "$2" ;;
   firewall:liga) ufw --force enable >/dev/null; systemctl enable ufw >/dev/null 2>&1 ;;
   firewall:desliga) ufw disable >/dev/null ;;
   pontos-automaticos:liga)

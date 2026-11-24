@@ -1,4 +1,6 @@
 [Unit]
+# não gasta bateria: roda quando estiver na tomada (o timer tenta de novo depois)
+ConditionACPower=true
 Description=Simba OS: atualiza WordCraft, GridCraft, DeckCraft e PdfCraft
 Wants=network-online.target
 After=network-online.target
@@ -8,3 +10,5 @@ Type=oneshot
 ExecStart=/usr/bin/simba-craft-atualizar
 Nice=10
 IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+CPUWeight=idle

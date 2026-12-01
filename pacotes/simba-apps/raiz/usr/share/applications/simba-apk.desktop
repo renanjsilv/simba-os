@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Install Android app
+Name[pt_BR]=Instalar app Android
+Comment=Install Android apps (.apk) like regular programs
+Comment[pt_BR]=Instala apps Android (.apk) como programas comuns do sistema
+Exec=simba-apk %f
+MimeType=application/vnd.android.package-archive;
+Icon=simba-android
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+NoDisplay=true

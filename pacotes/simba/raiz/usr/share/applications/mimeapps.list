@@ -53,4 +53,6 @@ application/x-msdownload=simba-exe.desktop
 application/x-wine-extension-exe=simba-exe.desktop
 application/x-msi=simba-exe.desktop
 application/x-bat=simba-exe.desktop
+application/vnd.android.package-archive=simba-apk.desktop
+x-scheme-handler/market=simba-play-link.desktop;
 

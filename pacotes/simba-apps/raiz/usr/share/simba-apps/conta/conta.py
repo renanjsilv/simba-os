@@ -252,6 +252,39 @@ def erro_temporario(msg):
 
 # Avisa da falha só se o backup estiver parado há esse tempo (erros temporários seguidos).
 AVISAR_FALHA_APOS = 3 * 3600
+# Drive cheio: repete o aviso no máximo a cada 12 horas.
+AVISAR_CHEIO_INTERVALO = 12 * 3600
+
+_SINAIS_DRIVE_CHEIO = ("storagequotaexceeded", "storage quota has been exceeded", "quotaexceeded",
+                       "insufficient storage", "insufficientfilepermissions-storage")
+
+
+def drive_cheio(msg):
+    """Se a falha foi por falta de espaço no Google Drive, devolve a explicação para o
+    usuário (com quanto está usado); senão, "". Confere a cota de verdade, porque o rclone
+    nem sempre repete o motivo na última linha de erro."""
+    m = str(msg).lower()
+    pelo_erro = any(k in m for k in _SINAIS_DRIVE_CHEIO)
+    try:
+        cota = obter_cota_drive(forcado=True)
+    except Exception:  # noqa: BLE001
+        cota = {}
+    total = int(cota.get("total") or 0)
+    ocupado = int(cota.get("used") or 0) + int(cota.get("other") or 0) + int(cota.get("trashed") or 0)
+    livre = cota.get("free")
+    pela_cota = bool(total) and ((livre is not None and int(livre) <= 64 << 20) or ocupado >= total)
+    if not (pelo_erro or pela_cota):
+        return ""
+    if total:
+        txt = _t("Seu Google Drive está sem espaço (%1 usados de %2). ", _mb(ocupado), _mb(total))
+    else:
+        txt = _t("Seu Google Drive está sem espaço. ")
+    if int(cota.get("trashed") or 0) >= 100 << 20:
+        txt += _t("Esvazie a lixeira do Drive (%1), apague arquivos ou aumente o armazenamento da conta Google; ",
+                  _mb(cota["trashed"]))
+    else:
+        txt += _t("Apague arquivos do Drive, do Gmail ou do Google Fotos, ou aumente o armazenamento da conta Google; ")
+    return txt + _t("o backup volta sozinho quando houver espaço.")
 
 
 def remoto_base():
@@ -2474,12 +2507,15 @@ def _sincronizar(a):
             p = subprocess.Popen([rclone_bin(), "sync", str(HOME), f"{dados}/home", "--files-from", str(arq_lista),
                                   "--delete-excluded", "--backup-dir", lixeira, *comuns],
                                  stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-            if Acompanhamento(_t("Enviando configurações"), "", HOME).acompanhar(p) != 0:
-                raise RuntimeError(_t("falha ao enviar os arquivos (veja a conexão)"))
+            acomp = Acompanhamento(_t("Enviando configurações"), "", HOME)
+            if acomp.acompanhar(p) != 0:
+                # leva junto o erro do rclone: sem ele, "Drive cheio" virava "sem conexão"
+                raise RuntimeError(_t("falha ao enviar os arquivos (veja a conexão)") + ": " + acomp.erro()[-300:])
             p = subprocess.Popen([rclone_bin(), "sync", str(EXTRA), f"{dados}/extra", *comuns],
                                  stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-            if Acompanhamento(_t("Enviando histórico e programas"), _t("Configurações")).acompanhar(p) != 0:
-                raise RuntimeError(_t("falha ao enviar histórico e lista de programas"))
+            acomp = Acompanhamento(_t("Enviando histórico e programas"), _t("Configurações"))
+            if acomp.acompanhar(p) != 0:
+                raise RuntimeError(_t("falha ao enviar histórico e lista de programas") + ": " + acomp.erro()[-300:])
             rc("rcat", f"{remoto_base()}/meta.json", entrada=json.dumps(meta, ensure_ascii=False, indent=2))
             limpar_lixeira(dados)
             publicar_ferramenta()
@@ -2503,7 +2539,11 @@ def _sincronizar(a):
                 parado_ha = time.time() - ultima.timestamp()
             except (ValueError, TypeError):
                 parado_ha = AVISAR_FALHA_APOS
-            if temporario:
+            cheio = drive_cheio(msg)
+            if cheio:
+                temporario = False
+                legivel = cheio
+            elif temporario:
                 legivel = _t("O Google Drive limitou o acesso por alguns minutos; o backup tenta de novo sozinho.") \
                     if ("ratelimit" in msg.lower() or "rate_limit" in msg.lower() or "quota" in msg.lower()) \
                     else _t("Sem conexão com o Google Drive agora; o backup tenta de novo sozinho.")
@@ -2511,7 +2551,14 @@ def _sincronizar(a):
                 legivel = msg[-300:]
             salvar_estado(resultado="erro", erro=legivel, progresso="", falhas_seguidas=falhas)
             # Erro temporário (limite do Google, rede): só avisa se o backup está parado há horas.
-            if not temporario or parado_ha >= AVISAR_FALHA_APOS or not a.silencioso:
+            if cheio:
+                # Drive cheio não passa sozinho, mas avisar a cada 5 min (a cada rodada do
+                # timer) só incomoda: um aviso a cada AVISAR_CHEIO_INTERVALO basta.
+                ultimo_aviso = float(estado().get("aviso_drive_cheio") or 0)
+                if not a.silencioso or time.time() - ultimo_aviso >= AVISAR_CHEIO_INTERVALO:
+                    salvar_estado(aviso_drive_cheio=time.time())
+                    avisar(_t("Google Drive cheio: backup parado"), legivel, True)
+            elif not temporario or parado_ha >= AVISAR_FALHA_APOS or not a.silencioso:
                 avisar(_t("Falha no backup"), legivel[-200:], True)
             print(msg[-800:], file=sys.stderr)
             return 0 if (temporario and a.silencioso) else 1

@@ -43,6 +43,8 @@ class CBarra : public IHyprWindowDecoration {
         BOTAO_MIN    = 0,
         BOTAO_MAX,
         BOTAO_FECHAR,
+        BOTAO_GIRAR, // só apps Android (Waydroid): em pé ↔ deitado
+        BOTAO_VOLTAR, // só apps Android: tecla Voltar (o Android não tem barra de navegação)
     };
 
     PHLWINDOWREF         m_janela;
@@ -63,7 +65,7 @@ class CBarra : public IHyprWindowDecoration {
         uint32_t             cor    = 0;
         bool                 restaurar = false;
     };
-    std::array<SIcone, 3> m_icones;
+    std::array<SIcone, 5> m_icones;
 
     eBotao                m_sobre       = BOTAO_NENHUM; // mouse em cima
     eBotao                m_apertado    = BOTAO_NENHUM; // botão pressionado (ação ao soltar)

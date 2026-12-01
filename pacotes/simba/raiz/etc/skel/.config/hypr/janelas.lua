@@ -108,7 +108,42 @@ local function janela(addr)
   return hl.get_active_window()
 end
 
+-- Apps Android (Waydroid, modo emulador): a janela tem de ter SEMPRE o tamanho exato da tela
+-- do Android (1 px diferente e o Android cai na troca de app), e fechar pelo Hyprland derruba o
+-- Android ao abrir o próximo app. Por isso ficam fora do layout e maximizar/girar/fechar vão
+-- para o simba-android-janelas (/usr/share/simba-apps/apk/janelas.py).
+local function android(w)
+  -- "Waydroid" = interface completa do Android (seletor "abrir com", telas de sistema): mesma regra
+  return w and type(w.class) == "string" and (w.class:match("^waydroid%.") ~= nil or w.class == "Waydroid")
+end
+local function android_cmd(w, arg)
+  local cmd = "python3 -I /usr/share/simba-apps/apk/janelas.py " .. arg
+  if arg == "fechar" then cmd = cmd .. " " .. (w.class == "Waydroid" and "Waydroid" or w.class:sub(10)) end
+  return hl.dsp.exec_cmd(cmd)
+end
+
+-- Tamanho com que toda janela Android NASCE: o mesmo das abertas (o Waydroid ajusta a tela do
+-- Android à janela nova antes de fotografar a anterior; tamanhos diferentes = Android cai).
+-- O simba-android-janelas grava o tamanho atual e chama janelas.android_tamanho(l, a).
+local ANDROID_TAM = (os.getenv("HOME") or "") .. "/.local/state/simba-android/tamanho"
+function janelas.android_tamanho(l, a)
+  l, a = tonumber(l), tonumber(a)
+  if l and a and l > 0 and a > 0 then
+    hl.window_rule({ match = { class = "^(waydroid\\..*|Waydroid)$" }, size = { l, a } })
+  end
+  return hl.dsp.no_op()
+end
+do
+  local f = io.open(ANDROID_TAM, "r")
+  if f then
+    local l, a = f:read("*n", "*n")
+    f:close()
+    janelas.android_tamanho(l, a)
+  end
+end
+
 local function no_layout(w)
+  if android(w) then return false end
   return w and w.workspace and not w.workspace.special and w.workspace.tiled_layout == LAYOUT
 end
 
@@ -268,6 +303,7 @@ end
 -- ── ações ───────────────────────────────────────────────────────────────────
 function janelas.encaixar(addr, texto, n)
   local w = janela(addr)
+  if android(w) then return hl.dsp.no_op() end
   local zonas = zonas_de(texto)
   n = tonumber(n) or 1
   if not no_layout(w) or not zonas[n] then return hl.dsp.no_op() end
@@ -318,6 +354,7 @@ end
 
 function janelas.lado(addr, lado)
   local w = janela(addr)
+  if android(w) then return hl.dsp.no_op() end
   -- Já encaixada nesse lado e há outro monitor para lá: vai para ele, encaixada
   -- no lado de entrada (Super+→ duas vezes leva o app para a tela da direita).
   local e = w and estado[w.address]
@@ -342,6 +379,7 @@ end
 
 function janelas.maximizar(addr)
   local w = janela(addr)
+  if android(w) then return android_cmd(w, "maximizar") end
   if not no_layout(w) then return hl.dsp.no_op() end
   lembrar_solta(w)
   estado[w.address] = { modo = "max" }
@@ -357,6 +395,7 @@ end
 function janelas.alternar(addr)
   local w = janela(addr)
   if not w then return hl.dsp.no_op() end
+  if android(w) then return android_cmd(w, "maximizar") end
   -- Fora do layout janelas (área com outro layout): maximizar do Hyprland.
   if not no_layout(w) then return hl.dsp.window.fullscreen({ mode = "maximized", window = sel(w) }) end
   -- solta do tamanho da tela (maximizar não mudaria nada): restaura para 70% no centro
@@ -379,6 +418,14 @@ function janelas.alternar(addr)
   hl.dispatch(hl.dsp.focus({ window = sel(w) }))
   gravar()
   return hl.dsp.no_op()
+end
+
+-- Super+W: apps Android fecham pelo próprio Android (ver android()).
+function janelas.fechar(addr)
+  local w = janela(addr)
+  if not w then return hl.dsp.no_op() end
+  if android(w) then return android_cmd(w, "fechar") end
+  return hl.dsp.window.close({ window = sel(w) })
 end
 
 function janelas.minimizar(addr)
@@ -487,7 +534,11 @@ pedido_real = function(addr, acao, extra)
   local w = janela(addr)
   if not w then return hl.dsp.no_op() end
   if acao == "minimizar" then return janelas.minimizar(w.address) end
-  if acao == "fechar" then return hl.dsp.window.close({ window = sel(w) }) end
+  if acao == "fechar" then
+    if android(w) then return android_cmd(w, "fechar") end
+    return hl.dsp.window.close({ window = sel(w) })
+  end
+  if acao == "girar" and android(w) then return android_cmd(w, "girar") end
   if acao == "alternar" then return janelas.alternar(w.address) end
   if acao == "restaurar" then return janelas.restaurar(w.address) end
   if acao == "maximizar" then
@@ -560,8 +611,21 @@ local function ajustar_todas()
   gravar()
 end
 
+-- Loja instalando pela Google Play (apk/play.py cria o arquivo): a janela do Android trabalha
+-- escondida desde o primeiro quadro, sem piscar na tela
+local PLAY_OCULTO = (os.getenv("HOME") or "") .. "/.local/state/simba-android/play-oculto"
+local function play_oculto()
+  local f = io.open(PLAY_OCULTO, "r")
+  if f then f:close() return true end
+  return false
+end
+
 hl.on("window.open", function(w)
   if not w or not w.address then return end
+  if w.class == "Waydroid" and play_oculto() then
+    hl.dispatch(hl.dsp.window.move({ workspace = "special:simba-android", follow = false, window = "address:" .. w.address }))
+    return
+  end
   estado[w.address], solta[w.address], colocada[w.address] = nil, nil, nil
   informados[w.address] = nil
   protegido(function()

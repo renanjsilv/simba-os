@@ -1,0 +1,67 @@
+#!/bin/bash
+
+# simba:summary=Abre a página de login de redes com portal cativo (Wi-Fi de visitantes).
+# simba:args=[--abrir]
+#
+# Fica ouvindo a conectividade do NetworkManager. Quando ela vira PORTAL (a rede
+# pede login no navegador), avisa e abre o navegador numa página HTTP simples, que
+# o portal intercepta e redireciona para o login. Uma vez por conexão: se fechar a
+# página, a notificação continua lá; `simba-portal-cativo --abrir` abre de novo.
+# O DNS durante o portal é tratado pelo dispatcher 90-simba-portal-dns.
+
+export LC_ALL=C
+
+# Endereço HTTP (sem HTTPS: o portal precisa conseguir interceptar).
+URL="http://ping.archlinux.org/nm-check.txt"
+
+NM_DEST=org.freedesktop.NetworkManager
+NM_PATH=/org/freedesktop/NetworkManager
+
+conectividade() {
+  busctl get-property "$NM_DEST" "$NM_PATH" "$NM_DEST" Connectivity 2>/dev/null | awk '{print $2}'
+}
+
+conexao_principal() {
+  busctl get-property "$NM_DEST" "$NM_PATH" "$NM_DEST" PrimaryConnection 2>/dev/null | awk '{print $2}'
+}
+
+abrir() {
+  if command -v simba-launch-browser >/dev/null; then
+    simba-launch-browser "$URL" >/dev/null 2>&1 &
+  else
+    xdg-open "$URL" >/dev/null 2>&1 &
+  fi
+}
+
+if [[ ${1:-} == --abrir ]]; then
+  abrir
+  exit 0
+fi
+
+ja_aberto=""
+
+verificar() {
+  local estado conexao
+  estado=$(conectividade)
+  conexao=$(conexao_principal)
+  case "$estado" in
+    2) # NM_CONNECTIVITY_PORTAL
+      [[ $conexao == "$ja_aberto" ]] && return
+      ja_aberto=$conexao
+      notify-send -a "Rede" -i network-wireless \
+        "Esta rede pede login" \
+        "Abrindo a página de acesso no navegador. Se não abrir, rode simba-portal-cativo --abrir." \
+        >/dev/null 2>&1 &
+      abrir
+      ;;
+    4) # NM_CONNECTIVITY_FULL: a próxima rede com portal abre de novo
+      ja_aberto=""
+      ;;
+  esac
+}
+
+verificar
+gdbus monitor --system --dest "$NM_DEST" --object-path "$NM_PATH" 2>/dev/null |
+  while IFS= read -r linha; do
+    [[ $linha == *"'Connectivity'"* ]] && verificar
+  done

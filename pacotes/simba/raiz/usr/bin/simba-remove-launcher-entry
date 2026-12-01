@@ -67,6 +67,11 @@ desktop_name="${desktop_file##*/}"
 desktop_name="${desktop_name%.desktop}"
 exec_line="$(sed -n 's/^Exec=//p' "$desktop_file" | head -1)"
 
+# app Android (Waydroid): desinstala dentro do Android, não só o atalho
+if [[ $exec_line =~ ^(waydroid\ app\ launch|simba-android-abrir)\ ([A-Za-z0-9._]+) ]]; then
+  exec simba-apk remover "${BASH_REMATCH[2]}" "${entry_name:-$desktop_name}"
+fi
+
 if [[ $exec_line =~ simba-launch-webapp|simba-webapp-handler ]]; then
   SIMBA_REMOVE_NOTIFY=false simba-webapp-remove "$desktop_name"
   exit 0

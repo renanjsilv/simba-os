@@ -1,0 +1,17 @@
+[Unit]
+Description=Apps Android em janela de celular (modo emulador): escala, teclado e tamanho exato da janela
+# Só com o Android (Waydroid) instalado. Escuta o Hyprland; parado não gasta nada.
+ConditionPathExists=/usr/bin/waydroid
+ConditionPathExists=/usr/bin/adb
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/share/simba-apps/apk/janelas.py
+Restart=on-failure
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=graphical-session.target

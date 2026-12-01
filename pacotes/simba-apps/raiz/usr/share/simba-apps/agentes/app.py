@@ -2131,6 +2131,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         return None if aid in (None, "auto") else aid
 
     def _iniciar_execucao(self, pedido, agente_forcado=None, arq_passagem=None):
+        pedido_original = pedido
         cid = self._garantir_id_conversa()
         cfg = M.ler_config(verificar=False)
         seguro = bool(cfg.get("seguro"))
@@ -2265,6 +2266,8 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
             "ativo_card": getattr(self, "ativo_card", None),
             "ativo_modelo": getattr(self, "ativo_modelo", None),
             "fila": self.fila,
+            "pedido_original": pedido_original,
+            "passagem": arq_passagem,
             "finalizado": False,
             "ultimo_sinal": time.monotonic(),
             "vigia_cfg": cfg,
@@ -2498,6 +2501,8 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         if self.conversa_id == cid:
             self.proc = None
         agente = (info.get("agente") if info else self.agente_atual)
+        if self._modelo_saiu(agente, parser, tela, info, cid):
+            return False
         if cfg.get("trocaAutomatica", True) and self._limite_atingido(parser, rc):
             if self.conversa_id == cid:
                 self._executar_troca_transparente(agente, cfg, tela, parser)
@@ -2520,6 +2525,49 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         if self.conversa_id == cid:
             self._proximo_da_fila()
         return False
+
+    def _modelo_saiu(self, agente, parser, tela, info, cid):
+        """A ferramenta recusou o modelo escolhido (ele saiu dela: as IAs base mudam). Consulta a
+        lista atual da própria ferramenta, troca pelo modelo mais parecido, avisa e manda o mesmo
+        pedido de novo — uma vez por pedido. True se assumiu o fim desta execução."""
+        if parser.has_text or not info or info.get("modelo_refeito") or not agente:
+            return False
+        texto = (parser.erro or "") + "\n" + "\n".join(M.tela_limpa(tela)[-30:])
+        if not M.MODELO_INVALIDO.search(texto):
+            return False
+        antigo = M.modelo_escolhido(agente, M.ler_config(verificar=False))
+        if not antigo:
+            return False
+        nome = M.AGENTES.get(agente, {}).get("nome", agente)
+        pedido = info.get("pedido_original")
+        msg = "⚠ " + _t("O modelo %1 não existe mais no %2. Procurando o modelo atual…", antigo, nome)
+        info["ativo_texto"] = msg
+        if self.conversa_id == cid:
+            self.ativo_texto = msg
+        self._finalizar_resposta(info=info)
+
+        def consultar():
+            try:
+                return M.validar_modelo(agente, consultar=True)
+            except Exception:  # noqa: BLE001
+                return antigo
+
+        def pronto(novo):
+            if self.conversa_id != cid or self.proc is not None:
+                return False   # a pessoa mudou de conversa ou já mandou outra coisa
+            if novo and novo != antigo and pedido:
+                self._adicionar_sistema(_t("%1 agora usa o modelo %2. Enviando de novo…", nome,
+                                           M.rotulo_modelo(agente, novo)))
+                self._iniciar_execucao(pedido, agente_forcado=agente)
+                ex = self.execucoes.get(cid)
+                if ex:
+                    ex["modelo_refeito"] = True
+            else:
+                self._adicionar_sistema(_t("Não encontrei outro modelo do %1. Escolha um nas Configurações.", nome))
+                self._proximo_da_fila()
+            return False
+        threading.Thread(target=lambda: GLib.idle_add(pronto, consultar()), daemon=True).start()
+        return True
 
     def _meta_recebida(self, agente, meta, info=None):
         if info is None and self.conversa_id:
@@ -2600,11 +2648,16 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
                 if voltas.get(k):
                     d += f" · {_t('zera em')} {_falta(voltas[k] - agora)}"
                 dicas.append(d)
-        # o anel mostra a janela mais apertada
-        maior = max(janelas.values())
-        chave = max(janelas, key=janelas.get)
+        # o anel mostra a sessão de 5 h (o que a pessoa acompanha no dia a dia); a semana
+        # só toma o lugar quando acabou, porque aí é ela que está bloqueando
+        if "5h" in janelas and not ("7d" in janelas and janelas["7d"] >= 1.0):
+            chave = "5h"
+        else:
+            chave = max(janelas, key=janelas.get)
+        maior = janelas[chave]
         self.anel_uso.definir(maior)
-        texto = f"{round(maior * 100)}% {_t('usado')}"
+        rotulos = {"5h": _t("5 h"), "7d": _t("semana")}
+        texto = f"{rotulos.get(chave, chave)}: {round(maior * 100)}% {_t('usado')}"
         if voltas.get(chave) and maior >= 0.5:
             texto += f" · {_t('zera em')} {_falta(voltas[chave] - agora)}"
         self.lbl_uso_pct.set_label(texto)
@@ -3489,6 +3542,9 @@ class App(Adw.Application):
         estilo.aplicar_destaque(Gdk.Display.get_default())
         marcas.registrar()
         threading.Thread(target=anexos.limpar_antigos, daemon=True).start()
+        # listas de modelos das ferramentas (agy models, opencode models...) renovadas a cada 24 h;
+        # um modelo escolhido que saiu da ferramenta é trocado pelo mais parecido da lista nova
+        threading.Thread(target=_renovar_modelos, daemon=True).start()
         _vigiar_interface()
 
     def do_activate(self):
@@ -3499,6 +3555,14 @@ class App(Adw.Application):
         # O chat abre sempre maximizado: ocupa a área útil da tela, mas mantém a
         # barra de tarefas visível (tela cheia de verdade esconderia a barra).
         win.maximize()
+
+
+def _renovar_modelos():
+    try:
+        for a, (de, para) in M.atualizar_modelos_vencidos().items():
+            print(f"agentes: {a}: modelo {de} saiu; agora {para}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        print(f"agentes: renovar modelos: {e}", file=sys.stderr)
 
 
 def main():

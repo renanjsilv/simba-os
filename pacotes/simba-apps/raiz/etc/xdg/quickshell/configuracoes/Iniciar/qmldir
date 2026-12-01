@@ -2,6 +2,7 @@ module qs.Iniciar
 Iniciar 1.0 Iniciar.qml
 Icone 1.0 Icone.qml
 Bloco 1.0 Bloco.qml
+OrdemFixados 1.0 OrdemFixados.qml
 LinhaApp 1.0 LinhaApp.qml
 CampoBusca 1.0 CampoBusca.qml
 Resultados 1.0 Resultados.qml

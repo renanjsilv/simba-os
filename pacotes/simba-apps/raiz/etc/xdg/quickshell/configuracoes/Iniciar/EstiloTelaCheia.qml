@@ -34,9 +34,11 @@ Item {
       Texto { text: I18n.t("Fixado"); font.pixelSize: Tema.tTitulo; font.weight: Font.DemiBold; visible: e.menu.fixados.length > 0 }
       Grid {
         columns: e.colunas
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 160; easing.type: Easing.OutCubic } }
+        OrdemFixados { id: ordemFix; menu: e.menu }
         Repeater {
-          model: e.menu.fixados
-          delegate: Bloco { required property string modelData; menu: e.menu; entrada: e.menu.app(modelData); width: e.celula; height: 118; icone: 56 }
+          model: ordemFix.modelo
+          delegate: Bloco { required property string idApp; required property int index; menu: e.menu; entrada: e.menu.app(idApp); ordem: ordemFix; indice: index; width: e.celula; height: 118; icone: 56 }
         }
       }
       Item { width: 1; height: 12 }

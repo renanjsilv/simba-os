@@ -6,10 +6,15 @@
 # quem desligar depois não é religado.
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
 }
 
 post_upgrade() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  # 1.1.9-63: abre a página de login de Wi-Fi com portal cativo (visitantes, hotéis).
+  if (( $(vercmp "$2" 1.1.9-63) < 0 )); then
+    systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
+  fi
   if (( $(vercmp "$2" 1.1.9-26) < 0 )); then
     systemctl enable fstrim.timer paccache.timer >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then

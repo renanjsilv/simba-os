@@ -264,6 +264,18 @@ def descrever(p, com_tamanho=True):
                 item["icones"] = [d["icone"]] + item["icones"]
     if item["mime"].startswith("image/") and item["tamanho"] < 40 * 1024 * 1024:
         item["imagem"] = p
+    elif item["mime"] == "application/vnd.android.package-archive":
+        # APK aparece com o ícone do próprio app (lido do arquivo, sem instalar)
+        try:
+            import sys as _s
+            if "/usr/share/simba-apps/apk" not in _s.path:
+                _s.path.insert(0, "/usr/share/simba-apps/apk")
+            import apk_info
+            mini = apk_info.miniatura(p)
+            if mini:
+                item["icones"] = [mini] + item["icones"]
+        except Exception:
+            pass
     if not pasta:
         item["icones"] += ["text-x-generic", "application-x-executable"]
     return item
@@ -271,7 +283,7 @@ def descrever(p, com_tamanho=True):
 
 for _ext, _tipo in ((".log", "text/x-log"), (".md", "text/markdown"), (".lua", "text/x-lua"), (".qml", "text/x-qml"),
                    (".toml", "text/x-toml"), (".jsonc", "application/json"), (".conf", "text/plain"), (".sh", "application/x-shellscript"),
-                   (".AppImage", "application/vnd.appimage"), (".iso", "application/x-cd-image"), (".webp", "image/webp")):
+                   (".AppImage", "application/vnd.appimage"), (".apk", "application/vnd.android.package-archive"), (".iso", "application/x-cd-image"), (".webp", "image/webp")):
     mimetypes.add_type(_tipo, _ext)
 
 CACHE = os.path.expanduser("~/.cache/configuracoes/icones.json")

@@ -84,6 +84,23 @@ o.window("com.simba.BoasVindas", { center = true })
 o.window("com.simba.BoasVindas", { tag = "-default-opacity" })
 o.window("com.simba.BoasVindas", { opacity = "1 1" })
 
+-- Instalador de apps Android (simba-apk, duplo clique num .apk): flutuante, centralizado, opaco
+o.window("com.simba.InstaladorApk", { float = true })
+o.window("com.simba.InstaladorApk", { center = true })
+o.window("com.simba.InstaladorApk", { size = { 560, 620 } })
+o.window("com.simba.InstaladorApk", { tag = "-default-opacity" })
+o.window("com.simba.InstaladorApk", { opacity = "1 1" })
+
+-- Apps Android (Waydroid, modo janela única): janela flutuante opaca do tamanho do app, como um
+-- emulador — sem desfoque/transparência. O tamanho certo (celular em pé ou deitado) vem do
+-- simba-android-janelas; o Android acompanha o tamanho da janela.
+o.window("waydroid\\..*", { float = true, center = true })
+o.window("^Waydroid$", { float = true, center = true })
+o.window("waydroid\\..*", { tag = "-default-opacity" })
+o.window("^Waydroid$", { tag = "-default-opacity" })
+o.window("waydroid\\..*", { opacity = "1 1", no_blur = true })
+o.window("^Waydroid$", { opacity = "1 1", no_blur = true })
+
 -- Agentes de IA do Simba: abre sempre maximizado (ocupa a área útil, barra de tarefas visível).
 o.window("com.simba.Agentes", { tile = true, tag = "-default-opacity", opacity = "1 1" })
 
@@ -116,6 +133,10 @@ o.window("com.simba.Explorador", { opacity = "1 1" })
 -- Gerar ISO (~/.local/share/gerar-iso/app.py): opaco
 o.window("com.simba.GerarIso", { tag = "-default-opacity" })
 o.window("com.simba.GerarIso", { opacity = "1 1" })
+
+-- Loja (/usr/share/simba-apps/loja/app.py): janela normal (mesma opacidade dos outros
+-- apps), sem o desfoque do compositor atrás dela — o fundo colorido é do próprio app
+o.window("com.simba.Loja", { no_blur = true })
 
 -- Calculadora (substituta do Omacalc) flutuante, como era a do Simba
 o.window("org.gnome.Calculator", { float = true })

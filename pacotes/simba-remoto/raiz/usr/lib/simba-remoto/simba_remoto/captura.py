@@ -17,7 +17,7 @@ import numpy as np  # noqa: E402
 log = logging.getLogger("simba-remoto.captura")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "simba-remoto"
 TOKEN = CONFIG / "token-tela"
-LARGURA_MAX = 1920   # resolução nativa até Full HD (texto nítido)
+LARGURA_MAX = 1280   # 720p: texto legível e bem mais leve em Wi-Fi 2.4GHz
 
 Gst.init(None)
 
@@ -127,7 +127,8 @@ class Captura:
             alt = int(round(h_px * larg / w_px / 4)) * 4      # I420 sem padding precisa de altura múltipla de 4
             self.largura, self.altura = larg, alt
             desc = (f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=250 always-copy=true ! "
-                    f"videoconvert n-threads=2 ! videoscale ! video/x-raw,format=I420,width={larg},height={alt} ! "
+                    f"videorate ! video/x-raw,framerate=30/1 ! "
+                    f"videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420,width={larg},height={alt} ! "
                     f"appsink name=saida emit-signals=true max-buffers=1 drop=true sync=false")
             self.pipeline = Gst.parse_launch(desc)
             self.pipeline.get_by_name("saida").connect("new-sample", self._amostra)

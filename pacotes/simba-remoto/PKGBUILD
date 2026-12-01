@@ -1,7 +1,7 @@
 # Simba OS — Simba Remoto: acesso remoto P2P sem servidor (DHT BEP 44 + WebRTC)
 pkgname=simba-remoto
-pkgver=1.8.0
-pkgrel=3
+pkgver=1.9.0
+pkgrel=1
 pkgdesc="Simba OS: acesso remoto P2P sem servidor (cliente e servidor)"
 arch=('x86_64')
 url="https://github.com/SIMBA_GH_USER/simba-os"

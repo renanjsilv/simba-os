@@ -148,8 +148,11 @@ Item {
     MouseArea {
       anchors.fill: parent
       hoverEnabled: true
-      acceptedButtons: Qt.LeftButton | Qt.RightButton
-      onClicked: { root.menuEnergia = false; root.levantar() }
+      acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+      // Levanta no APERTO (como o Windows), não no clique completo: o clique exige apertar e
+      // soltar aqui, e às vezes o aperto não chega inteiro (o primeiro, com a tela apagada,
+      // só a acorda) — aí o clique não acontecia e só o Enter funcionava.
+      onPressed: { root.menuEnergia = false; root.levantar() }
       onPositionChanged: { root.wakeRequested(); if (root.mostrarLogin) ocioso.restart() }
       onWheel: function(w) { root.levantar() }
     }

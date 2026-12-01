@@ -106,7 +106,8 @@ Panel {
     WifiAuthTimeout: ConnectionFailReason.WifiAuthTimeout,
     WifiNetworkLost: ConnectionFailReason.WifiNetworkLost,
     WifiClientDisconnected: ConnectionFailReason.WifiClientDisconnected,
-    WifiClientFailed: ConnectionFailReason.WifiClientFailed
+    WifiClientFailed: ConnectionFailReason.WifiClientFailed,
+    Unknown: ConnectionFailReason.Unknown
   })
 
   // True while any wifi action is mid-flight. Rows
@@ -934,16 +935,22 @@ Panel {
 
   Timer {
     id: actionTimeout
-    // Must outlast NetworkManager's 25s supplicant timeout: a wrong saved
-    // PSK fails with WifiAuthTimeout at ~25s, and that failure has to land
-    // while the action is still tracked to show "Wrong password" and reopen
-    // the passphrase prompt.
-    interval: 30000
+    // Must outlast NetworkManager's timeouts so the real failure lands while the
+    // action is still tracked: a wrong WPA2 PSK fails with WifiAuthTimeout at
+    // ~25s, a wrong WPA3 (SAE) password only at ~45s ("association took too
+    // long"), and an open network whose DHCP never answers also at 45s.
+    interval: 50000
     repeat: false
     onTriggered: {
       if (!root.actionKind) return
       var reason
-      if (root.actionKind === "connect") reason = "Timed out connecting"
+      var reprompt = ""
+      if (root.actionKind === "connect") {
+        var net = root.networkForSsid(root.actionSsid)
+        var secure = !!net && root.requiresCredentials(net.security)
+        reason = secure ? "The router did not accept it — check the password" : "The network did not hand out an IP address"
+        if (secure) reprompt = root.actionSsid
+      }
       else if (root.actionKind === "disconnect") reason = "Timed out disconnecting"
       else reason = "Timed out forgetting"
       root.failureSsid = root.actionSsid
@@ -951,6 +958,7 @@ Panel {
       root.actionSsid = ""
       root.actionKind = ""
       root.refresh()
+      if (reprompt) root.openPasswordPrompt(reprompt)
     }
   }
 

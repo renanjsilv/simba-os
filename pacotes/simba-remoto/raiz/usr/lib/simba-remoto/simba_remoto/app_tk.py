@@ -15,7 +15,7 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.8"
+VERSAO = "1.9"
 
 
 def _recurso(nome):

@@ -1,4 +1,5 @@
 #include "barra.hpp"
+#include <cmath>
 
 #include <linux/input-event-codes.h>
 
@@ -143,8 +144,13 @@ Vector2D CBarra::cursorRelativo() {
 }
 
 // Botões visíveis, da direita para a esquerda: fechar, maximizar, minimizar. Diálogos só
-// têm fechar; janela de tamanho fixo não maximiza.
+// têm fechar; janela de tamanho fixo não maximiza. Apps Android (Waydroid) ganham também o
+// botão de girar (em pé ↔ deitado), à esquerda do minimizar, e o de voltar (tecla Voltar do
+// Android: as barras do Android ficam escondidas para aparecer só o app), o mais à esquerda.
 static std::vector<int> botoesDe(PHLWINDOW w) {
+    const auto CLASSE = hc::classe(w);
+    if (CLASSE.starts_with("waydroid.") || CLASSE == "Waydroid")
+        return {2, 1, 0, 3, 4};
     bool dialogo = false, fixa = false;
     if (hc::toplevel(w)) {
         const auto TL = hc::toplevel(w);
@@ -236,7 +242,7 @@ void CBarra::aoBotao(Event::SCallbackInfo& info, IPointer::SButtonEvent e) {
             m_apertado   = BOTAO_NENHUM;
             damageEntire();
             if (botaoEm(cursorRelativo()) == B) {
-                const auto ACAO = B == BOTAO_MIN ? "minimizar" : B == BOTAO_MAX ? "alternar" : "fechar";
+                const auto ACAO = B == BOTAO_MIN ? "minimizar" : B == BOTAO_MAX ? "alternar" : B == BOTAO_GIRAR ? "girar" : B == BOTAO_VOLTAR ? "voltar" : "fechar";
                 if (m_avisouSnap)
                     avisarSnap(false);
                 m_sobre = BOTAO_NENHUM; // a janela muda de lugar; o hover volta no próximo movimento
@@ -409,6 +415,35 @@ SP<Render::ITexture> CBarra::icone(eBotao b, float escala, const CHyprColor& cor
                 cairo_line_to(CR, X0 + L - D, Y0 + L - D - O);
                 cairo_stroke(CR);
             }
+            break;
+        }
+        case BOTAO_GIRAR: {
+            // celular deitando: retângulo em pé + seta curva de 90°
+            cairo_set_line_cap(CR, CAIRO_LINE_CAP_ROUND);
+            const double R = L * 0.42, CX = X0 + L * 0.5, CY = Y0 + L * 0.5;
+            cairo_arc(CR, CX, CY, R, -2.6, 1.0);
+            cairo_stroke(CR);
+            // ponta da seta no fim do arco (ângulo 1.0 rad), apontando no sentido horário
+            const double AX = CX + R * std::cos(1.0), AY = CY + R * std::sin(1.0), P = L * 0.28;
+            cairo_move_to(CR, AX - P, AY - P * 0.15);
+            cairo_line_to(CR, AX, AY);
+            cairo_line_to(CR, AX + P * 0.1, AY - P);
+            cairo_stroke(CR);
+            cairo_rectangle(CR, CX - L * 0.13 + O, CY - L * 0.2 + O, L * 0.26, L * 0.4);
+            cairo_stroke(CR);
+            break;
+        }
+        case BOTAO_VOLTAR: {
+            // seta para a esquerda
+            cairo_set_line_cap(CR, CAIRO_LINE_CAP_ROUND);
+            cairo_set_line_join(CR, CAIRO_LINE_JOIN_ROUND);
+            const double CY = std::floor(Y0 + L / 2.0) + O;
+            cairo_move_to(CR, X0 + L, CY);
+            cairo_line_to(CR, X0, CY);
+            cairo_move_to(CR, X0 + L * 0.45, Y0 + O);
+            cairo_line_to(CR, X0, CY);
+            cairo_line_to(CR, X0 + L * 0.45, Y0 + L - O);
+            cairo_stroke(CR);
             break;
         }
         case BOTAO_FECHAR: {

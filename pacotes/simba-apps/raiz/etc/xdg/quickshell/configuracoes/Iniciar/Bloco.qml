@@ -8,7 +8,14 @@ Item {
   property var entrada: null          // DesktopEntry
   property int icone: 32
   property bool quadrado: false       // estilo bloco (compacto): fundo sempre visível
+  property var ordem: null            // OrdemFixados: arrastar para reordenar (null = sem arrastar)
+  property int indice: -1
+  readonly property bool arrastado: area.arrastando
   width: 96; height: 86
+  z: arrastado ? 100 : 0
+  scale: arrastado ? 1.08 : 1
+  opacity: arrastado ? 0.85 : 1
+  Behavior on scale { NumberAnimation { duration: 110 } }
   Rectangle {
     anchors.fill: parent
     anchors.margins: 2
@@ -43,13 +50,43 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.RightButton
-    cursorShape: Qt.PointingHandCursor
+    cursorShape: arrastando ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+    // com arrastar ligado a grade/rolagem não rouba o gesto (páginas: roda do mouse e pontinhos)
+    preventStealing: b.ordem !== null
+    property point inicio
+    property bool arrastando: false
+    property bool arrastou: false     // o clique que termina um arraste não abre o app
+    onPressed: function(ev) { inicio = Qt.point(ev.x, ev.y); arrastou = false }
+    onPositionChanged: function(ev) {
+      if (!b.ordem || !(pressed && pressedButtons & Qt.LeftButton)) return
+      if (!arrastando) {
+        if (Math.abs(ev.x - inicio.x) + Math.abs(ev.y - inicio.y) < 10) return
+        arrastando = true
+        arrastou = true
+        b.ordem.comecar()
+      }
+      // bloco irmão sob o cursor (vale para GridView, Grid e Flow: todos são filhos do mesmo pai)
+      var pai = b.parent
+      if (!pai) return
+      var p = area.mapToItem(pai, ev.x, ev.y)
+      var filhos = pai.children
+      for (var i = 0; i < filhos.length; i++) {
+        var f = filhos[i]
+        if (f === b || f.indice === undefined || f.ordem !== b.ordem || !f.visible) continue
+        if (p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height) {
+          b.ordem.mover(b.indice, f.indice)
+          break
+        }
+      }
+    }
+    onReleased: if (arrastando) { arrastando = false; b.ordem.soltar() }
+    onCanceled: if (arrastando) { arrastando = false; b.ordem.soltar() }
     onClicked: function(ev) {
-      if (!b.entrada) return
+      if (!b.entrada || arrastou) return
       if (ev.button === Qt.RightButton) b.menu.menuApp(b.entrada.id, area, ev.x, ev.y)
       else b.menu.abrirApp(b.entrada.id)
     }
-    // Clicar e segurar também abre o menu (o clique solto não dispara depois).
-    onPressAndHold: function(ev) { if (b.entrada) b.menu.menuApp(b.entrada.id, area, ev.x, ev.y) }
+    // Clicar e segurar (sem mover) também abre o menu (o clique solto não dispara depois).
+    onPressAndHold: function(ev) { if (b.entrada && !arrastando && !arrastou) b.menu.menuApp(b.entrada.id, area, ev.x, ev.y) }
   }
 }

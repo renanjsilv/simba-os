@@ -28,6 +28,12 @@ while [[ -e $destino ]]; do destino="$area/$nome ($n).desktop"; n=$((n + 1)); do
 
 cp "$origem" "$destino"
 chmod +x "$destino"
+# atalho de app Android: abre pela janela única (simba-android-abrir), não pelo
+# `waydroid app launch` (que põe active_apps=<pacote> e derruba o Android na troca de app).
+if [[ $id == waydroid.* ]]; then
+  python3 -I /usr/share/simba-apps/apk/janelas.py corrigir-atalho "$destino" 2>/dev/null || true
+  chmod +x "$destino"
+fi
 # Nautilus/GNOME só executam atalhos marcados como confiáveis.
 gio set "$destino" metadata::trusted true 2>/dev/null || true
 notify-send -a "$(simba-t "Área de trabalho")" "$(simba-t "Atalho criado")" "$(simba-t "%1 está na Área de trabalho" "$nome")"

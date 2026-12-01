@@ -1,9 +1,14 @@
 #!/bin/bash
-# simba-loja — abre a Loja de apps do Simba OS (Bazaar: apps do Flathub, atualizados
-# automaticamente pelo simba-flatpak-atualizar.timer).
-# Bazaar nativo (pacote "bazaar" do Arch, dependência do simba-apps): funciona desde o 1º boot
+# simba-loja — Loja do Simba OS: apps para Linux (Flathub) e Android (F-Droid, Google Play, .apk).
+# Código em /usr/share/simba-apps/loja/app.py. Aceita appstream://<id>, android://<pacote>,
+# "buscar <termo>" e o nome de uma aba (linux, android, instalados, atualizacoes).
+# Se a loja própria não abrir (Python/GTK quebrado), cai no Bazaar.
+LOJA=/usr/share/simba-apps/loja/app.py
+if [ -f "$LOJA" ] && python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Adw' >/dev/null 2>&1; then
+  exec python3 "$LOJA" "$@"
+fi
 if command -v bazaar >/dev/null 2>&1; then
-  if ! pgrep -f "bazaar-daemon" >/dev/null 2>&1; then
+  if ! ps -eo args | grep -q '^[/a-z]*bazaar-daemon'; then
     /usr/bin/bazaar-daemon --no-window >/dev/null 2>&1 &
   fi
   exec bazaar "$@"
@@ -11,5 +16,5 @@ fi
 if flatpak info io.github.kolunmi.Bazaar >/dev/null 2>&1; then
   exec flatpak run io.github.kolunmi.Bazaar "$@"
 fi
-notify-send -a "Loja" -i system-software-install "Loja de apps" "A Loja não está instalada. Instale o pacote bazaar (Atualizar tudo resolve)."
+notify-send -a "Loja" -i system-software-install "Loja de apps" "A Loja não está instalada. \"Atualizar tudo\" resolve."
 exit 1

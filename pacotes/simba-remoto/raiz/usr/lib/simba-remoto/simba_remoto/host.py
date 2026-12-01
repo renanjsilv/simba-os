@@ -28,8 +28,8 @@ STUN = "stun:stun.l.google.com:19302"
 # Tela tem muito texto: codificador afinado (preset rápido, CRF, sem recriar a cada variação de banda)
 from . import codificador  # noqa: E402
 codificador.instalar()
-vpx.DEFAULT_BITRATE = 4_000_000
-vpx.MAX_BITRATE = 12_000_000
+vpx.DEFAULT_BITRATE = 3_000_000
+vpx.MAX_BITRATE = 6_000_000
 
 
 from .config import (CONFIG, carregar_config, salvar_config, novo_codigo, definir_senha,  # noqa: E402,F401
@@ -70,13 +70,31 @@ class TrackTela(VideoStreamTrack):
 
 
 def consertar_oferta(sdp: str) -> str:
-    """Seções de áudio sem a descrição do Opus (o app 1.0/1.1 apagava os codecs do áudio que o
-    Android põe por conta própria) fariam o aiortc recusar tudo: deixa a seção só com Opus."""
+    """Conserta e otimiza a oferta SDP:
+    1. Seções de áudio sem Opus recebem Opus (evita recusa pelo aiortc).
+    2. Prioriza H264 sobre VP8 no m=video: o aiortc escolhe o primeiro codec compatível
+       ao gerar a resposta. O H264 usa nosso codificador afinado (zerolatency/ultrafast)
+       e decodificação acelerada por hardware no cliente, enquanto o VP8 consome muito mais CPU."""
     linhas = sdp.replace("\r\n", "\n").split("\n")
+    h264_pts = set()
+    for l in linhas:
+        if l.startswith("a=rtpmap:") and "h264" in l.lower():
+            pt = l[9:].split(" ", 1)[0]
+            h264_pts.add(pt)
+
     saida = []
     i = 0
     while i < len(linhas):
         l = linhas[i]
+        if l.startswith("m=video"):
+            partes = l.split(" ")
+            cab = partes[:3]
+            pts = partes[3:]
+            h264 = [p for p in pts if p in h264_pts]
+            outros = [p for p in pts if p not in h264_pts]
+            saida.append(" ".join(cab + h264 + outros))
+            i += 1
+            continue
         if l.startswith("m=audio"):
             fim = i + 1
             while fim < len(linhas) and not linhas[fim].startswith("m="):

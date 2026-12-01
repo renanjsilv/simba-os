@@ -209,9 +209,27 @@ IMAGENS = ("image/",)
 VIDEOS = ("video/",)
 
 
+APK = "application/vnd.android.package-archive"
+
+
 def miniaturavel(ct):
-    return bool(ct) and (ct.startswith(IMAGENS) or ct.startswith(VIDEOS) or ct == "application/pdf") \
+    return bool(ct) and (ct.startswith(IMAGENS) or ct.startswith(VIDEOS) or ct in ("application/pdf", APK)) \
         and ct not in ("image/x-icon",)
+
+
+def _icone_apk(origem, lado):
+    """Ícone do próprio app Android (lido do APK, sem instalar) — o .apk aparece como o app."""
+    import sys as _s
+    if "/usr/share/simba-apps/apk" not in _s.path:
+        _s.path.insert(0, "/usr/share/simba-apps/apk")
+    import apk_info
+    png = apk_info.icone_png(origem, lado)
+    if not png:
+        raise OSError("APK sem ícone")
+    ld = GdkPixbuf.PixbufLoader()
+    ld.write(png)
+    ld.close()
+    return ld.get_pixbuf()
 
 
 def _arquivo_mini(uri, grande):
@@ -336,7 +354,9 @@ def _gerar(gfile, ct, mtime, grande, local=None):
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_suffix(f".{os.getpid()}.{threading.get_ident()}.png")
     try:
-        if ct.startswith(IMAGENS):
+        if ct == APK:
+            pb = _icone_apk(origem, lado)
+        elif ct.startswith(IMAGENS):
             pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(origem, lado, lado, True)
             pb = pb.apply_embedded_orientation() or pb
         else:

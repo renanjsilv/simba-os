@@ -44,9 +44,11 @@ Item {
         id: gFix
         columns: e.colunas
         width: parent.width
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 160; easing.type: Easing.OutCubic } }
+        OrdemFixados { id: ordemFix; menu: e.menu; limite: e.fixadosTodos ? -1 : e.colunas * 2 }
         Repeater {
-          model: e.fixadosTodos ? e.menu.fixados : e.menu.fixados.slice(0, e.colunas * 2)
-          delegate: Bloco { required property string modelData; menu: e.menu; entrada: e.menu.app(modelData); width: gFix.width / e.colunas; height: 88 }
+          model: ordemFix.modelo
+          delegate: Bloco { required property string idApp; required property int index; menu: e.menu; entrada: e.menu.app(idApp); ordem: ordemFix; indice: index; width: gFix.width / e.colunas; height: 88 }
         }
       }
 

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Open in Google Play
+Name[pt_BR]=Abrir na Google Play
+Comment=Opens market:// links in the Play Store of Simba's Android (app window only)
+Comment[pt_BR]=Abre links market:// na Play Store do Android do Simba (só a janela do app)
+Exec=python3 -I /usr/share/simba-apps/loja/fontes.py abrir-play %u
+MimeType=x-scheme-handler/market;
+Icon=simba-android
+Terminal=false
+NoDisplay=true

@@ -1,6 +1,8 @@
 {
   "mostrar": [
-    "^imv$"
+    "^imv$",
+    "^waydroid\\..*$",
+    "^Waydroid$"
   ],
   "ocultar": [
     "^com\\.simba\\.Configuracoes$"

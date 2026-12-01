@@ -163,8 +163,7 @@ MODELOS_ESTATICOS = {
     "codex": ["gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.4", "gpt-5.4-mini",
               "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
               "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
-    "agy": ["gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
-            "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium"],
+    "agy": [],   # muda com frequência: só a lista do próprio `agy models` (ver validar_modelo)
     "opencode": ["opencode/deepseek-v4.1-flash-free", "opencode/glm-5.3-flash-free",
                  "opencode/minimax-m3.1-flash-free", "opencode/mimo-v2.6-flash-free",
                  "opencode/nemotron-3.5-super-vl-free", "opencode/claude-sonnet-5-5",
@@ -298,11 +297,14 @@ def modelos_estaticos(a):
     return _unicos([_opcao_modelo(v) for v in MODELOS_ESTATICOS.get(a, [])])
 
 
-def modelos(a, atualizar=False):
-    """Opções de modelo do agente (cache em disco; consulta a CLI só se pedido)."""
+def modelos(a, atualizar=False, forcar=False):
+    """Opções de modelo do agente (cache em disco; consulta a CLI só se pedido).
+    forcar: consulta mesmo com a lista guardada ainda dentro do prazo."""
     cache = _ler_cache_modelos()
     item = cache.get(a) if isinstance(cache.get(a), dict) else None
-    if item and item.get("opcoes"):
+    if forcar:
+        atualizar = True
+    if item and item.get("opcoes") and not forcar:
         ttl = 3600 if item.get("falhou") else 86400
         fresco = time.time() - float(item.get("quando", 0) or 0) < ttl
         if not atualizar or fresco:
@@ -322,6 +324,102 @@ def modelos(a, atualizar=False):
 
 def modelos_todos(atualizar=True):
     return {a: modelos(a, atualizar=atualizar) for a in AGENTES}
+
+
+# ── modelo que saiu da ferramenta ───────────────────────────────────────────
+# As ferramentas (Antigravity, OpenCode, Cursor...) trocam os modelos com frequência. O
+# escolhido fica salvo na configuração; quando a lista atual da PRÓPRIA ferramenta não o tem
+# mais, ele é trocado pelo mais parecido (mesmo nível high/medium/low, mesma família) e a troca
+# fica gravada. Nada de nomes fixos aqui: a referência é sempre a lista consultada.
+MODELO_INVALIDO = re.compile(
+    r"invalid model|not recognized as a known model|unknown model|model[^\n]{0,80}"
+    r"(not found|not supported|not available|does not exist|is not valid|is invalid)|"
+    r"modelo[^\n]{0,60}(inválido|não existe|não encontrado|desconhecido)", re.I)
+NIVEIS = ("xhigh", "high", "medium", "low", "max", "min", "thinking", "mini", "pro", "flash", "free")
+TROCAS_MODELO = ESTADO / "modelos-trocados.json"
+
+
+def _pedacos(v):
+    return [t for t in re.split(r"[-_/.:\s()]+", str(v).lower()) if t]
+
+
+def modelo_parecido(antigo, opcoes):
+    """O valor de `opcoes` mais parecido com `antigo` (ou "" se não houver opções)."""
+    if not opcoes:
+        return ""
+    pa = _pedacos(antigo)
+    niveis = [t for t in pa if t in NIVEIS]
+    prov = str(antigo).split("/", 1)[0] if "/" in str(antigo) else None
+
+    def nota(o):
+        v = str(o.get("valor", ""))
+        pv = _pedacos(v)
+        n = 2 * len(set(pa) & set(pv))
+        n += sum(6 for t in niveis if t in pv)            # mesmo nível vale mais que a versão
+        n -= sum(3 for t in pv if t in NIVEIS and t not in niveis)
+        if prov and v.startswith(prov + "/"):
+            n += 4
+        if pa and pv and pa[0] == pv[0]:
+            n += 3                                          # mesma família (gemini, claude, gpt)
+        return n
+    return max(opcoes, key=nota).get("valor", "")
+
+
+def validar_modelo(a, cfg=None, consultar=False):
+    """O modelo escolhido para `a`, conferido com a lista atual da ferramenta. Se saiu, troca
+    pelo mais parecido e grava. Só troca com uma lista confirmada pela ferramenta (sem
+    internet/sem resposta, mantém o escolhido). consultar: pergunta à ferramenta agora
+    (bloqueia até ~20 s — só fora da thread da interface)."""
+    if cfg is None:
+        cfg = ler_config(verificar=False)
+    m = modelo_escolhido(a, cfg)
+    if not m or a not in MODELO_COMANDO or usa_gratis(a, cfg):
+        return m
+    if consultar:
+        modelos(a, forcar=True)
+    item = _ler_cache_modelos().get(a)
+    if not (isinstance(item, dict) and item.get("opcoes")) or item.get("falhou"):
+        return m
+    if any(o.get("valor") == m for o in item["opcoes"]):
+        return m
+    novo = modelo_parecido(m, item["opcoes"])
+    if not novo or novo == m:
+        return m
+    c = ler_config(verificar=False)
+    c.setdefault("modelos", {})[a] = novo
+    gravar_config(c)
+    if isinstance(cfg, dict):
+        cfg.setdefault("modelos", {})[a] = novo
+    try:
+        d = json.loads(TROCAS_MODELO.read_text()) if TROCAS_MODELO.exists() else {}
+        d[a] = {"de": m, "para": novo, "quando": time.time()}
+        TROCAS_MODELO.write_text(json.dumps(d, ensure_ascii=False))
+    except (OSError, ValueError):
+        pass
+    return novo
+
+
+def rotulo_modelo(a, valor):
+    return next((o.get("rotulo") or valor for o in modelos(a) if o.get("valor") == valor), valor)
+
+
+def atualizar_modelos_vencidos():
+    """Na abertura do app (em segundo plano): renova as listas com mais de 24 h das ferramentas
+    instaladas e troca os modelos escolhidos que saíram. Devolve {agente: (de, para)}."""
+    cfg = ler_config(verificar=False)
+    trocas = {}
+    for a in MODELO_COMANDO:
+        if not _achar(a):
+            continue
+        antes = modelo_escolhido(a, cfg)
+        try:
+            modelos(a, atualizar=True)
+            depois = validar_modelo(a, cfg)
+        except Exception:  # noqa: BLE001 — uma ferramenta quebrada não impede as outras
+            continue
+        if antes and depois and depois != antes:
+            trocas[a] = (antes, depois)
+    return trocas
 
 
 def modelo_escolhido(a, cfg):
@@ -401,10 +499,11 @@ def usa_gratis(a, cfg=None):
 
 
 def modelo_efetivo(a, cfg):
-    """O modelo que vai rodar: o escolhido; na cascata grátis, o melhor grátis disponível."""
-    m = modelo_escolhido(a, cfg)
+    """O modelo que vai rodar: o escolhido (conferido com a lista guardada da ferramenta);
+    na cascata grátis, o melhor grátis disponível."""
     if not usa_gratis(a, cfg):
-        return m
+        return validar_modelo(a, cfg)
+    m = modelo_escolhido(a, cfg)
     if eh_gratis(m) and m not in _gratis_fora():
         return m
     return modelo_gratis()

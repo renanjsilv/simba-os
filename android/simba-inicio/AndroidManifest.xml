@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tela inicial do Simba para o Android (Waydroid): uma atividade preta e vazia no lugar do
+     launcher. Ao sair de um app, o que aparece por um instante é preto (nunca o "celular"
+     inteiro) e o simba-android-janelas fecha a janela. Sem permissões, sem ícone no menu. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.simba.inicio">
+    <application android:label="Simba" android:allowBackup="false"
+        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <activity android:name=".Inicio" android:exported="true"
+            android:launchMode="singleTask" android:stateNotNeeded="true"
+            android:clearTaskOnLaunch="true" android:excludeFromRecents="true"
+            android:screenOrientation="unspecified" android:resizeableActivity="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

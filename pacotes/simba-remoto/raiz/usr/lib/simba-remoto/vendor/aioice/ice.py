@@ -1143,19 +1143,29 @@ class Connection:
         # Gather host candidates.
         host_protocols = []
         for address in addresses:
-            # Create the transport.
-            try:
-                transport, protocol = await loop.create_datagram_endpoint(
-                    lambda: StunProtocol(self), local_addr=(address, 0)
-                )
-                sock = transport.get_extra_info("socket")
-                if sock is not None:
-                    sock.setsockopt(
-                        socket.SOL_SOCKET, socket.SO_RCVBUF, turn.UDP_SOCKET_BUFFER_SIZE
+            # Create the transport. Tenta primeiro as portas padronizadas do Simba Remoto (21119-21128)
+            transport, protocol = None, None
+            for porta in range(21119, 21129):
+                try:
+                    transport, protocol = await loop.create_datagram_endpoint(
+                        lambda: StunProtocol(self), local_addr=(address, porta)
                     )
-            except OSError as exc:
-                self.__log_info("Could not bind to %s - %s", address, exc)
-                continue
+                    break
+                except OSError:
+                    continue
+            if transport is None:
+                try:
+                    transport, protocol = await loop.create_datagram_endpoint(
+                        lambda: StunProtocol(self), local_addr=(address, 0)
+                    )
+                except OSError as exc:
+                    self.__log_info("Could not bind to %s - %s", address, exc)
+                    continue
+            sock = transport.get_extra_info("socket")
+            if sock is not None:
+                sock.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_RCVBUF, turn.UDP_SOCKET_BUFFER_SIZE
+                )
             host_protocols.append(protocol)
 
             # Add the host candidate.

@@ -790,6 +790,17 @@ void pedirAcao(PHLWINDOW w, const std::string& acao, const std::string& extra) {
     if (!w)
         return;
     const auto ADDR = enderecoDe(w);
+    // Apps Android (Waydroid): a janela tem de ter SEMPRE o tamanho exato da tela do Android
+    // (1 px diferente e o Android cai na próxima troca de app). Maximizar, girar e soltar
+    // arrastando mudam o tamanho de todas as janelas Android juntas, pelo simba-android-janelas.
+    if ((hc::classe(w).starts_with("waydroid.") || hc::classe(w) == "Waydroid")
+        && (acao == "alternar" || acao == "girar" || acao == "soltar" || acao == "voltar")) {
+        const auto MODO = acao == "girar" ? "girar" : acao == "voltar" ? "voltar" : acao == "alternar" ? "maximizar" : "nada";
+        if (std::string(MODO) != "nada")
+            HyprlandAPI::invokeHyprctlCommand("dispatch", std::format("hl.dsp.exec_cmd(\"python3 -I /usr/share/simba-apps/apk/janelas.py {}\")", MODO));
+        registrar(std::format("ação {} em {} (Android) → {}", acao, ADDR, MODO));
+        return;
+    }
     const auto CMD  = extra.empty() ? std::format("janelas.pedido('{}', '{}')", ADDR, acao) : std::format("janelas.pedido('{}', '{}', '{}')", ADDR, acao, extra);
     const auto R    = HyprlandAPI::invokeHyprctlCommand("dispatch", CMD);
     registrar(std::format("ação {} em {} ({}) → {}", acao, ADDR, hc::classe(w), R.substr(0, R.find('\n'))));

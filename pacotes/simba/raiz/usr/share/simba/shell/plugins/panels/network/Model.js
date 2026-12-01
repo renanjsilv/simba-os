@@ -329,8 +329,12 @@ function networkFailureReason(reason, needsCredentials, reasons) {
   var r = reasons || {}
   if (needsCredentials && reason === r.NoSecrets) return "Senha necessária"
   if (needsCredentials && reason === r.WifiAuthTimeout) return "Senha incorreta"
+  // WPA3 (SAE) com senha errada: o roteador recusa a autenticação e o NetworkManager
+  // desiste com ssid-not-found ("rede perdida"), não com auth-timeout.
+  if (needsCredentials && reason === r.WifiNetworkLost) return "Senha recusada pela rede"
   if (reason === r.WifiNetworkLost) return "Rede perdida"
   if (reason === r.WifiClientDisconnected) return "Desconectado"
+  if (!needsCredentials && (reason === undefined || reason === r.Unknown)) return "A rede não entregou endereço IP"
   if (reason === r.WifiClientFailed) return "Roteador recusou a conexão"
   return "Não foi possível conectar"
 }
@@ -344,7 +348,11 @@ function networkFailureReason(reason, needsCredentials, reasons) {
 function shouldRepromptPassphrase(reason, needsCredentials, reasons) {
   var r = reasons || {}
   if (!needsCredentials) return false
-  return reason === r.NoSecrets || reason === r.WifiAuthTimeout
+  // Também quando o roteador recusa (WPA3 com senha errada chega como rede perdida ou
+  // falha do cliente): sem isso a senha errada fica salva e o NetworkManager insiste nela
+  // para sempre, e o único jeito de corrigir era esquecer a rede.
+  return reason === r.NoSecrets || reason === r.WifiAuthTimeout ||
+    reason === r.WifiNetworkLost || reason === r.WifiClientFailed
 }
 
 if (typeof module !== "undefined") {

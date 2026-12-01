@@ -2,7 +2,10 @@ post_install() {
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
   update-desktop-database -q /usr/share/applications 2>/dev/null || true
   if command -v ufw >/dev/null 2>&1; then
-    ufw allow 21118/udp comment 'Simba Remoto' >/dev/null 2>&1 || true
+    ufw allow 21118:21128/udp comment 'Simba Remoto' >/dev/null 2>&1 || true
+    ufw allow from 192.168.0.0/16 comment 'Simba Remoto LAN' >/dev/null 2>&1 || true
+    ufw allow from 10.0.0.0/8 comment 'Simba Remoto LAN' >/dev/null 2>&1 || true
+    ufw allow from 172.16.0.0/12 comment 'Simba Remoto LAN' >/dev/null 2>&1 || true
   fi
 }
 

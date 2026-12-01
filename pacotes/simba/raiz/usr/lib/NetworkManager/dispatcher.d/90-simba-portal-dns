@@ -1,0 +1,114 @@
+#!/bin/bash
+# Simba OS — DNS de redes com portal cativo (Wi-Fi de visitantes, hotéis, aeroportos).
+#
+# Com `simba dns Google|Cloudflare|Custom` o NetworkManager usa só o DNS escolhido
+# (20-simba-dns.conf, global-dns) e o systemd-resolved tenta DNS-over-TLS. Uma rede
+# com portal só libera o próprio DNS antes do login: o 8.8.8.8 não responde, a
+# página de login não resolve e o NetworkManager nem chega a ver o portal — a rede
+# fica "conectada, sem internet" sem nada para o usuário fazer.
+#
+# Quando a checagem de conectividade dá PORTAL ou LIMITED e o DNS escolhido não
+# responde, este script põe na interface o DNS que a rede entregou pelo DHCP, com
+# rota "~." (vence o DNS global no resolved) e sem DNS-over-TLS, e pede nova
+# checagem. O simba-portal-cativo (sessão do usuário) abre a página de login.
+# Quando a conectividade volta a FULL e o DNS escolhido já responde, desfaz.
+# Nada muda em arquivos nem nos perfis salvos: é estado de execução em /run.
+
+export LC_ALL=C
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+
+IFACE="${1:-}"
+ACAO="${2:-}"
+CONF=/etc/NetworkManager/conf.d/20-simba-dns.conf
+ESTADO=/run/simba-portal-dns
+
+log() { logger -t simba-portal-dns -- "$*"; }
+
+# Interfaces Wi-Fi/cabo conectadas.
+interfaces_ativas() {
+  nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null |
+    awk -F: '($2 == "wifi" || $2 == "ethernet") && $3 == "connected" { print $1 }'
+}
+
+dns_do_dhcp() {
+  nmcli -g DHCP4.OPTION device show "$1" 2>/dev/null | tr '|' '\n' |
+    sed -n 's/^ *domain_name_servers = *//p' | head -1 | xargs
+}
+
+# Primeiro IPv4 do DNS escolhido em 20-simba-dns.conf.
+dns_escolhido() {
+  sed -n 's/^[[:space:]]*servers[[:space:]]*=//p' "$CONF" 2>/dev/null | tr ',' '\n' |
+    sed 's/#.*//; s/^dns+[a-z]*:\/\///' | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$'
+}
+
+# O DNS escolhido responde? (porta 53/TCP; o portal costuma bloquear tudo de fora.)
+dns_escolhido_responde() {
+  local ip
+  ip=$(dns_escolhido)
+  [[ -n $ip ]] || return 0
+  timeout 3 bash -c "exec 3<>/dev/tcp/$ip/53" 2>/dev/null
+}
+
+checar_de_novo() {
+  setsid -f bash -c 'sleep 2; nmcli networking connectivity check >/dev/null 2>&1' </dev/null >/dev/null 2>&1
+}
+
+aplicar() {
+  local ifc=$1 servidores
+  servidores=$(dns_do_dhcp "$ifc")
+  [[ -n $servidores ]] || { log "$ifc: rede sem DNS no DHCP; nada a fazer"; return 1; }
+  # shellcheck disable=SC2086
+  resolvectl dns "$ifc" $servidores &&
+    resolvectl domain "$ifc" '~.' &&
+    resolvectl dnsovertls "$ifc" no &&
+    resolvectl default-route "$ifc" yes || return 1
+  resolvectl flush-caches 2>/dev/null
+  mkdir -p "$ESTADO"
+  echo "$servidores" >"$ESTADO/$ifc"
+  log "$ifc: DNS da rede ($servidores) liberado para o login do portal"
+}
+
+desfazer() {
+  local ifc=$1
+  rm -f "$ESTADO/$ifc"
+  resolvectl revert "$ifc" 2>/dev/null
+  nmcli general reload dns-full >/dev/null 2>&1
+  resolvectl flush-caches 2>/dev/null
+  log "$ifc: de volta ao DNS escolhido em simba dns"
+}
+
+# Sem DNS fixo, a rede já usa o próprio DNS: só limpa sobras de quando havia.
+if [[ ! -f $CONF ]]; then
+  for f in "$ESTADO"/*; do [[ -e $f ]] && desfazer "${f##*/}"; done
+  exit 0
+fi
+
+case "$ACAO" in
+  connectivity-change)
+    case "${CONNECTIVITY_STATE:-}" in
+      PORTAL | LIMITED)
+        for ifc in $(interfaces_ativas); do
+          [[ -e $ESTADO/$ifc ]] && continue
+          dns_escolhido_responde && continue  # o DNS não é o problema
+          aplicar "$ifc" && checar_de_novo
+        done
+        ;;
+      FULL)
+        for f in "$ESTADO"/*; do
+          [[ -e $f ]] || continue
+          # Só volta ao DNS escolhido se ele responder; há redes que bloqueiam
+          # DNS de fora mesmo depois do login — nelas fica o da rede até sair.
+          dns_escolhido_responde && desfazer "${f##*/}" && checar_de_novo
+        done
+        ;;
+    esac
+    ;;
+  dhcp4-change | up)
+    # Renovação do DHCP: o NetworkManager reescreve o DNS da interface.
+    [[ -n $IFACE && -e $ESTADO/$IFACE ]] && aplicar "$IFACE"
+    ;;
+  down | pre-down)
+    [[ -n $IFACE ]] && rm -f "$ESTADO/$IFACE"
+    ;;
+esac
+exit 0

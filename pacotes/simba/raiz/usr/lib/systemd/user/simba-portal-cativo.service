@@ -1,0 +1,12 @@
+[Unit]
+Description=Abre a página de login de redes com portal cativo
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/simba-portal-cativo
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

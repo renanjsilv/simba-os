@@ -39,7 +39,9 @@ def enxugar_sdp(sdp: str) -> str:
         if l.startswith("m=video"):
             p = l.split(" ")
             pts = [x for x in p[3:] if x in manter_pt]
-            l = " ".join(p[:3] + pts)
+            h264_pts = [x for x in pts if any(l2.startswith(f"a=rtpmap:{x} H264") for l2 in linhas)]
+            outros = [x for x in pts if x not in h264_pts]
+            l = " ".join(p[:3] + h264_pts + outros)
         elif l.startswith(("a=rtpmap:", "a=fmtp:", "a=rtcp-fb:")):
             pt = l.split(":", 1)[1].split(" ", 1)[0]
             if pt not in manter_pt:

@@ -84,10 +84,13 @@ Item {
       cellHeight: cellWidth
       clip: true
       boundsBehavior: Flickable.StopAtBounds
-      model: e.menu.fixados
+      model: ordemFix.modelo
+      OrdemFixados { id: ordemFix; menu: e.menu }
+      moveDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: 160; easing.type: Easing.OutCubic } }
       delegate: Bloco {
-        required property string modelData
-        menu: e.menu; entrada: e.menu.app(modelData)
+        required property string idApp
+        required property int index
+        menu: e.menu; entrada: e.menu.app(idApp); ordem: ordemFix; indice: index
         width: blocos.cellWidth; height: blocos.cellHeight
         quadrado: true; icone: 36
       }

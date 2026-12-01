@@ -28,7 +28,7 @@ Item {
   readonly property string fonte: bar ? bar.fontFamily : "monospace"
   readonly property string ajudante: "/usr/bin/simba-central"
 
-  property var st: ({ wifi: true, ssid: "", bluetooth: false, naoperturbe: false, claro: false, luznoturna: false,
+  property var st: ({ wifi: true, ssid: "", conectando: "", bluetooth: false, naoperturbe: false, claro: false, luznoturna: false,
                       economia: false, volume: 50, mudo: false, brilho: 100, bateria: null, carregando: false,
                       saidas_audio: [], entradas_audio: [] })
   property bool mostrarSaidas: false
@@ -92,9 +92,17 @@ Item {
   function sinal(n) { var s = n.signalStrength <= 1 ? n.signalStrength * 100 : n.signalStrength
                       return s >= 75 ? "\u{F0928}" : s >= 50 ? "\u{F0925}" : s >= 25 ? "\u{F0922}" : "\u{F091F}" }
   function conectarRede(n, senha) {
-    tentando = n.name; avisoPara = n.name; aviso = I18n.t("Conectando…"); avisoErro = false; redeAberta = ""
+    tentando = n.name; avisoPara = ""; aviso = ""; avisoErro = false; redeAberta = ""
     limiteRede.restart()
     if (senha !== undefined) n.connectWithPsk(senha); else n.connect()
+  }
+  // Cancela a conexão em andamento (a pedida aqui ou uma tentativa automática do sistema).
+  // Desconectar o dispositivo também impede o NetworkManager de insistir sozinho na mesma rede.
+  function cancelarRede(n) {
+    limiteRede.stop(); esperarIp.stop(); tentando = ""
+    if (wifiDev) wifiDev.disconnect()
+    avisoPara = n.name; aviso = I18n.t("Conexão cancelada."); avisoErro = false
+    apagarAvisoRede.restart()
   }
   function falhouRede(nome, texto) {
     if (tentando !== nome) return
@@ -104,6 +112,9 @@ Item {
   function textoFalha(reason, protegida) {
     if (protegida && (reason === ConnectionFailReason.NoSecrets || reason === ConnectionFailReason.WifiAuthTimeout))
       return I18n.t("Senha incorreta. Confira (maiúsculas contam) e tente de novo.")
+    // WPA3 com senha errada: o roteador recusa e o NetworkManager desiste como "rede perdida"
+    if (protegida && (reason === ConnectionFailReason.WifiNetworkLost || reason === ConnectionFailReason.WifiClientFailed))
+      return I18n.t("O roteador recusou a senha. Confira (maiúsculas contam) e tente de novo.")
     if (reason === ConnectionFailReason.WifiNetworkLost) return I18n.t("A rede saiu do alcance. Chegue mais perto do roteador e tente de novo.")
     if (reason === ConnectionFailReason.WifiClientDisconnected || reason === ConnectionFailReason.WifiClientFailed)
       return I18n.t("O roteador recusou a conexão. Tente de novo; se continuar, reinicie o roteador.")
@@ -123,11 +134,11 @@ Item {
   Timer { id: apagarAvisoRede; interval: 4000; onTriggered: if (!root.avisoErro) { root.avisoPara = ""; root.aviso = "" } }
   Timer {
     id: limiteRede
-    interval: 45000
+    interval: 50000
     onTriggered: {
       var nome = root.tentando
       for (var i = 0; i < root.redes.length; i++) if (root.redes[i].name === nome && !root.redes[i].connected) root.redes[i].disconnect()
-      root.falhouRede(nome, I18n.t("A rede não respondeu em 45 segundos. A senha pode estar certa, mas o roteador não liberou a conexão (não entregou endereço). Tente de novo, chegue mais perto ou reinicie o roteador."))
+      root.falhouRede(nome, I18n.t("A rede não respondeu em 50 segundos. A senha pode estar certa, mas o roteador não liberou a conexão (não entregou endereço). Tente de novo, chegue mais perto ou reinicie o roteador."))
     }
   }
   readonly property var saidasAudio: st.saidas_audio || []
@@ -188,7 +199,16 @@ Item {
   function alfa(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
   // ── ícones de estado ─────────────────────────────────────────────────────
+  readonly property bool wifiConectando: st.wifi && !st.ssid && (!!st.conectando || tentando !== "")
   readonly property string gWifi: !st.wifi ? "\u{F092D}" : (st.ssid ? "\u{F0928}" : "\u{F092F}")
+  // opacidade do ícone do Wi-Fi na barra enquanto conecta
+  property real piscaWifi: 1
+  SequentialAnimation on piscaWifi {
+    running: root.wifiConectando; loops: Animation.Infinite
+    onRunningChanged: if (!running) root.piscaWifi = 1
+    NumberAnimation { to: 0.25; duration: 550; easing.type: Easing.InOutQuad }
+    NumberAnimation { to: 1; duration: 550; easing.type: Easing.InOutQuad }
+  }
   readonly property string gVol: st.mudo || st.volume === 0 ? "\u{F075F}" : (st.volume < 34 ? "\u{F057F}" : (st.volume < 67 ? "\u{F0580}" : "\u{F057E}"))
   function gBat(p, c) {
     if (p === null || p === undefined) return "\u{F06A5}"
@@ -278,7 +298,9 @@ Item {
       model: [root.gWifi, root.gVol, root.gBat(root.st.bateria, root.st.carregando)]
       Text {
         required property var modelData
+        required property int index
         text: modelData; color: root.fg
+        opacity: index === 0 ? root.piscaWifi : 1
         font.family: root.fonte; font.pixelSize: Math.round(root.barSize * 0.5)
         anchors.verticalCenter: parent.verticalCenter
       }
@@ -291,7 +313,7 @@ Item {
     spacing: 6
     Repeater {
       model: [root.gWifi, root.gVol, root.gBat(root.st.bateria, root.st.carregando)]
-      Text { required property var modelData; text: modelData; color: root.fg; font.family: root.fonte; font.pixelSize: Math.round(root.barSize * 0.5) }
+      Text { required property var modelData; required property int index; text: modelData; color: root.fg; opacity: index === 0 ? root.piscaWifi : 1; font.family: root.fonte; font.pixelSize: Math.round(root.barSize * 0.5) }
     }
   }
   MouseArea {
@@ -472,7 +494,7 @@ Item {
           width: parent.width
           Repeater {
             model: [
-              { id: "wifi", g: root.gWifi, t: I18n.t("Wi-Fi"), s: root.st.wifi ? (root.st.ssid || I18n.t("Sem conexão")) : I18n.t("Desligado"), on: root.st.wifi, cfg: "rede" },
+              { id: "wifi", g: root.gWifi, t: I18n.t("Wi-Fi"), s: !root.st.wifi ? I18n.t("Desligado") : (root.st.ssid || (root.wifiConectando ? I18n.t("Conectando…") : I18n.t("Sem conexão"))), on: root.st.wifi, cfg: "rede" },
               { id: "bluetooth", g: "\u{F00AF}", t: I18n.t("Bluetooth"), s: root.st.bluetooth ? I18n.t("Ligado") : I18n.t("Desligado"), on: root.st.bluetooth, cfg: "bluetooth" },
               { id: "naoperturbe", g: "\u{F009B}", t: I18n.t("Não perturbe"), s: root.st.naoperturbe ? I18n.t("Ligado") : I18n.t("Desligado"), on: root.st.naoperturbe, cfg: "notificacoes" },
               { id: "escuro", g: root.st.claro ? "\u{F0599}" : "\u{F0594}", t: root.st.claro ? I18n.t("Modo claro") : I18n.t("Modo escuro"), s: I18n.t("Tema do sistema"), on: !root.st.claro, cfg: "personalizacao" },
@@ -976,13 +998,22 @@ Item {
                     readonly property bool protegida: modelData.security !== WifiSecurityType.Open
                     readonly property bool aberta: root.redeAberta === modelData.name
                     readonly property bool comAviso: root.avisoPara === modelData.name && root.aviso !== ""
+                    readonly property bool conectando: !modelData.connected &&
+                      (root.tentando === modelData.name || modelData.state === ConnectionState.Connecting)
                     width: listaRedes.width
                     height: 40 + (aberta ? 42 : 0) + (comAviso ? avisoRede.implicitHeight + 6 : 0)
                     radius: 8
                     color: modelData.connected ? root.alfa(root.realce, 0.18) : (mr.containsMouse ? root.alfa(root.texto, 0.08) : "transparent")
                     Connections {
                       target: linhaRede.modelData
-                      function onConnectionFailed(reason) { root.falhouRede(linhaRede.modelData.name, root.textoFalha(reason, linhaRede.protegida)) }
+                      function onConnectionFailed(reason) {
+                        var nossa = root.tentando === linhaRede.modelData.name
+                        root.falhouRede(linhaRede.modelData.name, root.textoFalha(reason, linhaRede.protegida))
+                        if (nossa && linhaRede.protegida && reason !== ConnectionFailReason.WifiClientDisconnected) {
+                          if (root.wifiDev) root.wifiDev.disconnect()   // para de insistir na senha errada
+                          root.redeAberta = linhaRede.modelData.name; focoSenha.restart()
+                        }
+                      }
                       function onConnectedChanged() {
                         if (linhaRede.modelData.connected && root.tentando === linhaRede.modelData.name) {
                           limiteRede.stop(); root.tentando = ""; root.aviso = I18n.t("Conectado · conferindo a internet…")
@@ -999,15 +1030,15 @@ Item {
                         Text { anchors.verticalCenter: parent.verticalCenter; text: root.sinal(linhaRede.modelData); color: linhaRede.modelData.connected ? root.realce : root.texto; font.family: root.fonte; font.pixelSize: 16 }
                         Column {
                           anchors.verticalCenter: parent.verticalCenter
-                          width: parent.width - 60
+                          width: parent.width - (linhaRede.conectando ? 130 : 60)
                           Text { width: parent.width; text: linhaRede.modelData.name; color: root.texto; font.pixelSize: 12; font.weight: linhaRede.modelData.connected ? Font.DemiBold : Font.Normal; elide: Text.ElideRight }
                           Text {
                             width: parent.width; color: root.texto; opacity: 0.6; font.pixelSize: 10; elide: Text.ElideRight
-                            text: root.tentando === linhaRede.modelData.name ? I18n.t("Conectando…")
+                            text: linhaRede.conectando ? I18n.t("Conectando…")
                                   : linhaRede.modelData.connected ? I18n.t("Conectada") : (linhaRede.modelData.known ? I18n.t("Salva") : (linhaRede.protegida ? I18n.t("Protegida") : I18n.t("Aberta")))
                           }
                         }
-                        Text { anchors.verticalCenter: parent.verticalCenter; visible: linhaRede.protegida; text: "\u{F033E}"; color: root.texto; opacity: 0.5; font.family: root.fonte; font.pixelSize: 12 }
+                        Text { anchors.verticalCenter: parent.verticalCenter; visible: linhaRede.protegida && !linhaRede.conectando; text: "\u{F033E}"; color: root.texto; opacity: 0.5; font.family: root.fonte; font.pixelSize: 12 }
                       }
                       MouseArea {
                         id: mr
@@ -1028,6 +1059,24 @@ Item {
                             root.redeAberta = linhaRede.aberta ? "" : n.name
                             if (root.redeAberta && !n.connected) focoSenha.restart()
                           } else root.conectarRede(n)
+                        }
+                      }
+                      Rectangle {
+                        id: btnCancelar
+                        visible: linhaRede.conectando
+                        anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                        width: textoCancelar.implicitWidth + 20; height: 26; radius: 7
+                        color: maCancelar.containsMouse ? root.alfa(root.texto, 0.18) : root.alfa(root.texto, 0.10)
+                        Text {
+                          id: textoCancelar
+                          anchors.centerIn: parent
+                          text: I18n.t("Cancelar"); color: root.texto
+                          font.pixelSize: 11; font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                          id: maCancelar
+                          anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                          onClicked: root.cancelarRede(linhaRede.modelData)
                         }
                       }
                     }

@@ -35,6 +35,17 @@ def icone_mime(mime, pasta):
     return mime.replace("/", "-") if mime else "text-x-generic"
 
 
+def icone_apk(caminho):
+    """APK aparece com o ícone do próprio app (miniatura no cache freedesktop)."""
+    try:
+        if "/usr/share/simba-apps/apk" not in sys.path:
+            sys.path.insert(0, "/usr/share/simba-apps/apk")
+        import apk_info
+        return apk_info.miniatura(caminho) or "application-vnd.android.package-archive"
+    except Exception:
+        return "application-vnd.android.package-archive"
+
+
 def recentes(n):
     if not XBEL.exists():
         return []
@@ -63,7 +74,7 @@ def recentes(n):
             "caminho": caminho,
             "pasta": str(Path(caminho).parent).replace(str(HOME), "~", 1),
             "mime": mime,
-            "icone": icone_mime(mime, pasta),
+            "icone": icone_apk(caminho) if mime == "application/vnd.android.package-archive" else icone_mime(mime, pasta),
             "quando": quando,
         })
     lista.sort(key=lambda x: x["quando"], reverse=True)

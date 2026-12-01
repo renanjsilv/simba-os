@@ -23,6 +23,12 @@ NOMES = {
         "Google Messages": "Google Mensagens",
         "Google Photos": "Google Fotos",
         "Disk Usage": "Uso do Disco",
+        # Android (Waydroid) e os atalhos que ele cria para cada app
+        "Android Container": "Apps Android",
+        "Run Android apps in a containerized environment.": "Roda os apps Android instalados no Simba.",
+        "Stop Waydroid": "Desligar o Android",
+        "Initialize Waydroid": "Preparar o Android",
+        "App Settings": "Configurações do app",
         "Image Viewer": "Visualizador de Imagens",
         "Media Player": "Reprodutor de Mídia",
         "Multimedia player": "Reprodutor multimídia",

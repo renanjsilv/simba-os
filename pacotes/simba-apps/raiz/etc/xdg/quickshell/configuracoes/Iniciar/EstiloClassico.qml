@@ -34,10 +34,14 @@ Item {
         interactive: count > e.colunas * e.linhas
         boundsBehavior: Flickable.StopAtBounds
         snapMode: GridView.SnapToRow
-        model: e.menu.fixados
+        model: ordemFix.modelo
+        OrdemFixados { id: ordemFix; menu: e.menu }
+        // blocos trocando de lugar ao arrastar
+        move: Transition { NumberAnimation { properties: "x,y"; duration: 160; easing.type: Easing.OutCubic } }
+        moveDisplaced: Transition { NumberAnimation { properties: "x,y"; duration: 160; easing.type: Easing.OutCubic } }
         readonly property int paginas: Math.max(1, Math.ceil(count / (e.colunas * e.linhas)))
         readonly property int paginaAtual: Math.round(contentY / height)
-        delegate: Bloco { required property string modelData; menu: e.menu; entrada: e.menu.app(modelData); width: grade.cellWidth; height: grade.cellHeight }
+        delegate: Bloco { required property string idApp; required property int index; menu: e.menu; entrada: e.menu.app(idApp); ordem: ordemFix; indice: index; width: grade.cellWidth; height: grade.cellHeight }
         Behavior on contentY { enabled: !grade.moving; NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         // roda do mouse = uma página
         WheelHandler {

@@ -190,3 +190,19 @@ Objetivo: ninguém precisa registrar o aparelho em google.com/android/uncertifie
 2. Por último, separado: `sudo -A systemctl restart waydroid-container.service`
    (depois a Loja/qualquer app religa a sessão).
 - Tentativa de descompilar a Aurora com jadx foi NEGADA pelo classificador: usei só aapt2 (rótulos).
+
+## Revisão do f7f5bc6 (APROVADO COM RESSALVAS, /tmp/revisao-microg.md) — correções em andamento
+- Risco anotado: o spoofing do microG passa por ComputerEngine.isMicrogSigned → isDebuggable(),
+  que nesta imagem é NATIVO e devolve 1 fixo (build userdebug; libandroid_servers.so), apesar de
+  ro.debuggable=0 no waydroid_base.prop. Uma imagem "user" do Waydroid (ou uma mudança nessa
+  função) desligaria o spoofing: microG apareceria "sem assinatura do Google" no Self-Check e apps
+  que exigem GMS falhariam. Conferir a cada troca de imagem (Self-Check → Signature spoofing).
+- Também do revisor (validar ao vivo): o GMS do Google tinha sharedUserId com.google.uid.shared e o
+  microG não → no 1º boot o logcat mostra "shared user changed"; novo appId, dados antigos limpos.
+- [ ] 1 instalar_microg atômico (pasta temporária no overlay, allowlist antes; desfaz na falha;
+      preparar não reinicia com instalação parcial)
+- [ ] 2 "Preparar o Android" refaz a etapa microG se microg=nao
+- [ ] 3 pós-boot: GMS ativo é o microG (garantir_lojas)
+- [ ] 4 play.py: reenviar market:// após 1º uso; folha "Continuar…" sem renovar contador; sessão
+      do com.android.vending (instalador microG); regex exato
+- [ ] 5 menores (apps Google da Aurora visíveis, garantir_sessao falho, 416, restos do login, janelas.lua)

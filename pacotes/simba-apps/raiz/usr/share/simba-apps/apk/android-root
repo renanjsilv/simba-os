@@ -160,6 +160,7 @@ preparar() {
   sem_prop persist.waydroid.width
   sem_prop persist.waydroid.height
   waydroid upgrade --offline >&2 || true
+  microg_coerente || echo "AVISO o microG ficou pela metade e foi retirado; prepare o Android de novo"
   systemctl restart waydroid-container.service >&2 || true
   echo "PRONTO"
 }
@@ -275,21 +276,48 @@ baixar_apk() {  # baixar_apk <chave>: para $MICROG_DIR/<chave>.apk, com retomada
       # chegou inteiro e o hash não bate (corrompido/trocado no servidor): começa do zero
       [[ $(sha256sum "$dest" | cut -d' ' -f1) == "$sha" ]] || rm -f "$dest"
     else
+      local rc=$?
+      # 416/erro de faixa: o parcial é maior que o arquivo real (ou de outra versão) → do zero já
+      if (( rc == 33 || rc == 36 )) || { (( rc == 22 )) && [[ -s $dest ]]; }; then rm -f "$dest"; fi
       sleep 3   # caiu no meio: a próxima volta retoma de onde parou
     fi
   done
 }
 
 # instalar_microg: microG + Companion em /system/priv-app, Aurora em /system/app (não privilegiada),
-# com a allowlist das permissões. Baixa e confere tudo ANTES de mexer no overlay. Vale no próximo
-# início do Android.
+# com a allowlist das permissões. Vale no próximo início do Android. Atômico para o Android: tudo é
+# montado numa pasta temporária DENTRO do overlay (mesmo disco: `mv` não copia) e só no fim vai para
+# o lugar — primeiro a allowlist, depois os apps. priv-app sem allowlist = Android não liga; por isso
+# qualquer falha desfaz o que foi para o lugar (microg_coerente).
 instalar_microg() {
-  local k abi=x86_64 libdir=x86_64
+  local k abi=x86_64 libdir=x86_64 novo=$SYS/.simba-microg-novo
   [[ $(uname -m) == aarch64 ]] && { abi=arm64-v8a; libdir=arm64; }
   for k in "${!MICROG_APK[@]}"; do baixar_apk "$k" || { echo "AVISO não foi possível baixar $k (verifique a internet)"; return 1; }; done
+  rm -rf "$novo"
+  if ! montar_microg "$novo" "$abi" "$libdir"; then
+    rm -rf "$novo"
+    return 1
+  fi
+  # allowlist primeiro (allowlist sem app não faz mal; app privilegiado sem ela, sim)
+  install -d -m 755 "$SYS/etc/permissions" "$SYS/etc/sysconfig" \
+    && mv -f "$novo/etc/permissions/privapp-permissions-simba-microg.xml" "$SYS/etc/permissions/" \
+    && mv -f "$novo/etc/sysconfig/simba-microg.xml" "$SYS/etc/sysconfig/" || { rm -rf "$novo"; return 1; }
+  local ok=1
   for k in "${!MICROG_DEST[@]}"; do
-    local d=$SYS/${MICROG_DEST[$k]}
-    rm -rf "${d%/*}"
+    local rel=${MICROG_DEST[$k]%/*}
+    install -d -m 755 "$SYS/${rel%/*}" && rm -rf "${SYS:?}/$rel" && mv "$novo/$rel" "$SYS/$rel" || { ok=0; break; }
+  done
+  rm -rf "$novo"
+  if (( ! ok )) || ! tem_microg; then
+    for k in "${!MICROG_DEST[@]}"; do rm -rf "${SYS:?}/${MICROG_DEST[$k]%/*}"; done
+    return 1
+  fi
+}
+
+montar_microg() {  # montar_microg <pasta> <abi> <libdir>: a árvore completa, fora do lugar
+  local novo=$1 abi=$2 libdir=$3 k
+  for k in "${!MICROG_DEST[@]}"; do
+    local d=$novo/${MICROG_DEST[$k]}
     install -D -m 644 "$MICROG_DIR/$k.apk" "$d" || return 1
     # app de sistema não extrai as bibliotecas nativas sozinho (extractNativeLibs=true no microG)
     if [[ $k != aurora ]]; then
@@ -305,16 +333,23 @@ with zipfile.ZipFile(apk) as z:
 EOF3
     fi
   done
-  install -d -m 755 "$SYS/etc/permissions" "$SYS/etc/sysconfig"
-  printf '%s' "$PRIVAPP_XML" >"$SYS/etc/permissions/privapp-permissions-simba-microg.xml"
-  printf '%s' "$SYSCONFIG_XML" >"$SYS/etc/sysconfig/simba-microg.xml"
-  for k in "${!MICROG_DEST[@]}"; do
-    local d=$SYS/${MICROG_DEST[$k]}
-    (( EUID == 0 )) && chown -R root:root "${d%/*}"
-    find "${d%/*}" -type d -exec chmod 755 {} +; find "${d%/*}" -type f -exec chmod 644 {} +
+  install -d -m 755 "$novo/etc/permissions" "$novo/etc/sysconfig" || return 1
+  printf '%s' "$PRIVAPP_XML" >"$novo/etc/permissions/privapp-permissions-simba-microg.xml" || return 1
+  printf '%s' "$SYSCONFIG_XML" >"$novo/etc/sysconfig/simba-microg.xml" || return 1
+  if (( EUID == 0 )); then chown -R root:root "$novo" || return 1; fi
+  find "$novo" -type d -exec chmod 755 {} + && find "$novo" -type f -exec chmod 644 {} +
+}
+
+# microg_coerente: antes de (re)iniciar o Android, nunca um microG privilegiado sem a allowlist
+# (bootloop) nem restos da montagem. Tira o que estiver pela metade; devolve 1 se tirou algo.
+microg_coerente() {
+  rm -rf "${SYS:?}/.simba-microg-novo"
+  [[ -f $SYS/etc/permissions/privapp-permissions-simba-microg.xml ]] && return 0
+  local d tirou=0
+  for d in "$SYS/priv-app/MicroGGmsCore" "$SYS/priv-app/MicroGCompanion"; do
+    [[ -e $d ]] && { rm -rf "$d"; tirou=1; }
   done
-  chmod 644 "$SYS/etc/permissions/privapp-permissions-simba-microg.xml" "$SYS/etc/sysconfig/simba-microg.xml"
-  tem_microg
+  (( ! tirou ))
 }
 
 # arquivos do MindTheGapps no overlay (lista do waydroid_script 4a50dab, stuff/gapps.py, + o que
@@ -400,7 +435,7 @@ migrar_microg() {
     limpar_google_android || erro "não foi possível desfazer as atualizações do Google Play no Android"
     remover_gapps || erro "não foi possível remover o Google Play antigo"
   fi
-  instalar_microg || erro "não foi possível instalar o microG e a Aurora Store"
+  instalar_microg || { microg_coerente; erro "não foi possível instalar o microG e a Aurora Store"; }
   if (( reiniciar )); then
     systemctl restart waydroid-container.service >&2 || true
     echo "PRONTO"

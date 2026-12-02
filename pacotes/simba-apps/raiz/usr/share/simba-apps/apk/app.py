@@ -60,7 +60,7 @@ def precisa_migrar(est=None):
 
 def android_pronto(est=None):
     est = est if est is not None else estado_android()
-    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico")) and not precisa_migrar(est)
+    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico", "microg")) and not precisa_migrar(est)
 
 
 def sessao_ativa():

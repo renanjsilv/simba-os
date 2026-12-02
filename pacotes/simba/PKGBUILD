@@ -21,6 +21,7 @@ install=simba.install
 
 package() {
   cp -a "$startdir/raiz/." "$pkgdir/"
+  chmod 750 "$pkgdir/etc/sudoers.d"; chmod 440 "$pkgdir"/etc/sudoers.d/*
   # plugins do Neovim para novos usuários, com as pastas .git (o lazy.nvim atualiza por elas)
   install -d "$pkgdir/etc/skel/.local/share/nvim"
   tar -C "$pkgdir/etc/skel/.local/share/nvim" -xf "$startdir/skel-nvim-lazy.tar.zst"

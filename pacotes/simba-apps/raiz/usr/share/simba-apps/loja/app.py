@@ -2551,12 +2551,16 @@ class PaginaApp(Adw.NavigationPage):
         ov.add_overlay(Gtk.Box(css_classes=["loja-heroi-veu"]))
         caixa_heroi = Gtk.Box(css_classes=["loja-heroi"], margin_top=6)
         caixa_heroi.set_overflow(Gtk.Overflow.HIDDEN)
-        caixa_heroi.append(ov)
         ov.set_hexpand(True)
         topo = Gtk.Box(spacing=26, css_classes=["loja-heroi-texto"], margin_start=36, margin_end=36,
-                       margin_top=30, margin_bottom=30)
-        ov.add_overlay(topo)
-        ov.set_measure_overlay(topo, True)
+                       margin_top=30, margin_bottom=30, hexpand=True)
+        # fundo e texto na mesma célula de uma grade (desenhados nessa ordem): a altura vem do
+        # texto medido na largura real. Com o texto como camada de um Gtk.Overlay, nome longo +
+        # avaliação + selo deixavam o fundo mais baixo e o botão Instalar saía cortado.
+        grade = Gtk.Grid(hexpand=True)
+        grade.attach(ov, 0, 0, 1, 1)
+        grade.attach(topo, 0, 0, 1, 1)
+        caixa_heroi.append(grade)
         ic = icone(d, 128)
         ic.add_css_class("loja-heroi-icone")
         topo.append(ic)

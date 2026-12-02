@@ -403,19 +403,55 @@ android_ligado() {
   [[ $(timeout 30 waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r\n') == 1 ]]
 }
 
+esperar_android() {  # espera o Android (re)ligar: o pm só responde com o sistema de pé
+  local i
+  for ((i = 0; i < 60; i++)); do
+    # (sem "| grep -q": com pipefail, o grep saindo cedo vira falha do pipe)
+    [[ $(timeout 15 waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r\n') == 1 ]] \
+      && [[ $(timeout 30 waydroid shell -- pm list packages 2>/dev/null) == *package:* ]] && return 0
+    sleep "${ESPERA_PAUSA:-3}"
+  done
+  return 1
+}
+
+google_em_data() {  # imprime os pacotes do Google atualizados em /data; falha se o pm não respondeu
+  local lista p
+  lista=$(timeout 60 waydroid shell -- pm list packages -f 2>/dev/null) || return 1
+  grep -q '^package:' <<<"$lista" || return 1   # sem resposta não é "nada sobrou"
+  for p in $GOOGLE_ATUALIZADOS; do
+    grep -q "^package:/data/.*=$p\s*\$" <<<"$lista" && echo "$p"
+  done
+  return 0
+}
+
 limpar_google_android() {  # com o Android ligado; confere que nenhum pacote do Google ficou em /data
-  local p
-  timeout 300 waydroid shell -- sh -c '
-    for p in '"$GOOGLE_ATUALIZADOS"'; do pm uninstall-system-updates "$p" >/dev/null 2>&1; done
+  # desfazer a atualização do GMS pode derrubar o sistema do Android (o GMS de fábrica pede
+  # FLAG_SINGLE_USER sem a permissão): os comandos seguintes falhariam calados. Por isso o GMS
+  # vai por último, cada rodada espera o Android voltar e o resultado é conferido com o pm de pé.
+  local p rodada sobra limpo=0
+  for ((rodada = 0; rodada < 4; rodada++)); do
+    esperar_android || return 1
+    sobra=$(google_em_data) || continue
+    [[ -z $sobra ]] && break
+    for p in $sobra; do
+      [[ $p == com.google.android.gms ]] && continue
+      timeout 60 waydroid shell -- pm uninstall-system-updates "$p" >/dev/null 2>&1
+    done
+    grep -qx com.google.android.gms <<<"$sobra" \
+      && timeout 60 waydroid shell -- pm uninstall-system-updates com.google.android.gms >/dev/null 2>&1
+  done
+  esperar_android || return 1
+  sobra=$(google_em_data) || return 1
+  if [[ -n $sobra ]]; then
+    echo "AVISO continuam atualizados em /data: $(tr '\n' ' ' <<<"$sobra")"
+    return 1
+  fi
+  [[ ${1-} == --sem-limpar ]] && return 0
+  timeout 120 waydroid shell -- sh -c '
     for p in '"$GOOGLE_LIMPAR"'; do pm clear "$p" >/dev/null 2>&1; done
     for p in '"$GOOGLE_SOBRAS"'; do pm path "$p" 2>/dev/null | grep -q "^package:/data/" && pm uninstall "$p" >/dev/null 2>&1; done
-    true' >&2 || return 1
-  for p in $GOOGLE_ATUALIZADOS; do
-    if timeout 60 waydroid shell -- pm path "$p" 2>/dev/null | grep -q '^package:/data/'; then
-      echo "AVISO $p continua atualizado em /data"
-      return 1
-    fi
-  done
+    true' >&2
+  esperar_android
 }
 
 # migrar_microg [--sem-reiniciar]: máquinas preparadas com o Google Play oficial → microG + Aurora.
@@ -427,7 +463,15 @@ migrar_microg() {
   exigir_root
   local reiniciar=1
   [[ ${1-} == --sem-reiniciar ]] && reiniciar=0
-  if ! tem_google && tem_microg; then echo "OK"; return 0; fi
+  if ! tem_google && tem_microg; then
+    # já migrada: sobrou atualização do Google em /data? (o Android ignoraria o microG)
+    if android_ligado && [[ -n $(google_em_data 2>/dev/null) ]]; then
+      limpar_google_android --sem-limpar || erro "não foi possível desfazer as atualizações do Google Play no Android"
+      (( reiniciar )) && { systemctl restart waydroid-container.service >&2 || true; echo "PRONTO"; return 0; }
+      echo "REINICIAR o Android precisa reiniciar para usar o microG e a Aurora Store"; return 0
+    fi
+    echo "OK"; return 0
+  fi
   local k
   for k in "${!MICROG_APK[@]}"; do baixar_apk "$k" || erro "não foi possível baixar o microG e a Aurora Store (verifique a internet)"; done
   if tem_google; then
@@ -506,7 +550,7 @@ desinstalar() {
   saida=$(timeout 240 waydroid shell -- pm uninstall --user 0 "$pkg" 2>&1) || true
   if ! grep -q '^Success' <<<"$saida"; then
     # já não está instalado? então o objetivo está cumprido
-    if timeout 60 waydroid shell -- pm list packages 2>/dev/null | grep -qx "package:$pkg"; then
+    if grep -qx "package:$pkg" <<<"$(timeout 60 waydroid shell -- pm list packages 2>/dev/null)"; then
       erro "não foi possível desinstalar $pkg: $(tr '\n' ' ' <<<"$saida" | tail -c 300)"
     fi
   fi

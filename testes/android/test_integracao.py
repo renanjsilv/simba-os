@@ -935,8 +935,22 @@ class AndroidRoot(unittest.TestCase):
             (self.overlay / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.overlay / rel).write_text("x")
         self.falso("systemctl", 'case "$*" in "is-active -q waydroid-container.service") exit ${ATIVO:-0};; esac; exit 0')
-        # waydroid shell: getprop → 1; pm path → onde o pacote está (PM_PATH)
-        self.falso("waydroid", 'case "$*" in *getprop*) echo 1;; *"pm path"*) echo "${PM_PATH:-package:/system/priv-app/x.apk}";; esac; exit 0')
+        # waydroid shell: getprop → 1; pm path → onde o pacote está (PM_PATH); pm list packages -f →
+        # PM_DATA = pacotes do Google ainda atualizados em /data (uninstall-system-updates tira da
+        # lista); MORTO = quantas vezes o pm não responde (sistema do Android caiu e está voltando)
+        d = self.d
+        self.falso("waydroid", f'''
+case "$*" in
+  *getprop*) echo 1;;
+  *"pm list packages"*)
+    m=$(cat "{d}/morto" 2>/dev/null || echo "${{MORTO:-0}}")
+    if [ "$m" -gt 0 ]; then echo $((m - 1)) > "{d}/morto"; exit 0; fi
+    echo 0 > "{d}/morto"
+    echo "package:/system/priv-app/Settings/Settings.apk=com.android.settings"
+    for p in $PM_DATA; do grep -qx "$p" "{d}/removidos" 2>/dev/null || echo "package:/data/app/~~x==/$p-1==/base.apk=$p"; done;;
+  *uninstall-system-updates*) for a in "$@"; do last=$a; done; echo "$last" >> "{d}/removidos";;
+  *"pm path"*) echo "${{PM_PATH:-package:/system/priv-app/x.apk}}";;
+esac; exit 0''')
 
     def falso(self, nome, corpo):
         f = self.bin / nome
@@ -948,7 +962,7 @@ class AndroidRoot(unittest.TestCase):
                   f'DADOS="{self.d}/dados"; MICROG_DIR="$DADOS/microg"; '
                   + "".join(f'MICROG_APK[{k}]="{u} {h}"; ' for k, (u, h) in self.apks.items())
                   + comando)
-        e = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", **env)
+        e = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", ESPERA_PAUSA="0", **env)
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=e, timeout=120)
         return r, (self.log.read_text().splitlines() if self.log.exists() else [])
 
@@ -1002,14 +1016,13 @@ class AndroidRoot(unittest.TestCase):
         self.assertTrue((sistema / "app/AuroraStore/AuroraStore.apk").exists())
         self.assertTrue((sistema / "etc/permissions/privapp-permissions-simba-microg.xml").exists())
         texto = "\n".join(log)   # o "sh -c" tem várias linhas
-        self.assertRegex(texto, r"waydroid shell -- sh -c[\s\S]*uninstall-system-updates[\s\S]*pm clear")
-        self.assertIn("com.google.android.gms", texto)
+        self.assertIn("pm clear", texto)
         self.assertFalse(any("restart" in c or "session" in c for c in log), log)   # --sem-reiniciar
-        # de novo: nada a fazer, não acorda o Android
+        # de novo: nada a fazer (só confere se sobrou algo do Google em /data)
         self.log.unlink()
         r, log = self.rodar("migrar_microg --sem-reiniciar")
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "OK"))
-        self.assertEqual(log, [])
+        self.assertFalse([c for c in log if "uninstall" in c or "pm clear" in c or "restart" in c], log)
 
     def test_sem_flag_reinicia_o_container(self):
         r, log = self.rodar("migrar_microg")
@@ -1024,11 +1037,42 @@ class AndroidRoot(unittest.TestCase):
         self.assertFalse((self.overlay / "system/priv-app").exists())
 
     def test_atualizacao_do_google_que_ficou_nao_troca(self):
-        r, _ = self.rodar("migrar_microg --sem-reiniciar", PM_PATH="package:/data/app/~~x/com.google.android.gms-1/base.apk")
+        # o falso ignora o uninstall deste pacote: continua em /data depois de todas as rodadas
+        (self.d / "removidos").write_text("")
+        self.falso("waydroid", 'case "$*" in *getprop*) echo 1;; *"pm list packages"*) '
+                   'echo "package:/data/app/~~x==/com.google.android.gms-1==/base.apk=com.google.android.gms";; esac; exit 0')
+        r, _ = self.rodar("migrar_microg --sem-reiniciar")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("ERRO", r.stdout)
         self.assertTrue((self.overlay / "system/product/priv-app/Phonesky/Phonesky.apk").exists())
         self.assertFalse((self.overlay / "system/priv-app").exists())
+
+    def test_android_caiu_no_meio_da_limpeza(self):
+        """Desfazer a atualização do GMS derruba o sistema do Android: o pm fica mudo por um tempo.
+        Mudo não pode virar "nada sobrou" — espera voltar, confere e só então troca o overlay;
+        a Play Store (com.android.vending) que estava em /data também sai, e o GMS vai por último."""
+        r, log = self.rodar("migrar_microg --sem-reiniciar", MORTO="0",
+                            PM_DATA="com.google.android.gms com.android.vending")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rem = (self.d / "removidos").read_text().split()
+        self.assertEqual(rem, ["com.android.vending", "com.google.android.gms"])
+        (self.d / "morto").write_text("3")   # caiu: o pm não responde 3 vezes
+        r, _ = self.rodar("google_em_data; echo rc=$?")
+        self.assertIn("rc=1", r.stdout)       # sem resposta ≠ lista vazia
+        r, _ = self.rodar("esperar_android && echo voltou")
+        self.assertIn("voltou", r.stdout)
+
+    def test_ja_migrada_com_sobra_em_data(self):
+        """Máquina já com microG, mas a Play Store do Google ficou em /data (o Android ignora o
+        Companion): desfaz só a atualização, sem apagar os dados do microG, e pede reinício."""
+        self.rodar("migrar_microg --sem-reiniciar")
+        self.log.unlink()
+        (self.d / "removidos").unlink(missing_ok=True)
+        r, log = self.rodar("migrar_microg --sem-reiniciar", PM_DATA="com.android.vending")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("REINICIAR", r.stdout)
+        self.assertEqual((self.d / "removidos").read_text().split(), ["com.android.vending"])
+        self.assertFalse([c for c in log if "pm clear" in c], log)
 
     def test_preparar_trata_erro_da_migracao_como_aviso(self):
         src = ROOT.read_text()

@@ -35,10 +35,14 @@ from pathlib import Path
 
 PASTA = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "simba-android"
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
-# apps do próprio Android: fora do menu (só os apps funcionam, o "celular" não aparece);
-# a Play Store fica, é a loja dos apps
+# apps do próprio Android: fora do menu (só os apps funcionam, o "celular" não aparece). A loja
+# dos apps é a Aurora Store (com.aurora.store, fora destes prefixos: fica no menu); o
+# com.android.vending agora é o microG Companion (sem tela útil) e as Configurações do microG
+# (com.google.android.gms) também saem.
 SISTEMA = ("com.android.", "org.lineageos.", "com.google.android.", "android.", "com.simba.inicio")
-SISTEMA_MANTER = {"com.android.vending"}
+SISTEMA_MANTER = set()
+AURORA = "com.aurora.store"
+MICROG = "com.google.android.gms"
 ALTURA_DP = 900   # altura útil da tela em dp: janela de celular fica com cara de celular
 
 # estado compartilhado com o play.py
@@ -64,8 +68,9 @@ INICIO_APK = Path(__file__).resolve().parent / "simba-inicio.apk"
 INICIO_VERSAO = 1   # versionCode do simba-inicio.apk (o construir.sh usa este número)
 # telas "de celular": se uma delas estiver na frente da janela única, ela fecha
 CASCAS = ("com.android.launcher3/", "com.android.settings/.FallbackHome", "RecentsActivity", f"{INICIO_PKG}/")
+# ✕ na Aurora não mata os downloads dela; microG/Companion são serviços
 NUNCA_MATAR = ("com.google.android.gms", "com.android.vending", "com.android.settings",
-               "com.android.systemui", "com.google.android.gsf", INICIO_PKG)
+               "com.android.systemui", "com.google.android.gsf", AURORA, INICIO_PKG)
 # o que está na frente durante o login do Google (para a faxina saber que a janela é do login)
 LOGIN_PACOTES = ("com.google.android.gms/", "com.android.settings/", "com.google.android.setupwizard/",
                  "com.google.android.gsf.login/")
@@ -167,7 +172,7 @@ def definir_modo_waydroid(valor):
 # ---------------------------------------------------------------- trava (dono da janela única)
 
 class Trava:
-    """Quem mexe na janela única (abrir app, Play, login, instalação) pega esta trava antes.
+    """Quem mexe na janela única (abrir app, Aurora, instalação) pega esta trava antes.
     É um flock: se o processo morrer, o sistema solta sozinho e a faxina desfaz o resto."""
 
     def __init__(self, acao, registrar=True):
@@ -361,6 +366,39 @@ def garantir_inicio(adb):
         else:
             return False   # o serviço tenta de novo quando não houver janela
     return True
+
+
+# permissões que a Aurora e o microG pediriam num diálogo no 1º uso: dadas pelo adb (shell pode
+# conceder permissões de execução e appops), para a instalação escondida não parar num diálogo e
+# o Self-Check do microG ficar verde. Só as que cada um declara (o pm ignora as outras).
+PERMISSOES_LOJAS = {
+    AURORA: ("android.permission.POST_NOTIFICATIONS",),
+    MICROG: ("android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION",
+             "android.permission.ACCESS_BACKGROUND_LOCATION", "android.permission.READ_PHONE_STATE",
+             "android.permission.GET_ACCOUNTS", "android.permission.POST_NOTIFICATIONS"),
+    "com.android.vending": ("android.permission.POST_NOTIFICATIONS",),
+}
+_lojas = {"ok": False}
+
+
+def garantir_lojas(adb):
+    """Aurora pode instalar apps (appop REQUEST_INSTALL_PACKAGES) e notificar; microG com as
+    permissões do Self-Check e fora da economia de bateria (notificações push). Idempotente e
+    barato (uma vez por processo depois de dar certo); nada lança. False se a Aurora não está."""
+    if _lojas["ok"]:
+        return True
+    if not (adb.sh("pm", "path", AURORA, timeout=15) or "").strip():
+        return False
+    adb.sh("appops", "set", AURORA, "REQUEST_INSTALL_PACKAGES", "allow", timeout=15)
+    for pkg, perms in PERMISSOES_LOJAS.items():
+        if pkg != AURORA and not (adb.sh("pm", "path", pkg, timeout=15) or "").strip():
+            continue
+        for perm in perms:
+            adb.sh("pm", "grant", pkg, perm, timeout=15)
+    for pkg in (MICROG, AURORA):
+        adb.sh("cmd", "deviceidle", "whitelist", f"+{pkg}", timeout=15)
+    _lojas["ok"] = "allow" in (adb.sh("appops", "get", AURORA, "REQUEST_INSTALL_PACKAGES", timeout=15) or "")
+    return _lojas["ok"]
 
 
 def imersao(adb):
@@ -618,8 +656,8 @@ def fechar(pkg):
     """Botão ✕ / Super+W de um app Android. Fechar a janela pelo Hyprland derruba o Android ao
     abrir o próximo app (o Waydroid tenta fotografar a janela que sumiu), por isso:
       - janela única: encerra o app da frente (como tirá-lo dos recentes) e fecha a janela
-        (active_apps = none). Nunca encerra Play, serviços do Google, Configurações ou a
-        interface do Android — ✕ no login mataria o login; na Play, os downloads —, nem nada
+        (active_apps = none). Nunca encerra a Aurora, o microG, Configurações ou a
+        interface do Android — ✕ na Aurora mataria os downloads —, nem nada
         enquanto o play.py é dono da janela: aí só fecha a janela (ele vê e termina);
       - janela de um app (modo antigo): encerra o app no Android."""
     adb = Adb()
@@ -986,6 +1024,10 @@ def inicio(adb):
         if (adb.sh("getprop", "sys.boot_completed", timeout=5) or "").strip() != "1":
             return
         _inicio["ok"] = garantir_inicio(adb)
+        try:
+            garantir_lojas(adb)   # Aurora/microG sem diálogos de permissão no 1º uso
+        except Exception as e:  # noqa: BLE001
+            log(f"lojas: {e}")
         if not _inicio["ok"] and janelas_android(estrito=True) == []:
             _inicio["falhas"] += 1   # falhou sem janela aberta (ex.: APK com outra chave)
             if _inicio["falhas"] >= 10:
@@ -1066,10 +1108,10 @@ def servico():
                 tela_ok = ajustar_tela(adb)
             ajustar_app(pkg, partes[0])   # tamanho exato (tela cheia derruba o Android)
             if pkg == "Waydroid" and OCULTO.exists():
-                # a Loja está instalando pela Play: a janela trabalha escondida
+                # a Loja está instalando pela Aurora: a janela trabalha escondida
                 _disp(f"hl.dsp.window.move({{ workspace = '{OCULTA}', follow = false, "
                       f"window = 'address:0x{partes[0].removeprefix('0x')}' }})")
-                log("Waydroid: escondida (Loja instalando pela Play)")
+                log("Waydroid: escondida (Loja instalando pela Aurora)")
         except Exception as e:  # noqa: BLE001 — um app estranho não derruba o serviço
             log(f"{pkg}: erro {e}")
 

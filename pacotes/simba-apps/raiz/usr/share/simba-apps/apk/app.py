@@ -51,9 +51,16 @@ def estado_android():
     return dict(p.split("=", 1) for p in out.split() if "=" in p)
 
 
+def precisa_migrar(est=None):
+    """Preparado antes do microG, com o Google Play oficial (MindTheGapps): o preparo troca por
+    microG + Aurora Store (android-root migrar_microg). Pede o Android ligado (ver _comecar)."""
+    est = est if est is not None else estado_android()
+    return est.get("google") == "sim"
+
+
 def android_pronto(est=None):
     est = est if est is not None else estado_android()
-    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico"))
+    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico")) and not precisa_migrar(est)
 
 
 def sessao_ativa():
@@ -330,7 +337,7 @@ def rodar_janela(apk=None, so_preparar=False):
         ("servico", _t("Ligar o serviço do Android")),
         ("rede", _t("Liberar a internet para os apps")),
         ("arm", _t("Instalar a compatibilidade com apps de celular (ARM)")),
-        ("google", _t("Instalar o Google Play")),
+        ("google", _t("Instalar o microG e a Aurora Store")),
         ("janelas", _t("Abrir os apps em janela de celular")),
         ("sessao", _t("Iniciar o Android")),
         ("instalar", _t("Instalar o app")),
@@ -554,8 +561,10 @@ def rodar_janela(apk=None, so_preparar=False):
             if inf.get("split"):
                 avisos.append(_t("Este arquivo é só uma parte de um app dividido (split APK). Ele provavelmente não vai instalar sozinho."))
             est = estado_android()
-            if not android_pronto(est):
-                avisos.append(_t("Primeira vez: o Simba vai preparar o Android com o Google Play, o que baixa cerca de 1 GB e leva alguns minutos. Isso só acontece uma vez."))
+            if precisa_migrar(est):
+                avisos.append(_t("Antes, o Simba troca o Google Play do Android pelo microG e a Aurora Store: os apps da Google Play continuam instalando, sem precisar de conta Google. Seus apps continuam instalados."))
+            elif not android_pronto(est):
+                avisos.append(_t("Primeira vez: o Simba vai preparar o Android com o microG e a Aurora Store, o que baixa cerca de 1 GB e leva alguns minutos. Isso só acontece uma vez."))
             if desktop_de(self.pacote).exists():
                 self.ja_instalado = True
                 self.b_instalar.set_label(_t("Atualizar"))
@@ -593,6 +602,13 @@ def rodar_janela(apk=None, so_preparar=False):
                 self._sessao()
                 return
             self._pulsar = GLib.timeout_add(120, self._pulso)
+            if precisa_migrar(est) and not getattr(self, "_ligou_antes", False):
+                # a troca do Google Play pelo microG desfaz, com o Android LIGADO, as atualizações
+                # do Google em /data (senão o Android manteria o GMS do Google): liga antes
+                self._ligou_antes = True
+                self._etapa("google", "rodando", _t("Ligando o Android para trocar o Google Play…"))
+                self._em_fundo(lambda: garantir_sessao(lambda: self.cancelado), lambda _ok: None if self.cancelado else self._comecar())
+                return
             argv = ["pkexec", str(ROOT), "preparar", idioma_android(), tamanho_celular()]
             if os.environ.get("SIMBA_APK_SUDO"):
                 argv = ["sudo", "-A", str(ROOT), "preparar", idioma_android(), tamanho_celular()]
@@ -729,7 +745,7 @@ def rodar_janela(apk=None, so_preparar=False):
                 elif self.ja_instalado:
                     motivos.append(_t("A versão instalada pode ser de outra origem (assinatura diferente) ou mais nova que esta."))
                 else:
-                    motivos.append(_t("Pode ser um app que exige o Google Play ou um app dividido (split APK)."))
+                    motivos.append(_t("Pode ser um app que exige os serviços do Google ou um app dividido (split APK)."))
                 self._erro(_t("Não foi possível instalar %1", self.info["nome"]), " ".join(motivos), saida)
                 return
             self._etapa("instalar", "feito")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loja do Simba OS — apps para Linux (Flathub) e Android (F-Droid, Google Play e .apk) num só lugar.
+"""Loja do Simba OS — apps para Linux (Flathub) e Android (F-Droid, Google Play pela Aurora Store e .apk) num só lugar.
 
     simba-loja                         abre no Início
     simba-loja appstream://<id>        abre a página de um app do Flathub (usado pelo Menu Iniciar)
@@ -57,7 +57,7 @@ apkmod = _carregar_apk()
 
 
 def _carregar_play():
-    """apk/play.py: instala pela Google Play oficial, escondida (login do Google na 1ª vez)."""
+    """apk/play.py: instala apps da Google Play pela Aurora Store, escondida (sem conta Google)."""
     try:
         sys.path.insert(0, str(APK_DIR))
         spec = importlib.util.spec_from_file_location("simba_play", APK_DIR / "play.py")
@@ -320,10 +320,14 @@ def rotulo_selo(app):
     return Gtk.Label(label=texto, css_classes=["loja-selo", cls], halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
 
 
+MSG_PAGO = _t("A Aurora Store instala da Google Play sem conta Google, por isso só apps grátis.")
+MSG_SEM_AURORA = _t("A Aurora Store ainda não está no Android. Use “Preparar o Android” no menu da Loja.")
+
+
 def notificar_sem_janela(op, ok, detalhe):
     """Resultado de uma operação que terminou com a Loja já fechada: notificação do sistema
-    (com "Abrir" no sucesso). "pago" abre a Play para a compra; "play-visivel" explica a janela
-    da Play que apareceu."""
+    (com "Abrir" no sucesso). "pago": a Aurora sem conta só instala grátis; "aurora-visivel"
+    explica a janela da Aurora que apareceu."""
     app, nome = op.app, op.app.get("nome") or op.app["id"]
     if op.cancelar or detalhe == "cancelado":
         return
@@ -339,15 +343,13 @@ def notificar_sem_janela(op, ok, detalhe):
                 '[ "$r" = abrir ] && shift 3 && exec "$@"', "sh", _t("Loja"), _t("Abrir"), txt, *abrir])
         return
     if app.get("origem") == "play" and detalhe == "pago":
-        soltar(["notify-send", "-a", _t("Loja"), "-i", "simba-loja", _t("%1 é pago: abrindo a Google Play para a compra", nome)])
-        soltar(["python3", "-I", str(Path(__file__).resolve().parent / "fontes.py"), "abrir-play",
-                f"market://details?id={app.get('id_play') or app['id']}"])
+        soltar(["notify-send", "-a", _t("Loja"), "-i", "simba-loja", _t("%1 é pago", nome), MSG_PAGO])
         return
-    corpo = {"play-visivel": _t("A Google Play precisa da sua atenção na janela que abriu. Resolva por lá e tente de novo."),
+    corpo = {"aurora-visivel": _t("A Aurora Store precisa da sua atenção na janela que abriu. Resolva por lá e tente de novo."),
              "android": _t("O Android não respondeu. Tente de novo."),
              "interrompido": _t("A instalação parou porque um app Android foi aberto. Tente de novo."),
-             "login": _t("Para instalar apps da Google Play, entre com a sua conta Google."),
-             "tempo esgotado": _t("A Google Play demorou demais para instalar. Tente de novo.")}.get(detalhe) \
+             "sem-aurora": MSG_SEM_AURORA,
+             "tempo esgotado": _t("A Aurora Store demorou demais para instalar. Tente de novo.")}.get(detalhe) \
         or _t("Abra a Loja para ver os detalhes e tentar de novo.")
     titulo = {"instalar": _t("Não foi possível instalar %1", nome), "remover": _t("Não foi possível remover %1", nome),
               "atualizar": _t("Não foi possível atualizar %1", nome)}[op.acao]
@@ -624,46 +626,26 @@ class Loja(GObject.Object):
         return st == 0, "\n".join(log[-60:])
 
     def _play(self, op):
-        """Instala pela Play Store oficial, escondida; o progresso aparece aqui na Loja.
-        Sem conta Google no Android, abre o login do Google (deitado) e continua depois."""
+        """Instala um app da Google Play pela Aurora Store (conta anônima, sem conta Google),
+        escondida; o progresso aparece aqui na Loja."""
         app = op.app
         if not playmod:
             return False, "play.py ausente"
         op.progresso(None, _t("Ligando o Android…"))
         if apkmod and not apkmod.garantir_sessao(lambda: op.cancelar, lambda s: op.progresso(None, s)):
             return False, _t("O Android não iniciou.")
-        textos = {"Abrindo a Google Play…": _t("Preparando…"), "Baixando pela Google Play…": _t("Baixando…"),
+        textos = {"Abrindo a Aurora Store…": _t("Preparando…"), "Baixando pela Aurora Store…": _t("Baixando…"),
                   "Instalando…": _t("Instalando…"), "Instalado": _t("Instalado"),
                   "Aguardando outra instalação…": _t("Aguardando outra instalação…"),
                   "Feche o app Android aberto para instalar…": _t("Feche o app Android aberto para instalar…"),
-                  "Feche o app Android minimizado para instalar…": _t("Feche o app Android minimizado para instalar…"),
-                  "Feche o app Android aberto para entrar na conta Google…":
-                      _t("Feche o app Android aberto para entrar na conta Google…"),
-                  "Feche o app Android minimizado para entrar na conta Google…":
-                      _t("Feche o app Android minimizado para entrar na conta Google…"),
-                  "login": _t("Entre com a sua conta Google na janela que abriu…")}
+                  "Feche o app Android minimizado para instalar…": _t("Feche o app Android minimizado para instalar…")}
 
         def prog(f, t):
             op.progresso(f, textos.get(t) or _t(t))
-        for tentativa in range(2):
-            try:
-                return playmod.instalar(app["id"], prog, lambda: op.cancelar)
-            except playmod.ErroPlay as e:
-                if str(e) == "login" and tentativa == 0:
-                    op.progresso(None, _t("Preparando o login do Google…"))
-                    try:
-                        # o aviso só diz "entre na janela que abriu" quando ela abriu de fato
-                        # (antes disso pode estar esperando a pessoa fechar um app Android)
-                        entrou = playmod.entrar(aviso=lambda t: prog(None, t), cancelado=lambda: op.cancelar)
-                    except playmod.ErroPlay as e2:
-                        return False, {"android": "android", "interrompido": "interrompido"}.get(str(e2), str(e2))
-                    if not entrou:
-                        return False, _t("Para instalar apps da Google Play, entre com a sua conta Google.")
-                    continue
-                if str(e) == "pago":
-                    return False, "pago"   # a janela abre a Play para a compra (_terminou)
-                return False, str(e)
-        return False, "login"
+        try:
+            return playmod.instalar(app["id"], prog, lambda: op.cancelar)
+        except playmod.ErroPlay as e:
+            return False, str(e)   # "pago", "sem-aurora", "android"…: _terminou explica
 
     def _android(self, op):
         app = op.app
@@ -777,7 +759,7 @@ class BotaoAcao(Gtk.Box):
     def _instalar(self):
         app = self.app
         if app["origem"] == "play" and not app.get("gratis", True):
-            self.janela.abrir_play(app.get("id_play") or None, app.get("termo"))   # compra: na Play
+            self.janela.abrir_play(app.get("id_play") or None, app.get("termo"))   # pago: só a página
             return
         if app["tipo"] == "android" and not self.loja.android_ok:
             self.janela.preparar_android()
@@ -798,8 +780,8 @@ class BotaoAcao(Gtk.Box):
                 self.barra.set_fraction(op.fracao)
             return
         if app["origem"] == "play" and not loja.instalado(app) and not app.get("gratis", True):
-            self.b_instalar.set_label(_t("Comprar na Google Play"))
-            self.b_instalar.set_tooltip_text(_t("App pago: a compra é feita na Play Store, com a sua conta Google"))
+            self.b_instalar.set_label(_t("Ver na Aurora Store"))
+            self.b_instalar.set_tooltip_text(MSG_PAGO)
             self.pilha.set_visible_child_name("nao")
             return
         if loja.instalado(app):
@@ -1714,7 +1696,7 @@ class Janela(Adw.ApplicationWindow):
         tx.append(Gtk.Label(label=_t("Busque qualquer app da Google Play: ele instala direto no Android do Simba."),
                             xalign=0, wrap=True, css_classes=["loja-sub"]))
         ban.append(tx)
-        b = Gtk.Button(label=_t("Abrir a Google Play"), css_classes=["pill", "suggested-action"], valign=Gtk.Align.CENTER)
+        b = Gtk.Button(label=_t("Abrir a Aurora Store"), css_classes=["pill", "suggested-action"], valign=Gtk.Align.CENTER)
         b.connect("clicked", lambda *_: self.abrir_play())
         ban.append(b)
         return self._adaptavel(ban)
@@ -1766,7 +1748,7 @@ class Janela(Adw.ApplicationWindow):
         self.and_preparar.append(Gtk.Image(icon_name="simba-android", pixel_size=48))
         tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
         tx.append(Gtk.Label(label=_t("O Android ainda não foi preparado"), xalign=0, css_classes=["heading"]))
-        tx.append(Gtk.Label(label=_t("Na primeira vez o Simba baixa o Android com o Google Play (cerca de 1 GB)."),
+        tx.append(Gtk.Label(label=_t("Na primeira vez o Simba baixa o Android com a Aurora Store (cerca de 1 GB)."),
                             xalign=0, wrap=True))
         self.and_preparar.append(tx)
         b = Gtk.Button(label=_t("Preparar o Android"), css_classes=["pill", "suggested-action"], valign=Gtk.Align.CENTER)
@@ -1778,14 +1760,14 @@ class Janela(Adw.ApplicationWindow):
         ban.append(Gtk.Image(icon_name="simba-android", pixel_size=64))
         tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
         tx.append(Gtk.Label(label=_t("Apps Android no seu computador"), xalign=0, wrap=True, css_classes=["loja-banner-titulo"]))
-        tx.append(Gtk.Label(label=_t("Busque aqui: apps livres do F-Droid e do IzzyOnDroid instalam direto, e os da Google Play aparecem junto e instalam pela Play Store."),
+        tx.append(Gtk.Label(label=_t("Busque aqui: apps livres do F-Droid e do IzzyOnDroid instalam direto, e os da Google Play aparecem junto e instalam pela Aurora Store, sem conta Google."),
                             xalign=0, wrap=True, css_classes=["loja-sub"]))
         ban.append(tx)
         bts = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
         b_apk = Gtk.Button(label=_t("Instalar arquivo APK…"), css_classes=["pill"],
                            tooltip_text=_t("Instalar um app Android a partir de um arquivo .apk"))
         b_apk.connect("clicked", lambda *_: self.escolher_apk())
-        b_play = Gtk.Button(label=_t("Abrir na Google Play"), css_classes=["pill", "suggested-action"])
+        b_play = Gtk.Button(label=_t("Abrir a Aurora Store"), css_classes=["pill", "suggested-action"])
         b_play.connect("clicked", lambda *_: self.abrir_play())
         bts.append(b_apk)
         bts.append(b_play)
@@ -1964,7 +1946,7 @@ class Janela(Adw.ApplicationWindow):
         self.b_titulo.set_label({("linux",): _t("Resultados para “%1” em apps Linux", termo),
                                  ("android",): _t("Resultados para “%1” em apps Android", termo)}.get(
                                      escopo, _t("Resultados para “%1”", termo)))
-        self.b_play_titulo.set_label(_t("Buscar “%1” na Google Play", termo))
+        self.b_play_titulo.set_label(_t("Buscar “%1” na Aurora Store", termo))
         self.b_play.set_visible("android" in escopo)
         self.resultados = {t: None for t in escopo}
         if "android" in escopo:
@@ -2246,7 +2228,7 @@ class Janela(Adw.ApplicationWindow):
             b.connect("clicked", lambda *_: self.procurar_atualizacoes(ligar_android=True))
             r.add_suffix(b)
             self.upd_lista.append(self._embrulhar(r))
-        nota = Gtk.Label(label=_t("Apps da Google Play são atualizados pela própria Play Store."), xalign=0,
+        nota = Gtk.Label(label=_t("Apps da Google Play são atualizados pela Aurora Store."), xalign=0,
                          css_classes=["dim-label", "caption"], wrap=True)
         self.upd_lista.append(nota)
         self._filtrar_listas(self.busca.get_text().strip() if self.abas.get_visible_child_name() == "biblioteca" else "")
@@ -2330,7 +2312,7 @@ class Janela(Adw.ApplicationWindow):
         if not self.loja.android_ok:
             self.preparar_android()
             return
-        self.toast(_t("Abrindo a Google Play…"))
+        self.toast(_t("Abrindo a Aurora Store…"))
 
         def corre():
             if not apkmod.garantir_sessao():
@@ -2344,7 +2326,7 @@ class Janela(Adw.ApplicationWindow):
                 msg = {"android": _t("O Android não respondeu. Tente de novo."),
                        "ocupado": _t("O Android está ocupado. Tente de novo em instantes."),
                        "interrompido": _t("Um app Android foi aberto. Tente de novo."),
-                       "login": _t("Para abrir a Google Play, entre com a sua conta Google.")}.get(
+                       "sem-aurora": MSG_SEM_AURORA}.get(
                     str(_e), _t("O Android não iniciou. Tente de novo."))
             else:
                 msg = _t("O Android não iniciou. Tente de novo.")
@@ -2415,8 +2397,7 @@ class Janela(Adw.ApplicationWindow):
             self.toast(_t("Cancelado."))
             return
         if not ok and op.app.get("origem") == "play" and detalhe == "pago":
-            self.toast(_t("%1 é pago: abrindo a Google Play para a compra", nome))
-            self.abrir_play(op.app.get("id_play") or op.app["id"])
+            self.toast(_t("%1 é pago", nome) + " — " + MSG_PAGO)
             return
         if ok:
             txt = {"instalar": _t("%1 foi instalado", nome), "remover": _t("%1 foi removido", nome),
@@ -2436,14 +2417,15 @@ class Janela(Adw.ApplicationWindow):
         if erro is not None:
             corpo = msg_erro(erro)
         elif op.app.get("origem") == "play" and op.acao != "remover":
-            corpo = {"tempo esgotado": _t("A Google Play demorou demais para instalar. Tente de novo."),
+            corpo = {"tempo esgotado": _t("A Aurora Store demorou demais para instalar. Tente de novo."),
                      "android": _t("O Android não respondeu. Tente de novo."),
                      "interrompido": _t("A instalação parou porque um app Android foi aberto. Tente de novo."),
-                     "play-visivel": _t("A Google Play precisa da sua atenção na janela que abriu. Resolva por lá e tente de novo."),
+                     "aurora-visivel": _t("A Aurora Store precisa da sua atenção na janela que abriu. Resolva por lá e tente de novo."),
+                     "sem-aurora": MSG_SEM_AURORA,
                      "ocupado": _t("O Android está ocupado. Tente de novo em instantes."),
                      "pacote": _t("Este app não tem um nome de pacote Android válido."),
-                     "login": _t("Para instalar apps da Google Play, entre com a sua conta Google.")}.get(
-                detalhe, detalhe or _t("A Google Play não conseguiu instalar o app. Tente de novo."))
+                     "pago": MSG_PAGO}.get(
+                detalhe, detalhe or _t("A Aurora Store não conseguiu instalar o app. Tente de novo."))
         elif op.app["tipo"] == "android" and op.acao != "remover":
             corpo = _t("O Android recusou o app. Se ele já estava instalado de outra fonte (Google Play, outro .apk), remova-o antes e tente de novo.")
         else:
@@ -2618,10 +2600,10 @@ class PaginaApp(Adw.NavigationPage):
         if d.get("livre") is False and d["tipo"] == "linux":
             avisos.append(_t("App proprietário: o código não é aberto."))
         if d.get("origem") == "play":
-            avisos.append(_t("App da Google Play: a Loja instala pela Play Store oficial, com a sua conta Google. "
-                             "Na primeira vez, ela pede para você entrar na conta."))
+            avisos.append(_t("App da Google Play: a Loja instala pela Aurora Store, sem conta Google. "
+                             "Apps que pedem os serviços do Google usam o microG."))
         if d["tipo"] == "android" and not self.janela.loja.android_ok:
-            avisos.append(_t("Na primeira vez, o Simba prepara o Android com o Google Play (cerca de 1 GB, alguns minutos)."))
+            avisos.append(_t("Na primeira vez, o Simba prepara o Android com a Aurora Store (cerca de 1 GB, alguns minutos)."))
         for a in avisos:
             av = Gtk.Box(spacing=10, css_classes=["loja-aviso"])
             av.append(Gtk.Image(icon_name="dialog-information-symbolic"))
@@ -2701,7 +2683,7 @@ class PaginaApp(Adw.NavigationPage):
             r.connect("activated", lambda *_: Gtk.UriLauncher(uri=d["site"]).launch(self.janela, None, None))
             g.add(r)
         if d["tipo"] == "android" and d.get("origem") != "play":
-            r = Adw.ActionRow(title=_t("Ver na Google Play"), subtitle=_t("Abre a página deste app na Play Store do Android"),
+            r = Adw.ActionRow(title=_t("Ver na Aurora Store"), subtitle=_t("Abre a página deste app da Google Play na Aurora Store do Android"),
                               activatable=True)
             r.add_prefix(Gtk.Image(icon_name="simba-android"))
             r.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))

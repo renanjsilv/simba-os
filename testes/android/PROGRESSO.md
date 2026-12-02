@@ -125,3 +125,68 @@ python3 -I ~/simba-os/testes/android/test_integracao.py
   plugin recompilado (botão voltar) e recarregado; serviço reiniciado.
 - Tela inicial do Simba (preta) instalada no Android e definida como HOME (`com.simba.inicio/.Inicio`).
   Para voltar ao launcher antigo: `adb shell cmd package set-home-activity com.android.launcher3/.uioverrides.QuickstepLauncher`.
+
+---
+# microG + Aurora Store no lugar do Google Play (MindTheGapps) — 2026-12-02
+
+Objetivo: ninguém precisa registrar o aparelho em google.com/android/uncertified.
+
+## Achados (verificados offline, sem mexer no Android)
+- Spoofing: a imagem (lineage_waydroid_x86_64 13 TQ3A.230901.001, build 2026-09-27, userdebug)
+  NÃO tem a permissão FAKE_PACKAGE_SIGNATURE no framework-res, mas o services.jar tem o spoofing
+  RESTRITO do LineageOS para o microG (strings MICROG_REAL_SIGNATURE/MICROG_FAKE_SIGNATURE,
+  isMicrogSigned, generateFakeSignature, meta-data "fake-signature"). Certificados embutidos
+  (extraídos do classes2.dex): real = "C=DE, O=NOGAPPS Project" sha256 9BD06727…D14165 (chave
+  oficial do microG); falso = Google (F0FD6C5B…DB83). Só funciona com APKs OFICIAIS do microG
+  (assinados pela chave NOGAPPS) que tenham o meta-data fake-signature. MinMicroG/waydroid_script
+  `install microg` = versões de 2023: descartado.
+  Como conferir: debugfs -R "dump /system/framework/services.jar x" system.img; strings no dex.
+- APKs fixados (sha256 = índice do repo; assinatura conferida com apksigner do ~/sdk):
+  - microG Services com.google.android.gms 0.3.18.252432 (252432036)
+    https://microg.org/fdroid/repo/com.google.android.gms-252432036.apk
+    1094fa60ace2367ac52bd08d1bd4f33fa8144ba930e355121b28234b8ebbf382 (meta-data fake-signature ✓)
+  - microG Companion com.android.vending 0.3.18.40226 (84022636)
+    https://microg.org/fdroid/repo/com.android.vending-84022636.apk
+    3f1bde2f72bca746fbb53b61a32c2a85fcb026f886ee96d6fe9a05de9a6c6d5b (fake-signature ✓)
+  - Aurora Store 4.8.4 (76) F-Droid https://f-droid.org/repo/com.aurora.store_76.apk
+    fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11 (assinatura F-Droid 5c83c767…)
+- ro.control_privapp_permissions=enforce → priv-app sem allowlist exata = bootloop. Permissões
+  privilegiadas da plataforma pedidas (calculado do manifest x framework-res, flag 0x10):
+  GmsCore: CHANGE_DEVICE_IDLE_TEMP_WHITELIST DUMP INSTALL_LOCATION_PROVIDER INTERACT_ACROSS_USERS
+  LOCATION_HARDWARE MANAGE_USB MODIFY_PHONE_STATE NETWORK_SCAN START_ACTIVITIES_FROM_BACKGROUND
+  UPDATE_APP_OPS_STATS UPDATE_DEVICE_STATS WATCH_APPOPS. Companion: DELETE_PACKAGES
+  INSTALL_PACKAGES INTERACT_ACROSS_USERS. Aurora: nenhuma (vai em /system/app, não priv).
+- Aurora: market:// passa por DeepLinkConfirmActivity (preferência "Confirmar links externos");
+  ComposeActivity é a MAIN. Instala por sessão → diálogo do instalador do Android (sem
+  INSTALL_PACKAGES). Tem passo de microG no onboarding (pulado se microG instalado).
+- Esta máquina: /data/app tem ATUALIZAÇÕES assinadas pelo Google de com.google.android.gms e
+  com.android.vending (+ apps.restore, partnersetup, contactkeys, verifier). Com versão maior
+  que a do microG, o Android manteria o GMS do Google e ignoraria o microG do /system →
+  a migração precisa `pm uninstall-system-updates` + `pm clear` com o Android LIGADO, antes de
+  trocar os arquivos. Overlay atual do MindTheGapps: system/product/{priv-app,app,etc,overlay,
+  framework,lib*}, system/system_ext/{priv-app,etc}, system/addon.d (30-gapps), product/etc/init/
+  gapps.rc (este fora da lista do `remove gapps` do waydroid_script). Widevine está em
+  overlay/vendor (não é tocado).
+
+## Plano / estado
+- [x] android-root: etapa "google" → microG+Aurora (instalar_microg, baixar_apk sha256, privapp xml);
+      `android-root microg [--sem-reiniciar]` (migrar_microg) idempotente; `certificado` removido.
+      O script pode ser `source`ado (testes) — exigir_root/OVERLAY/SYS substituíveis.
+- [x] play.py: Aurora no lugar da Play (abrir/instalar); conta()/entrar() removidos; confirma o
+      instalador do Android só com sessão do pacote criada pela Aurora (sessao_da_aurora)
+- [x] janelas.py: Aurora no menu, vending (Companion) fora; garantir_lojas (appops/pm grant/deviceidle)
+- [x] loja (fontes/app), simba-play-link.desktop, apk/app.py (precisa_migrar → preparo liga o
+      Android antes e o preparo migra)
+- [x] en.json (24 frases novas)
+- [x] testes: 75 passando (02/12). Play/login → Aurora (TelaAurora, Instalar, Abrir, Lojas) e
+      AndroidRoot (source do script, overlay temporário, APKs file:// com sha256, waydroid/systemctl
+      falsos): migração completa + idempotente, Android desligado não mexe, atualização do Google
+      que ficou em /data não troca, hash errado não instala, allowlist = lista calculada.
+- Commit local feito; NADA instalado em /usr e nada rodado no Android desta máquina.
+
+## Migração desta máquina (a fazer pelo agente principal, depois de instalar os arquivos)
+1. `sudo -A /usr/share/simba-apps/apk/android-root microg --sem-reiniciar` (Android precisa estar
+   com a sessão RUNNING; ele descongela e usa `waydroid shell`). Saída esperada: "REINICIAR …".
+2. Por último, separado: `sudo -A systemctl restart waydroid-container.service`
+   (depois a Loja/qualquer app religa a sessão).
+- Tentativa de descompilar a Aurora com jadx foi NEGADA pelo classificador: usei só aapt2 (rótulos).

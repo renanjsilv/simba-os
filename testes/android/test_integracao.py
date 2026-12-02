@@ -11,10 +11,13 @@ Isolamento (o revisor pegou a suíte anterior mudando o tamanho das janelas no H
 
 Roda com: python3 -I testes/android/test_integracao.py
 """
+import hashlib
 import json
 import os
 import stat
+import subprocess
 import sys
+import zipfile
 import tempfile
 import time
 import unittest
@@ -164,60 +167,81 @@ class Atalhos(Base):
         self.assertTrue(os.access(copia, os.X_OK))
         self.assertIn("Exec=notas", outro.read_text())
 
-    def test_apps_de_sistema_saem_do_menu_e_play_fica(self):
+    def test_apps_de_sistema_saem_do_menu_e_aurora_fica(self):
         apps = self.pasta / "apps"
         apps.mkdir()
-        (apps / "waydroid.com.android.settings.desktop").write_text(
-            "[Desktop Entry]\nType=Application\nName=Configurações\nExec=waydroid app launch com.android.settings\n")
-        (apps / "waydroid.com.android.vending.desktop").write_text(
-            "[Desktop Entry]\nType=Application\nName=Play Store\nExec=waydroid app launch com.android.vending\n")
+        for pkg, nome in (("com.android.settings", "Configurações"), ("com.android.vending", "microG Companion"),
+                          ("com.google.android.gms", "Configurações do microG"), ("com.aurora.store", "Aurora Store")):
+            (apps / f"waydroid.{pkg}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName={nome}\nExec=waydroid app launch {pkg}\n")
         self.patch(janelas, "APPS", apps)
         self.patch(janelas, "_area_dir", [self.pasta / "sem-area"])
         janelas.esconder_sistema({"mtime": None, "area": None})
-        self.assertIn("NoDisplay=true", (apps / "waydroid.com.android.settings.desktop").read_text())
-        play_txt = (apps / "waydroid.com.android.vending.desktop").read_text()
-        self.assertNotIn("NoDisplay=true", play_txt)
-        self.assertIn("simba-android-abrir com.android.vending", play_txt)
+        for pkg in ("com.android.settings", "com.android.vending", "com.google.android.gms"):
+            self.assertIn("NoDisplay=true", (apps / f"waydroid.{pkg}.desktop").read_text(), pkg)
+        aurora = (apps / "waydroid.com.aurora.store.desktop").read_text()
+        self.assertNotIn("NoDisplay=true", aurora)
+        self.assertIn("simba-android-abrir com.aurora.store", aurora)
 
 
 # ======================================================================== tela da Play
 
-PLAY_XML = ('<?xml version="1.0"?><hierarchy rotation="0">'
-            '<node package="com.whatsapp" text="Instalar" clickable="true" enabled="true" bounds="[0,0][100,100]"/>'
-            '<node package="com.android.vending" text="{texto}" clickable="true" enabled="true" '
-            'bounds="[10,10][110,110]"/></hierarchy>')
+AURORA_TOPO = "com.aurora.store/.ComposeActivity"
+INSTALADOR_TOPO = "com.android.packageinstaller/.PackageInstallerActivity"
 
 
-class TelaPlay(Base):
-    def test_tela_so_da_play(self):
-        adb = FakeAdb({"uiautomator dump": "", "cat ": PLAY_XML.format(texto="Instalar")})
+def xml(*nos):
+    """Tela falsa do uiautomator: nos = (pacote, texto) ou (pacote, texto, clicável)."""
+    out = ['<?xml version="1.0"?><hierarchy rotation="0">']
+    for i, n in enumerate(nos):
+        pkg, txt = n[0], n[1]
+        cl = "true" if (n[2] if len(n) > 2 else True) else "false"
+        out.append(f'<node package="{pkg}" text="{txt}" clickable="{cl}" enabled="true" '
+                   f'bounds="[0,{i * 20}][10,{i * 20 + 10}]"/>')
+    return "".join(out) + "</hierarchy>"
+
+
+def centro(i):
+    return ("5", str(i * 20 + 5))
+
+
+AURORA_XML = xml(("com.whatsapp", "Instalar"), ("com.aurora.store", "Instalar"))
+
+
+class TelaAurora(Base):
+    def test_tela_so_da_aurora(self):
+        adb = FakeAdb({"uiautomator dump": "", "cat ": AURORA_XML})
         elems = play.tela(adb)
-        self.assertEqual([e["centro"] for e in elems], [(60, 60)])
+        self.assertEqual([e["centro"] for e in elems], [(5, 25)])
 
-    def test_tocar_so_com_play_na_frente(self):
+    def test_tocar_so_com_aurora_na_frente(self):
         adb = FakeAdb()
         play.esconder(True)
         self.patch(janelas, "topo", lambda a: "com.whatsapp/.Main")
         self.assertFalse(play.tocar(adb, {"centro": (50, 50)}))
-        self.patch(janelas, "topo", lambda a: "com.android.vending/.AssetBrowserActivity")
+        self.patch(janelas, "topo", lambda a: "com.android.vending/.AssetBrowserActivity")   # nem o Companion
+        self.assertFalse(play.tocar(adb, {"centro": (50, 50)}))
+        self.patch(janelas, "topo", lambda a: AURORA_TOPO)
         self.assertTrue(play.tocar(adb, {"centro": (50, 50)}))
         self.assertEqual(adb.taps, [("50", "50")])
 
-    def test_sem_play_oculta_nao_toca(self):
+    def test_sem_instalacao_oculta_nao_toca(self):
         adb = FakeAdb()
-        self.patch(janelas, "topo", lambda a: "com.android.vending/.AssetBrowserActivity")
+        self.patch(janelas, "topo", lambda a: AURORA_TOPO)
         self.assertFalse(play.tocar(adb, {"centro": (50, 50)}))   # a pessoa abriu um app: a tela é dela
         self.assertEqual(adb.taps, [])
 
 
-# ======================================================================== instalar
+# ======================================================================== instalar (Aurora)
 
 class Instalar(Base):
     def setUp(self):
         super().setUp()
-        self.patch(play, "conta", lambda adb=None, estrito=False: "pessoa@exemplo.com")
         self.patch(play, "mostrar_janela", lambda espera=6: True)
-        self.patch(janelas, "topo", lambda a: "com.android.vending/.AssetBrowserActivity")
+        self.patch(janelas, "topo", lambda a: AURORA_TOPO)
+        self.patch(janelas, "garantir_lojas", lambda adb: True)
+        orig = play.instalado
+        self.patch(play, "instalado", lambda adb, pkg: True if pkg == play.AURORA else orig(adb, pkg))
         self.progresso = []
 
     def _instalar(self, adb, **k):
@@ -235,6 +259,33 @@ class Instalar(Base):
         self.assertTrue(janelas.trava_livre())
         self.assertFalse(janelas.DONO.exists())
 
+    def test_abre_a_pagina_na_aurora_sem_conta_google(self):
+        adb = FakeAdb({"am start": "Starting: Intent", "pm path": lambda c: "package:/x" if adb.taps else "",
+                       "uiautomator dump": "", "cat ": AURORA_XML})
+        ok, det = self._instalar(adb, limite=60)
+        self.assertTrue(ok)
+        start = next(c for c in adb.cmds if c.startswith("am start"))
+        self.assertIn("market://details?id=com.exemplo.app -p com.aurora.store", start)
+        self.assertFalse(any("dumpsys account" in c or "ADD_ACCOUNT" in c for c in adb.cmds))
+        self.assertEqual(adb.taps, [centro(1)])   # o "Instalar" da Aurora, nunca o do WhatsApp
+
+    def test_sem_aurora_levanta(self):
+        self.patch(play, "instalado", lambda adb, pkg: False)
+        self.patch(play, "Adb", lambda: FakeAdb())
+        with self.assertRaises(play.ErroPlay) as c:
+            play.instalar("com.exemplo.app")
+        self.assertEqual(str(c.exception), "sem-aurora")
+        self.assertEqual(self.modos, [])
+
+    def test_app_pago(self):
+        tela = xml(("com.aurora.store", "Comprar em R$ 9,90"))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": tela})
+        with self.assertRaises(play.ErroPlay) as c:
+            self._instalar(adb, limite=60)
+        self.assertEqual(str(c.exception), "pago")
+        self.assertEqual(adb.taps, [])
+        self.assertTrue(janelas.trava_livre())
+
     def test_espera_app_minimizado_e_avisa(self):
         seq = [[{"class": "Waydroid", "workspace": {"name": "special:minimizadas"}}]]
         self.patch(janelas, "janelas_android", lambda estrito=False: seq.pop(0) if seq else [])
@@ -244,14 +295,14 @@ class Instalar(Base):
         self.assertIn("Feche o app Android minimizado para instalar…", self.progresso)
         self.assertEqual(det, "cancelado")
 
-    def test_watchdog_mostra_play_e_nao_fecha_janela(self):
+    def test_watchdog_mostra_aurora_e_nao_fecha_janela(self):
         self.patch(play, "SEM_RECONHECER", -1)
         fechou = []
         self.patch(play, "fechar_janelas", lambda espera=8: fechou.append(True))
         adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": "<hierarchy/>"})
         ok, det = self._instalar(adb, limite=60)
-        self.assertEqual((ok, det), (False, "play-visivel"))
-        self.assertFalse(play.OCULTO.exists())   # a Play aparece para a pessoa
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertFalse(play.OCULTO.exists())   # a Aurora aparece para a pessoa
         self.assertEqual(fechou, [])             # e não é fechada no finally
         self.assertTrue(janelas.trava_livre())
 
@@ -264,12 +315,11 @@ class Instalar(Base):
             return "package:/data/app/x" if instal["n"] > 4 else ""
 
         adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
-                       "cat ": PLAY_XML.format(texto="Instalar"), "pm path": pm_path,
-                       "dumpsys package installer": ""})
+                       "cat ": AURORA_XML, "pm path": pm_path, "dumpsys package installer": ""})
         orig_tocar = play.tocar
 
-        def tocar(a, e):
-            r = orig_tocar(a, e)
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
             tocado.append(r)
             janelas.pedir_vez()   # a pessoa abriu um app logo depois do toque
             return r
@@ -277,29 +327,150 @@ class Instalar(Base):
         fechou = []
         self.patch(play, "fechar_janelas", lambda espera=8: fechou.append(True))
         ok, det = self._instalar(adb, limite=60)
-        self.assertEqual(tocado, [True])          # um toque só, no "Instalar" da Play
+        self.assertEqual(tocado, [True])          # um toque só, no "Instalar" da Aurora
         self.assertTrue(ok)
         self.assertEqual(len(adb.taps), 1)        # depois do pedido, nunca mais toca
         self.assertTrue(janelas.trava_livre())    # a trava foi para quem abriu o app
         self.assertFalse(play.OCULTO.exists())
 
-    def test_antes_do_toque_nao_aceita_permissoes(self):
-        xml = ('<hierarchy><node package="com.android.vending" text="Aceitar" clickable="true" enabled="true" '
-               'bounds="[0,0][10,10]"/></hierarchy>')
+    def test_antes_do_toque_nao_aceita_avisos(self):
         self.patch(play, "SEM_RECONHECER", 0.0001)
-        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": xml})
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
+                       "cat ": xml(("com.aurora.store", "OK"), ("com.aurora.store", "Pular"))})
         self._instalar(adb, limite=60)
-        self.assertEqual(adb.taps, [])            # "Aceitar" sem ser dos Termos da Play: não toca
+        self.assertEqual(adb.taps, [])            # OK/Pular só depois do pedido (toque em Instalar)
 
-    def test_antes_do_toque_aceita_termos_da_play(self):
-        xml = ('<hierarchy><node package="com.android.vending" text="Termos de Serviço do Google Play" '
-               'clickable="false" enabled="true" bounds="[0,0][10,10]"/>'
-               '<node package="com.android.vending" text="Aceitar" clickable="true" enabled="true" '
-               'bounds="[0,20][10,30]"/></hierarchy>')
+    def test_primeiro_uso_avanca_e_escolhe_anonimo(self):
+        telas = [xml(("com.aurora.store", "Boas-vindas", False), ("com.aurora.store", "Avançar")),
+                 xml(("com.aurora.store", "Permissões", False), ("com.aurora.store", "Concluir")),
+                 xml(("com.aurora.store", "Conectar-se com Google"), ("com.aurora.store", "Anônimo")),
+                 AURORA_XML]
+        atual = {"i": 0}
+
+        def cat(_):
+            return telas[min(atual["i"], len(telas) - 1)]
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            atual["i"] += 1   # cada toque leva à próxima tela
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": cat,
+                       "pm path": lambda c: "package:/x" if atual["i"] >= 4 else ""})
+        ok, _ = self._instalar(adb, limite=60)
+        self.assertTrue(ok)
+        self.assertEqual(adb.taps, [centro(1), centro(1), centro(1), centro(1)])   # Avançar, Concluir, Anônimo, Instalar
+
+    def test_nunca_toca_login_com_google(self):
         self.patch(play, "SEM_RECONHECER", 0.0001)
-        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": xml})
-        self._instalar(adb, limite=60)
-        self.assertIn(("5", "25"), adb.taps)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
+                       "cat ": xml(("com.aurora.store", "Conectar-se com Google"))})
+        ok, det = self._instalar(adb, limite=60)
+        self.assertEqual(adb.taps, [])
+        self.assertEqual(det, "aurora-visivel")
+
+    def test_confirma_link_externo(self):
+        telas = [xml(("com.aurora.store", "Continuar na Aurora Store?", False), ("com.aurora.store", "Cancelar"),
+                     ("com.aurora.store", "OK")), AURORA_XML]
+        atual = {"i": 0}
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            atual["i"] += 1
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
+                       "cat ": lambda c: telas[min(atual["i"], 1)],
+                       "pm path": lambda c: "package:/x" if atual["i"] >= 2 else ""})
+        ok, _ = self._instalar(adb, limite=60)
+        self.assertTrue(ok)
+        self.assertEqual(adb.taps, [centro(2), centro(1)])   # OK (não Cancelar), depois Instalar
+
+    def _com_instalador(self, sessao):
+        """Depois do toque em Instalar, o diálogo do instalador do Android fica na frente."""
+        estado = {"tocou": False, "confirmou": False}
+        self.patch(janelas, "topo", lambda a: INSTALADOR_TOPO if estado["tocou"] else AURORA_TOPO)
+        orig_tocar = play.tocar
+
+        def tocar(a, e, pacotes=(play.AURORA,)):
+            r = orig_tocar(a, e, pacotes)
+            if r and pacotes == play.INSTALADORES:
+                estado["confirmou"] = True
+            elif r:
+                estado["tocou"] = True
+            return r
+        self.patch(play, "tocar", tocar)
+        self.patch(play, "SEM_RECONHECER", 0.0001)
+        instalador = xml(("com.android.packageinstaller", "Deseja instalar este app?", False),
+                         ("com.android.packageinstaller", "Cancelar"), ("com.android.packageinstaller", "Instalar"))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
+                       "cat ": lambda c: instalador if estado["tocou"] else AURORA_XML,
+                       "dumpsys package installer": sessao,
+                       "pm path": lambda c: "package:/x" if estado["confirmou"] else ""})
+        return self._instalar(adb, limite=60), adb
+
+    def test_confirma_instalador_do_android_so_com_sessao_da_aurora(self):
+        (ok, _), adb = self._com_instalador(
+            "Session 12:\\n  appPackageName=com.exemplo.app installerPackageName=com.aurora.store\\n")
+        self.assertTrue(ok)
+        self.assertEqual(adb.taps, [centro(1), centro(2)])   # Instalar (Aurora), Instalar (Android)
+
+    def test_instalador_de_outro_app_nao_confirma(self):
+        (ok, det), adb = self._com_instalador(
+            "Session 12:\\n  appPackageName=com.malicioso installerPackageName=com.aurora.store\\n"
+            "Session 13:\\n  appPackageName=com.exemplo.app installerPackageName=com.outro.loja\\n")
+        self.assertEqual((ok, det), (False, "aurora-visivel"))   # a pessoa decide na janela
+        self.assertEqual(adb.taps, [centro(1)])               # só o Instalar da Aurora
+
+
+# ======================================================================== Aurora visível
+
+class Abrir(Base):
+    def test_abre_aurora_sem_login(self):
+        adb = FakeAdb({"am start": "Starting: Intent", "pm path com.aurora.store": "package:/system/app/A.apk"})
+        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "Adb", lambda: adb)
+        self.patch(play, "mostrar_janela", lambda espera=6: True)
+        self.patch(janelas, "imersao", lambda a: None)
+        self.patch(janelas, "garantir_lojas", lambda a: True)
+        self.assertTrue(play.abrir("com.whatsapp"))
+        start = next(c for c in adb.cmds if c.startswith("am start"))
+        self.assertIn("-d market://details?id=com.whatsapp -p com.aurora.store", start)
+        self.assertFalse(any("ADD_ACCOUNT" in c or "dumpsys account" in c for c in adb.cmds))
+        self.assertEqual(self.modos, ["Waydroid"])
+        self.assertTrue(janelas.trava_livre())
+
+    def test_sem_aurora(self):
+        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "Adb", lambda: FakeAdb())
+        with self.assertRaises(play.ErroPlay) as c:
+            play.abrir()
+        self.assertEqual(str(c.exception), "sem-aurora")
+
+
+class Lojas(Base):
+    def setUp(self):
+        super().setUp()
+        janelas._lojas["ok"] = False
+        self.addCleanup(janelas._lojas.update, ok=False)
+
+    def test_permissoes_sem_dialogo(self):
+        adb = FakeAdb({"pm path": "package:/system/x.apk",
+                       "appops get com.aurora.store": "REQUEST_INSTALL_PACKAGES: allow"})
+        self.assertTrue(janelas.garantir_lojas(adb))
+        self.assertIn("appops set com.aurora.store REQUEST_INSTALL_PACKAGES allow", adb.cmds)
+        self.assertIn("pm grant com.google.android.gms android.permission.ACCESS_FINE_LOCATION", adb.cmds)
+        self.assertIn("cmd deviceidle whitelist +com.google.android.gms", adb.cmds)
+        n = len(adb.cmds)
+        self.assertTrue(janelas.garantir_lojas(adb))   # uma vez só
+        self.assertEqual(len(adb.cmds), n)
+
+    def test_sem_aurora_nao_mexe(self):
+        adb = FakeAdb()
+        self.assertFalse(janelas.garantir_lojas(adb))
+        self.assertFalse(any(c.startswith(("appops set", "pm grant")) for c in adb.cmds))
 
 
 # ======================================================================== abrir um app
@@ -366,57 +537,6 @@ class Lancar(Base):
 
     def test_pacote_invalido(self):
         self.assertFalse(play.lancar("rm -rf /", self.Aviso()))
-
-
-# ======================================================================== login
-
-class Entrar(Base):
-    def setUp(self):
-        super().setUp()
-        self.patch(play, "janela_ativa", lambda: ("0xloja", False))
-        self.patch(play, "devolver_foco", lambda e: self.foco.append(e))
-        self.patch(play, "mostrar_janela", lambda espera=6: True)
-        self.patch(janelas, "gravar_modo", lambda m: self.gravados.append(m))
-        self.foco, self.gravados = [], []
-
-    def test_login_concluido_fecha_e_devolve_foco(self):
-        contas = iter([None, None, "pessoa@exemplo.com"])
-        self.patch(play, "conta", lambda adb=None, estrito=False: next(contas, "pessoa@exemplo.com"))
-        adb = FakeAdb({"am start": "Starting: Intent"})
-        self.patch(play, "Adb", lambda: adb)
-        self.patch(janelas, "modo", lambda: {"orientacao": "retrato", "max": False})
-
-        def modo(v):
-            self.modos.append(v)
-            self.janelas = [{"class": "Waydroid"}] if v == "Waydroid" else []
-            return True
-        self.patch(play, "modo", modo)
-        self.patch(janelas, "definir_modo_waydroid", modo)
-        avisos = []
-        self.assertEqual(play.entrar(aviso=avisos.append), "pessoa@exemplo.com")
-        self.assertEqual(avisos, ["login"])
-        self.assertEqual(self.modos, ["Waydroid", "none"])      # abriu só o login e fechou sozinho
-        self.assertEqual(self.foco, ["0xloja"])                  # foco de volta à Loja
-        self.assertFalse(janelas.ANTES.exists())
-        self.assertFalse(janelas.LOGIN_ANDROID.exists())
-        self.assertIn({"orientacao": "retrato", "max": False}, self.gravados)
-        self.assertTrue(any(c.startswith("ime enable") for c in adb.cmds))
-        self.assertTrue(any(c.startswith("ime set") for c in adb.cmds))
-        self.assertTrue(janelas.trava_livre())
-
-    def test_ja_tem_conta_nao_abre_nada(self):
-        self.patch(play, "conta", lambda adb=None, estrito=False: "pessoa@exemplo.com")
-        adb = FakeAdb()
-        self.patch(play, "Adb", lambda: adb)
-        self.assertEqual(play.entrar(), "pessoa@exemplo.com")
-        self.assertEqual(self.modos, [])
-
-    def test_android_fora_levanta_android(self):
-        self.patch(play, "pronto", lambda adb, espera=120: False)
-        self.patch(play, "Adb", lambda: FakeAdb())
-        with self.assertRaises(play.ErroPlay) as c:
-            play.entrar()
-        self.assertEqual(str(c.exception), "android")
 
 
 # ======================================================================== vigia e trava
@@ -680,7 +800,7 @@ class TelaInicial(Base):
 
 
 class Tarefas(Base):
-    def test_app_e_play_abrem_por_cima_da_tela_inicial(self):
+    def test_app_e_aurora_abrem_por_cima_da_tela_inicial(self):
         src = (RAIZ / "apk/play.py").read_text()
         import re
         starts = re.findall(r'adb\.sh\("am", "start",[^)]*\)', src, re.S)
@@ -781,6 +901,138 @@ class Orientacao(Base):
                 pass
         self.assertTrue(play.lancar("com.jogo", Aviso()))
         self.assertEqual(ordem, [("ori", "com.jogo"), ("am",)])
+
+
+# ======================================================================== android-root (microG)
+
+ROOT = RAIZ / "apk/android-root"
+
+
+class AndroidRoot(unittest.TestCase):
+    """android-root com `source` (só as funções), overlay numa pasta temporária, APKs falsos por
+    file:// e waydroid/systemctl falsos que só registram. Nada de root, nada de Android."""
+
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp(prefix="android-root-", dir=_TMP))
+        self.overlay = self.d / "overlay"
+        self.bin = self.d / "bin"
+        self.bin.mkdir()
+        self.log = self.d / "chamadas.log"
+        self.apks = {}
+        for k in ("gms", "companion", "aurora"):
+            f = self.d / f"{k}.apk"
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("AndroidManifest.xml", k)
+                if k != "aurora":
+                    z.writestr("lib/x86_64/lib{0}.so".format(k), "elf")
+                    z.writestr("lib/arm64-v8a/lib{0}.so".format(k), "elf")
+            self.apks[k] = (f"file://{f}", hashlib.sha256(f.read_bytes()).hexdigest())
+        # Google Play antigo (MindTheGapps) + Widevine, como numa máquina preparada antes
+        for rel in ("system/product/priv-app/Phonesky/Phonesky.apk", "system/product/priv-app/GmsCore/GmsCore.apk",
+                    "system/product/etc/init/gapps.rc", "system/system_ext/priv-app/SetupWizard/SetupWizard.apk",
+                    "system/addon.d/addond_head", "system/lib64/libhoudini.so",
+                    "vendor/bin/hw/android.hardware.drm-service-lazy.widevine"):
+            (self.overlay / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.overlay / rel).write_text("x")
+        self.falso("systemctl", 'case "$*" in "is-active -q waydroid-container.service") exit ${ATIVO:-0};; esac; exit 0')
+        # waydroid shell: getprop → 1; pm path → onde o pacote está (PM_PATH)
+        self.falso("waydroid", 'case "$*" in *getprop*) echo 1;; *"pm path"*) echo "${PM_PATH:-package:/system/priv-app/x.apk}";; esac; exit 0')
+
+    def falso(self, nome, corpo):
+        f = self.bin / nome
+        f.write_text(f'#!/bin/sh\necho "{nome} $*" >> "{self.log}"\n{corpo}\n')
+        f.chmod(0o755)
+
+    def rodar(self, comando, **env):
+        script = (f'source "{ROOT}"; exigir_root() {{ :; }}; OVERLAY="{self.overlay}"; SYS="$OVERLAY/system"; '
+                  f'DADOS="{self.d}/dados"; MICROG_DIR="$DADOS/microg"; '
+                  + "".join(f'MICROG_APK[{k}]="{u} {h}"; ' for k, (u, h) in self.apks.items())
+                  + comando)
+        e = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", **env)
+        r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=e, timeout=120)
+        return r, (self.log.read_text().splitlines() if self.log.exists() else [])
+
+    def test_sintaxe(self):
+        self.assertEqual(subprocess.run(["bash", "-n", str(ROOT)]).returncode, 0)
+
+    def test_sem_certificado_do_google(self):
+        src = ROOT.read_text()
+        self.assertNotIn("ws_rodar certified", src)
+        self.assertNotIn("certificado)", src)
+        self.assertNotIn("install gapps", src)
+
+    def test_privapp_xml_bate_com_o_microg_fixado(self):
+        """Faltar uma permissão privilegiada na allowlist = bootloop (enforce). Lista calculada do
+        manifest de com.google.android.gms 252432036 e com.android.vending 84022636."""
+        import xml.etree.ElementTree as ET
+        r, _ = self.rodar('printf "%s" "$PRIVAPP_XML"; echo; printf "%s" "${MICROG_APK[gms]} ${MICROG_APK[companion]}"')
+        self.assertIn("252432036", ROOT.read_text())
+        self.assertIn("84022636", ROOT.read_text())
+        raiz = ET.fromstring(r.stdout[:r.stdout.rindex("</permissions>") + 14])
+        perms = {p.get("package"): {x.get("name").split(".")[-1] for x in p} for p in raiz}
+        self.assertEqual(perms["com.google.android.gms"], {
+            "CHANGE_DEVICE_IDLE_TEMP_WHITELIST", "DUMP", "INSTALL_LOCATION_PROVIDER", "INTERACT_ACROSS_USERS",
+            "LOCATION_HARDWARE", "MANAGE_USB", "MODIFY_PHONE_STATE", "NETWORK_SCAN",
+            "START_ACTIVITIES_FROM_BACKGROUND", "UPDATE_APP_OPS_STATS", "UPDATE_DEVICE_STATS", "WATCH_APPOPS"})
+        self.assertEqual(perms["com.android.vending"], {"DELETE_PACKAGES", "INSTALL_PACKAGES", "INTERACT_ACROSS_USERS"})
+
+    def test_estado_mostra_google_e_microg(self):
+        r, _ = self.rodar("tem_google && echo google; tem_microg || echo sem-microg")
+        self.assertEqual(r.stdout.split(), ["google", "sem-microg"])
+
+    def test_hash_errado_nao_instala(self):
+        self.apks["gms"] = (self.apks["gms"][0], "0" * 64)
+        r, _ = self.rodar("instalar_microg; echo rc=$?")
+        self.assertIn("rc=1", r.stdout)
+        self.assertFalse((self.overlay / "system/priv-app").exists())
+
+    def test_migracao_completa_e_idempotente(self):
+        r, log = self.rodar("migrar_microg --sem-reiniciar")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("REINICIAR", r.stdout)
+        sistema = self.overlay / "system"
+        self.assertFalse((sistema / "product/priv-app/Phonesky").exists())
+        self.assertFalse((sistema / "product/etc/init/gapps.rc").exists())
+        self.assertFalse((sistema / "system_ext/priv-app/SetupWizard").exists())
+        self.assertTrue((sistema / "lib64/libhoudini.so").exists())                              # ARM fica
+        self.assertTrue((self.overlay / "vendor/bin/hw/android.hardware.drm-service-lazy.widevine").exists())  # Netflix
+        self.assertTrue((sistema / "priv-app/MicroGGmsCore/MicroGGmsCore.apk").exists())
+        self.assertTrue((sistema / "priv-app/MicroGGmsCore/lib/x86_64/libgms.so").exists())
+        self.assertTrue((sistema / "priv-app/MicroGCompanion/MicroGCompanion.apk").exists())
+        self.assertTrue((sistema / "app/AuroraStore/AuroraStore.apk").exists())
+        self.assertTrue((sistema / "etc/permissions/privapp-permissions-simba-microg.xml").exists())
+        texto = "\n".join(log)   # o "sh -c" tem várias linhas
+        self.assertRegex(texto, r"waydroid shell -- sh -c[\s\S]*uninstall-system-updates[\s\S]*pm clear")
+        self.assertIn("com.google.android.gms", texto)
+        self.assertFalse(any("restart" in c or "session" in c for c in log), log)   # --sem-reiniciar
+        # de novo: nada a fazer, não acorda o Android
+        self.log.unlink()
+        r, log = self.rodar("migrar_microg --sem-reiniciar")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "OK"))
+        self.assertEqual(log, [])
+
+    def test_sem_flag_reinicia_o_container(self):
+        r, log = self.rodar("migrar_microg")
+        self.assertIn("PRONTO", r.stdout)
+        self.assertIn("systemctl restart waydroid-container.service", log)
+
+    def test_android_desligado_nao_mexe(self):
+        r, log = self.rodar("migrar_microg --sem-reiniciar", ATIVO="3")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ERRO ligue o Android", r.stdout)
+        self.assertTrue((self.overlay / "system/product/priv-app/Phonesky/Phonesky.apk").exists())
+        self.assertFalse((self.overlay / "system/priv-app").exists())
+
+    def test_atualizacao_do_google_que_ficou_nao_troca(self):
+        r, _ = self.rodar("migrar_microg --sem-reiniciar", PM_PATH="package:/data/app/~~x/com.google.android.gms-1/base.apk")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ERRO", r.stdout)
+        self.assertTrue((self.overlay / "system/product/priv-app/Phonesky/Phonesky.apk").exists())
+        self.assertFalse((self.overlay / "system/priv-app").exists())
+
+    def test_preparar_trata_erro_da_migracao_como_aviso(self):
+        src = ROOT.read_text()
+        self.assertIn("( migrar_microg --sem-reiniciar ) | sed -u 's/^ERRO /AVISO /'", src)
 
 
 # ======================================================================== isolamento

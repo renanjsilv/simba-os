@@ -27,6 +27,15 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, "/usr/share/simba-apps/idiomas")
+try:
+    from simba_i18n import t as _t  # noqa: E402
+except ImportError:  # fora do Simba (testes)
+    def _t(s, *a):
+        for i, v in enumerate(a, 1):
+            s = s.replace(f"%{i}", str(v))
+        return s
+
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "simba-loja"
 DADOS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
 APPS_DESKTOP = DADOS / "applications"
@@ -62,7 +71,7 @@ FDROID_DESTAQUES = [
 ]
 
 # vitrines da Google Play no Início/aba Android: o que as pessoas mais usam no Brasil (só vitrine:
-# a instalação é pela Play oficial). Pacote que sumir da Play some da vitrine sozinho.
+# a instalação é pela Aurora Store, que baixa da Play sem conta Google). Pacote que sumir da Play some da vitrine sozinho.
 PLAY_POPULARES = [
     "com.whatsapp", "com.instagram.android", "com.zhiliaoapp.musically", "com.nu.production",
     "com.mercadolibre", "com.shopee.br", "br.com.brainweb.ifood", "com.spotify.music",
@@ -698,8 +707,8 @@ def fdroid_buscar(termo, indice=None, n=30):
 
 # ---------------------------------------------------------------- Google Play (só vitrine)
 # A Loja lê a página pública de busca da Play (a mesma que um navegador recebe) para mostrar
-# nome, ícone, nota e capturas. Instalar é sempre pela Play Store oficial do Android: a Loja
-# nunca baixa APKs da Play.
+# nome, ícone, nota e capturas. Instalar é sempre pela Aurora Store dentro do Android (conta
+# anônima dela, sem conta Google): a Loja nunca baixa APKs da Play.
 
 _RE_PKG = re.compile(r"^[A-Za-z][\w]*(\.[\w]+)+$")
 
@@ -942,9 +951,9 @@ def android_versoes():
 
 
 def play_abrir(pkg=None, termo=None, url=None):
-    """Abre a Play Store numa janela de celular (pede o login do Google antes, se preciso).
-    Quem faz é apk/play.py: modo tela única do Waydroid e intent com o pacote da Play explícito
-    (sem seletor "abrir com"). Ver lá por que nunca `waydroid app launch/intent` para a Play."""
+    """Abre a Aurora Store (página de um app da Google Play, uma busca) numa janela de celular.
+    Quem faz é apk/play.py: modo tela única do Waydroid e intent com o pacote da Aurora explícito
+    (sem seletor "abrir com"). Ver lá por que nunca `waydroid app launch/intent`."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "apk"))
     import play
     return play.abrir(pkg, termo, url)
@@ -955,11 +964,12 @@ def _abrir_play_cli(*a, **k):
     try:
         return play_abrir(*a, **k)
     except Exception as e:  # noqa: BLE001
-        print(f"play: {e}", file=sys.stderr)
+        print(f"aurora: {e}", file=sys.stderr)
+        corpo = (_t("A Aurora Store ainda não está no Android. Abra a Loja e prepare o Android de novo.")
+                 if str(e) == "sem-aurora" else _t("O Android não respondeu. Tente de novo."))
         try:
-            subprocess.run(["notify-send", "-a", "Loja", "-i", "simba-android",
-                            "Não foi possível abrir a Google Play",
-                            "O Android não respondeu. Tente de novo."], timeout=5)
+            subprocess.run(["notify-send", "-a", _t("Loja"), "-i", "simba-android",
+                            _t("Não foi possível abrir a Aurora Store"), corpo], timeout=5)
         except OSError:
             pass
         return False
@@ -995,7 +1005,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "indexar":
         print(indexar(sys.argv[2], sys.argv[3]))
     elif len(sys.argv) in (2, 3) and sys.argv[1] == "abrir-play":
-        # link market:// (navegador, outros apps): simba-play-link.desktop
+        # link market:// ou play.google.com (navegador, outros apps) → Aurora: simba-play-link.desktop
         u = sys.argv[2] if len(sys.argv) == 3 else ""
         m = re.match(r"(?:market://|https://play\.google\.com/store/apps/)(details|search)\?(.*)", u)
         q = urllib.parse.parse_qs(m.group(2)) if m else {}

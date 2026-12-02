@@ -2603,9 +2603,6 @@ class PaginaApp(Adw.NavigationPage):
             avisos.append(_t("Atenção, este app tem: %1.", ", ".join(afs)))
         if d.get("livre") is False and d["tipo"] == "linux":
             avisos.append(_t("App proprietário: o código não é aberto."))
-        if d.get("origem") == "play":
-            avisos.append(_t("App da Google Play: a Loja instala pela Aurora Store, sem conta Google. "
-                             "Apps que pedem os serviços do Google usam o microG."))
         if d["tipo"] == "android" and not self.janela.loja.android_ok:
             avisos.append(_t("Na primeira vez, o Simba prepara o Android com a Aurora Store (cerca de 1 GB, alguns minutos)."))
         for a in avisos:

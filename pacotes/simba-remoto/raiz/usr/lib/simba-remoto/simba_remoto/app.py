@@ -58,7 +58,7 @@ def _cartao(spacing=10):
 
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app, codigo_inicial=None):
-        super().__init__(application=app, title="Simba Remoto", default_width=460, default_height=760)
+        super().__init__(application=app, title="Simba Remoto", default_width=1240, default_height=700)
         self.app = app
         self.loop = None
         self.servidor = None
@@ -78,14 +78,14 @@ class Janela(Adw.ApplicationWindow):
         barra.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
-                        margin_top=4, margin_bottom=24, margin_start=20, margin_end=20)
+                        margin_top=0, margin_bottom=20, margin_start=28, margin_end=28)
 
         # --- cabeçalho (igual ao celular)
         cab = Gtk.Box(spacing=14)
         try:
             from pathlib import Path
             logo = Gtk.Picture.new_for_filename(str(Path(__file__).with_name("simba.png")))
-            logo.set_size_request(52, 52)
+            logo.set_size_request(46, 46)
             logo.set_can_shrink(True)
             logo.set_content_fit(Gtk.ContentFit.CONTAIN)
             logo.set_valign(Gtk.Align.CENTER)
@@ -98,9 +98,17 @@ class Janela(Adw.ApplicationWindow):
         cab.append(tit)
         caixa.append(cab)
 
+        # duas colunas (janela 16:9): acessar à esquerda, este computador à direita
+        colunas = Gtk.Box(spacing=24, homogeneous=True, margin_top=18)
+        esq = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        dir_ = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        colunas.append(esq)
+        colunas.append(dir_)
+        caixa.append(colunas)
+
         # --- acessar outro computador
         c = _cartao(4)
-        c.set_margin_top(26)
+        c.set_vexpand(False)
         c.append(_rotulo("Endereço do computador", "heading"))
         c.append(_rotulo("Os 9 dígitos que aparecem no Simba Remoto do outro computador.", "apagado", "caption"))
         self.entrada_conectar = Gtk.Entry(placeholder_text="000 000 000", xalign=0.5, margin_top=12,
@@ -112,28 +120,28 @@ class Janela(Adw.ApplicationWindow):
         bt.set_child(Adw.ButtonContent(icon_name="computer-symbolic", label="Conectar"))
         bt.connect("clicked", lambda *_: self._conectar())
         c.append(bt)
-        caixa.append(c)
+        esq.append(c)
 
         # --- nesta rede / recentes
-        self.caixa_vizinhos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=26)
+        self.caixa_vizinhos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=20)
         tv = Gtk.Box(spacing=8, margin_start=4, margin_bottom=8)
         tv.append(Gtk.Box(css_classes=["ponto"], valign=Gtk.Align.CENTER))
         tv.append(_rotulo("Nesta rede", "secao-viva"))
         self.caixa_vizinhos.append(tv)
         self.lista_vizinhos = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         self.caixa_vizinhos.append(self.lista_vizinhos)
-        caixa.append(self.caixa_vizinhos)
+        esq.append(self.caixa_vizinhos)
         self.vizinhos = []
 
-        self.caixa_recentes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=26)
+        self.caixa_recentes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=20)
         self.caixa_recentes.append(_rotulo("Recentes", "secao", margin_start=4, margin_bottom=8))
         self.lista_recentes = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         self.caixa_recentes.append(self.lista_recentes)
-        caixa.append(self.caixa_recentes)
+        esq.append(self.caixa_recentes)
 
         # --- este computador
         c = _cartao(4)
-        c.set_margin_top(26)
+        c.set_vexpand(False)
         c.append(_rotulo("Este computador", "heading"))
         c.append(_rotulo("Passe este endereço para quem vai acessar.", "apagado", "caption"))
         linha = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=10)
@@ -158,10 +166,10 @@ class Janela(Adw.ApplicationWindow):
         self.botao_desconectar.connect("clicked", lambda *_: self.servidor and self._no_loop(self.servidor.desconectar))
         est.append(self.botao_desconectar)
         c.append(est)
-        caixa.append(c)
+        dir_.append(c)
 
         # --- acesso sem supervisão
-        lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE, margin_top=26)
+        lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE, margin_top=20)
         self.linha_auto = Adw.SwitchRow(title="Acesso sem supervisão",
                                         subtitle="Entre neste computador com uma senha, sem precisar que alguém aceite.")
         self.linha_auto.add_prefix(Gtk.Image(icon_name="dialog-password-symbolic"))
@@ -171,11 +179,11 @@ class Janela(Adw.ApplicationWindow):
         self.linha_senha.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.linha_senha.connect("activated", lambda *_: self._dialogo_senha())
         lista.append(self.linha_senha)
-        caixa.append(lista)
+        dir_.append(lista)
 
         # --- como funciona (mesmos textos do celular)
         c = _cartao(12)
-        c.set_margin_top(26)
+        c.set_margin_top(20)
         for icone, t, sub in (
                 ("weather-storm-symbolic", "Conexão Instantânea",
                  "Acesse e controle outros computadores com alta velocidade e baixa latência."),
@@ -183,16 +191,16 @@ class Janela(Adw.ApplicationWindow):
                  "Conecte com computadores Linux e Windows, e também pelo celular."),
                 ("channel-secure-symbolic", "Criptografia de ponta a ponta",
                  "Sua transmissão de tela e comandos de mouse e teclado são totalmente protegidos.")):
-            ln = Gtk.Box(spacing=12)
+            ln = Gtk.Box(spacing=12, hexpand=True)
             ln.append(Gtk.Image(icon_name=icone, pixel_size=20, valign=Gtk.Align.START, css_classes=["icone-recurso"]))
             col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
             col.append(_rotulo(t, "heading"))
             col.append(_rotulo(sub, "apagado", "caption"))
             ln.append(col)
             c.append(ln)
-        caixa.append(c)
+        dir_.append(c)
 
-        clamp = Adw.Clamp(maximum_size=520, child=caixa)
+        clamp = Adw.Clamp(maximum_size=1240, child=caixa)
         rolagem = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp)
         self.toasts = Adw.ToastOverlay(child=rolagem)
         vista = Adw.ToolbarView(content=self.toasts)

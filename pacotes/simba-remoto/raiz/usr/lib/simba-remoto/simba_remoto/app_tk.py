@@ -65,9 +65,8 @@ class App:
 
         self._montar()
         self.root.update_idletasks()
-        largura = E.px(460)
-        self.root.minsize(largura, 0)
-        alt = min(self.base.winfo_reqheight(), int(self.root.winfo_screenheight() * 0.86))
+        largura, alt = self._tamanho_ideal()
+        self.root.minsize(min(largura, E.px(860)), 0)
         self.root.geometry(f"{largura}x{alt}")
         _centralizar(self.root)
         self.root.deiconify()
@@ -97,6 +96,16 @@ class App:
         # cabeçalho (igual ao celular)
         cab = tk.Frame(base, bg=E.FUNDO)
         cab.pack(fill="x")
+
+        # duas colunas (janela 16:9): acessar à esquerda, este computador à direita
+        colunas = tk.Frame(base, bg=E.FUNDO)
+        colunas.pack(fill="both", expand=True, pady=(E.px(18), 0))
+        colunas.columnconfigure(0, weight=1, uniform="col")
+        colunas.columnconfigure(1, weight=1, uniform="col")
+        esq = tk.Frame(colunas, bg=E.FUNDO)
+        esq.grid(row=0, column=0, sticky="new", padx=(0, E.px(12)))
+        dir_ = tk.Frame(colunas, bg=E.FUNDO)
+        dir_.grid(row=0, column=1, sticky="new", padx=(E.px(12), 0))
         if self.icone_peq:
             tk.Label(cab, image=self.icone_peq, bg=E.FUNDO).pack(side="left", padx=(0, E.px(12)))
         t = tk.Frame(cab, bg=E.FUNDO)
@@ -114,8 +123,8 @@ class App:
         self.menu.add_command(label="Sair", command=self._sair)
 
         # --- acessar outro computador
-        c = E.Cartao(base)
-        c.pack(fill="x", pady=(E.px(22), 0))
+        c = E.Cartao(esq)
+        c.pack(fill="x")
         tk.Label(c, text="Endereço do computador", bg=E.CARTAO, fg=E.TEXTO,
                  font=E.fonte(11, "bold")).pack(anchor="w")
         tk.Label(c, text="Os 9 dígitos que aparecem no Simba Remoto do outro computador.",
@@ -131,15 +140,15 @@ class App:
         self.lbl_aviso_codigo.pack(anchor="w")
 
         # --- nesta rede / recentes
-        self.caixa_vizinhos = tk.Frame(base, bg=E.FUNDO)
+        self.caixa_vizinhos = tk.Frame(esq, bg=E.FUNDO)
         self.caixa_vizinhos.pack(fill="x")
         self.vizinhos = []
-        self.caixa_recentes = tk.Frame(base, bg=E.FUNDO)
+        self.caixa_recentes = tk.Frame(esq, bg=E.FUNDO)
         self.caixa_recentes.pack(fill="x")
 
         # --- este computador
-        c = E.Cartao(base)
-        c.pack(fill="x", pady=(E.px(22), 0))
+        c = E.Cartao(dir_)
+        c.pack(fill="x")
         topo = tk.Frame(c, bg=E.CARTAO)
         topo.pack(fill="x")
         tk.Label(topo, text="Este computador", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(11, "bold")).pack(side="left")
@@ -161,19 +170,19 @@ class App:
                                    anchor="w")
         self.lbl_estado.pack(fill="x")
         self.lbl_sub_estado = tk.Label(tx, text="Só um instante", bg=E.CAMPO, fg=E.APAGADO,
-                                       font=E.fonte(8), anchor="w", justify="left", wraplength=E.px(280))
+                                       font=E.fonte(8), anchor="w", justify="left", wraplength=E.px(380))
         self.lbl_sub_estado.pack(fill="x")
         self.bt_desconectar = E.Botao(est, "Desconectar", self._desconectar, estilo="perigo", tam=9, pady=4)
 
         # --- acesso sem supervisão
-        c = E.Cartao(base)
-        c.pack(fill="x", pady=(E.px(22), 0))
+        c = E.Cartao(dir_)
+        c.pack(fill="x", pady=(E.px(18), 0))
         a = tk.Frame(c, bg=E.CARTAO)
         a.pack(fill="x")
         txa = tk.Frame(a, bg=E.CARTAO)
         txa.pack(side="left", fill="x", expand=True)
         tk.Label(txa, text="Acesso sem supervisão", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10, "bold")).pack(anchor="w")
-        tk.Label(txa, text="Entre neste computador com uma senha,\nsem precisar que alguém aceite.",
+        tk.Label(txa, text="Entre neste computador com uma senha, sem precisar que alguém aceite.",
                  bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), justify="left").pack(anchor="w")
         self.lbl_senha = tk.Label(txa, text="", bg=E.CARTAO, fg=E.DESTAQUE, font=E.fonte(8, "underline"),
                                   cursor="hand2")
@@ -184,8 +193,8 @@ class App:
         self._atualizar_senha()
 
         # --- como funciona (mesmos textos do celular)
-        c = E.Cartao(base)
-        c.pack(fill="x", pady=(E.px(22), 0))
+        c = E.Cartao(dir_)
+        c.pack(fill="x", pady=(E.px(18), 0))
         for i, (simbolo, titulo, sub) in enumerate((
                 ("raio", "Conexão Instantânea",
                  "Acesse e controle outros computadores com alta velocidade e baixa latência."),
@@ -199,7 +208,7 @@ class App:
             col.pack(side="left", fill="x", expand=True)
             tk.Label(col, text=titulo, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10, "bold")).pack(anchor="w")
             tk.Label(col, text=sub, bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), justify="left", anchor="w",
-                     wraplength=E.px(330)).pack(anchor="w", fill="x")
+                     wraplength=E.px(420)).pack(anchor="w", fill="x")
         self._atualizar_recentes()
 
     def _rolar(self, e):
@@ -264,7 +273,7 @@ class App:
             w.destroy()
         pai.configure(height=1)                     # Tk não encolhe um quadro que ficou vazio
         t = tk.Frame(pai, bg=E.FUNDO)
-        t.pack(fill="x", pady=(E.px(22), E.px(8)), padx=(E.px(4), 0))
+        t.pack(fill="x", pady=(E.px(18), E.px(8)), padx=(E.px(4), 0))
         if viva:
             E.Ponto(t, E.OK, tam=8).pack(side="left", padx=(0, E.px(8)))
         tk.Label(t, text=titulo, bg=E.FUNDO, fg=E.TEXTO if viva else E.APAGADO,
@@ -338,11 +347,18 @@ class App:
         remover_recente(codigo)
         self._atualizar_recentes()
 
+    def _tamanho_ideal(self):
+        """Janela 16:9; cresce na altura só se o conteúdo não couber (até 90% da tela)."""
+        largura = min(E.px(1120), int(self.root.winfo_screenwidth() * 0.92))
+        alt = max(largura * 9 // 16, self.base.winfo_reqheight())
+        return largura, min(alt, int(self.root.winfo_screenheight() * 0.9))
+
     def _ajustar_altura(self):
         self.root.update_idletasks()
-        if self.root.state() == "normal" and hasattr(self, "tela"):
-            alt = min(self.base.winfo_reqheight(), int(self.root.winfo_screenheight() * 0.86))
-            self.root.geometry(f"{self.root.winfo_width()}x{alt}")
+        if self.root.state() == "normal" and hasattr(self, "tela") and self.root.winfo_ismapped():
+            _l, alt = self._tamanho_ideal()
+            if alt > self.root.winfo_height():
+                self.root.geometry(f"{self.root.winfo_width()}x{alt}")
 
     # ------------------------------------------------------------------ este PC
     def _copiar(self):

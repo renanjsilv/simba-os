@@ -32,7 +32,7 @@ journalctl -t simba-shell -n "$lines" --no-pager --quiet 2>/dev/null || true
 
 section "Relevant processes"
 ps -eo pid=,args= \
-  | grep -E 'quickshell -n -p|simba-system-sleep-monitor|systemd-inhibit.*Lock screen before suspend|org\.simba\.screensaver|simba-screensaver|(^|/| )ttfx( |$)' \
+  | grep -E 'quickshell -n( --no-detailed-logs)? -p|simba-system-sleep-monitor|systemd-inhibit.*Lock screen before suspend|org\.simba\.screensaver|simba-screensaver|(^|/| )ttfx( |$)' \
   | grep -v grep || true
 
 section "Sleep lock service"

@@ -15,12 +15,16 @@ _simba_nvidia_sono() {
 
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
-  systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
+  systemctl --global enable simba-portal-cativo.service simba-chaveiro.service >/dev/null 2>&1 || true
   _simba_nvidia_sono
 }
 
 post_upgrade() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  # 1.1.9-65: avisa (e resolve) o chaveiro com senha que pedia senha a cada início de sessão.
+  if (( $(vercmp "$2" 1.1.9-65) < 0 )); then
+    systemctl --global enable simba-chaveiro.service >/dev/null 2>&1 || true
+  fi
   if (( $(vercmp "$2" 1.1.9-64) < 0 )); then
     _simba_nvidia_sono
   fi

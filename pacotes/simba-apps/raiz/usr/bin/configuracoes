@@ -32,7 +32,7 @@ pronto() { qs -c configuracoes ipc call configuracoes estado >/dev/null 2>&1; }
 iniciar() {
   pid_vivo && return 0
   # a janela tem botões próprios (Janela.qml): sem a moldura padrão do Qt por cima
-  QT_WAYLAND_DISABLE_WINDOWDECORATION=1 qs -c configuracoes -n -d >/dev/null 2>&1
+  QT_WAYLAND_DISABLE_WINDOWDECORATION=1 qs -c configuracoes -n -d --no-detailed-logs >/dev/null 2>&1
   for _ in $(seq 1 60); do
     pronto && return 0
     sleep 0.1

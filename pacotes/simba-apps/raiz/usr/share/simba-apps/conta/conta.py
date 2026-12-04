@@ -2617,7 +2617,9 @@ def _sincronizar(a):
             elif not temporario or parado_ha >= AVISAR_FALHA_APOS or not a.silencioso:
                 avisar(_t("Falha no backup"), legivel[-200:], True)
             print(msg[-800:], file=sys.stderr)
-            return 0 if (temporario and a.silencioso) else 1
+            # Drive cheio pela rodada do timer: já avisado e mostrado na bandeja; sair com 1 deixava
+            # o conta-sync.service "falho" a cada nova tentativa (systemctl --failed, journal -p err).
+            return 0 if ((temporario or cheio) and a.silencioso) else 1
 
 
 def _brave_aberto():

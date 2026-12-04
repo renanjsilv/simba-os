@@ -77,7 +77,7 @@ class DriveCheio(unittest.TestCase):
         return C._sincronizar(types.SimpleNamespace(silencioso=silencioso, substituir=False, forcar=False))
 
     def test_timer_para_de_tentar_enquanto_cheio(self):
-        self.assertEqual(self.rodar(), 1)               # 1ª falha: descobre que está cheio e avisa
+        self.assertEqual(self.rodar(), 0)               # 1ª falha: avisa; timer não fica "falho"
         self.assertEqual(self.envios, 1)
         self.assertTrue(C.estado()["drive_cheio"])
         self.assertEqual(len(self.avisos), 1)
@@ -102,7 +102,7 @@ class DriveCheio(unittest.TestCase):
 
     def test_manual_sempre_tenta(self):
         self.rodar()
-        self.rodar(silencioso=False)
+        self.assertEqual(self.rodar(silencioso=False), 1)   # manual: erro aparece no terminal
         self.assertEqual(self.envios, 2)
 
     def test_cota_esgotada(self):
@@ -117,7 +117,7 @@ class DriveCheio(unittest.TestCase):
     def test_pouco_espaco_liberado_nao_retenta(self):
         # sobra 300 MB, o envio precisa de 500 MB: o upload falha sem ocupar cota
         self.cota = {"total": 15 << 30, "used": 0, "other": 0, "free": 300 * MB, "precisa": 500 * MB}
-        self.assertEqual(self.rodar(), 1)
+        self.assertEqual(self.rodar(), 0)
         self.assertEqual(self.rodar(), 0)
         self.assertEqual(self.envios, 1)                 # free igual ao da falha: não tenta
         self.cota = dict(self.cota, free=700 * MB)       # liberou mais 400 MB

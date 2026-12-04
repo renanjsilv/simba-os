@@ -26,7 +26,7 @@ load_config() { eval "$(python3 "$CONFIG" env)"; }
 # Settings window (~/.config/quickshell/draco-config); $1: why it opened, shown on top.
 settings() {
   if qs -c draco-config ipc call config show "${1:-}" >/dev/null 2>&1; then return; fi
-  DRACO_CONFIG_MOTIVO="${1:-}" setsid -f qs -c draco-config -n >/dev/null 2>&1
+  DRACO_CONFIG_MOTIVO="${1:-}" setsid -f qs -c draco-config -n --no-detailed-logs >/dev/null 2>&1
 }
 
 # Nothing to answer with yet (fresh install): open the settings instead.
@@ -66,7 +66,7 @@ orb_running() { # pid cached in $RUN/orb.pid: pgrep alone costs ~120 ms
 ensure_ui() {
   orb_running && return
   rm -f "$RUN/orb.cmd"
-  qs -c draco -n -d >/dev/null 2>&1
+  qs -c draco -n -d --no-detailed-logs >/dev/null 2>&1
   for _ in {1..60}; do
     qs -c draco ipc show >/dev/null 2>&1 && return
     sleep 0.05

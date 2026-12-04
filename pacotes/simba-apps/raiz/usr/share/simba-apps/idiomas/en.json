@@ -3276,5 +3276,12 @@
   "Este app não funciona no PC": "This app doesn't work on PC",
   "{} foi feito só para celular e fechou ao abrir. Procure a versão para navegador ou para computador.": "{} was made for phones only and closed on launch. Look for a web or desktop version.",
   "O app fechou com um erro": "The app closed with an error",
-  "{} fechou sozinho logo depois de abrir. Tente abrir de novo; se continuar, ele pode não ser compatível com o PC.": "{} closed right after opening. Try again; if it keeps happening, it may not be compatible with PC."
+  "{} fechou sozinho logo depois de abrir. Tente abrir de novo; se continuar, ele pode não ser compatível com o PC.": "{} closed right after opening. Try again; if it keeps happening, it may not be compatible with PC.",
+  "Chaveiro": "Keyring",
+  "Pronto: o chaveiro não vai mais pedir senha": "Done: the keyring won't ask for a password anymore",
+  "O chaveiro continua com senha": "The keyring still has a password",
+  "Para parar de pedir, deixe a nova senha em branco e confirme.": "To stop the prompts, leave the new password empty and confirm.",
+  "O chaveiro de senhas vai pedir senha a cada início": "The password keyring will ask for a password at every login",
+  "Ele foi criado com senha, mas o Simba não o destrava no login. Clique para tirar a senha: digite a atual e deixe a nova em branco.": "It was created with a password, but Simba doesn't unlock it at login. Click to remove the password: type the current one and leave the new one empty.",
+  "Parar de pedir": "Stop asking"
 }

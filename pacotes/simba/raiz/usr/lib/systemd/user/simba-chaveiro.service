@@ -1,0 +1,12 @@
+[Unit]
+Description=Avisa quando o chaveiro de senhas vai pedir senha a cada início
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/sleep 20
+ExecStart=/usr/bin/simba-chaveiro verificar
+
+[Install]
+WantedBy=graphical-session.target

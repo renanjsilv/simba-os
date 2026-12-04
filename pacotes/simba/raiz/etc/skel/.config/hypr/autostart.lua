@@ -7,7 +7,7 @@
 o.launch_on_start("draco servidor-voz")
 -- Configurações (~/.config/quickshell/configuracoes): settings window, Super+P
 -- display switcher and the desktop layer (right-click menu + icons), preloaded.
-o.launch_on_start("env QT_WAYLAND_DISABLE_WINDOWDECORATION=1 qs -c configuracoes -n")
+o.launch_on_start("env QT_WAYLAND_DISABLE_WINDOWDECORATION=1 qs -c configuracoes -n --no-detailed-logs")
 -- Primeira inicialização após formatar (instalada pela ISO): boas-vindas da conta
 -- Google em Configurações › Contas. Não faz nada nas outras vezes.
 o.launch_on_start("/usr/bin/conta-boas-vindas")

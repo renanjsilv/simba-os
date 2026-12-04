@@ -3,17 +3,17 @@
 import sys
 import tkinter as tk
 
-FUNDO = "#131417"
-CARTAO = "#1c1d21"
-BORDA = "#2a2c31"
-CAMPO = "#25272c"
-HOVER = "#2c2e34"
-TEXTO = "#ececea"
-APAGADO = "#8e9097"
+FUNDO = "#16171A"
+CARTAO = "#222428"
+BORDA = "#222428"
+CAMPO = "#1A1B1E"
+HOVER = "#2B2D32"
+TEXTO = "#E8E8E6"
+APAGADO = "#94959A"
 ACENTO = "#e8e8e6"         # botão principal claro (cinza/branco, identidade do Simba)
 ACENTO_TXT = "#111214"
 PERIGO = "#c2453f"
-OK = "#79c47f"
+OK = "#2EC27E"
 AVISO = "#e0a060"
 FONTE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 MONO = "Cascadia Mono" if sys.platform == "win32" else "DejaVu Sans Mono"
@@ -103,6 +103,19 @@ class Botao(tk.Label):
     def ativar(self, sim=True):
         self._ativo = sim
         self.config(fg=self._cor if sim else APAGADO, cursor="hand2" if sim else "arrow")
+
+
+DESTAQUE = "#B8BCC4"
+
+# ícones: fonte de ícones do Windows 10/11; fora dele, símbolos comuns
+ICONES = {"raio": ("\uE945", "⚡"), "telas": ("\uE7F4", "▭"), "cadeado": ("\uE72E", "⚿"), "pc": ("\uE7F4", "▭")}
+
+
+def icone(pai, nome, cor=None, tam=12, **kw):
+    win, outro = ICONES[nome]
+    if sys.platform == "win32":
+        return tk.Label(pai, text=win, font=("Segoe MDL2 Assets", tam), fg=cor or DESTAQUE, bg=pai.cget("bg"), **kw)
+    return tk.Label(pai, text=outro, font=fonte(tam), fg=cor or DESTAQUE, bg=pai.cget("bg"), **kw)
 
 
 class Cartao(tk.Frame):

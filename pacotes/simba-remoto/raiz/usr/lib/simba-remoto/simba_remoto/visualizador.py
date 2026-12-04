@@ -347,8 +347,8 @@ class JanelaVisualizador(Adw.Window):
             self.pilha.set_visible_child_name("senha")
             self.entrada_senha.grab_focus()
         elif tipo == "conectando":
-            self.lbl_subtitulo.set_label("Abrindo conexão direta…")
-            self.pag_carregando.set_description(d.get("texto", "Conectando via P2P…"))
+            self.lbl_subtitulo.set_label("Conectando…")
+            self.pag_carregando.set_description(d.get("texto", "Iniciando transmissão segura…"))
             if d.get("sas"):
                 self.lbl_sas.set_label(f"Verificação: {d['sas']}")
                 self.pill_sas.set_visible(True)
@@ -359,7 +359,7 @@ class JanelaVisualizador(Adw.Window):
             self._reconexoes = 0
             nome = d.get("nome") or formatar_codigo(self.codigo)
             self.lbl_titulo.set_label(nome)
-            self.lbl_subtitulo.set_label(f"Conectado • {d.get('caminho', 'P2P')}")
+            self.lbl_subtitulo.set_label("Conectado • Criptografia de ponta a ponta")
             if d.get("sas"):
                 self.lbl_sas.set_label(f"Verificação: {d['sas']}")
                 self.pill_sas.set_visible(True)
@@ -398,7 +398,7 @@ class JanelaVisualizador(Adw.Window):
             from .sinal import chave_senha
             salvar_senha_remota(self.codigo, chave_senha(senha, self.codigo).hex())
         self.pilha.set_visible_child_name("carregando")
-        self.pag_carregando.set_description("Enviando senha para validação…")
+        self.pag_carregando.set_description("Acessando com senha…")
         asyncio.run_coroutine_threadsafe(self.cliente.entrar_com_senha(senha), self.loop)
 
     # ------------------------------------------------------------- Mapeamento de Entrada

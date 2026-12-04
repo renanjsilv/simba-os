@@ -184,9 +184,9 @@ class Sessao:
             captura = await s.obter_captura()
         except Exception as e:
             log.error("captura falhou: %s", e)
-            await self.responder(s.chaves.selar(self._cab("recusa", motivo=f"captura: {e}"), ""))
+            await self.responder(s.chaves.selar(self._cab("recusa", motivo="não foi possível compartilhar a tela do computador. Tente novamente em instantes."), ""))
             await pc.close()
-            s.evento("erro", texto=f"Não foi possível capturar a tela: {e}")
+            s.evento("erro", texto="Não foi possível compartilhar a tela para um acesso remoto. Tente novamente.")
             return
 
         if os.environ.get("SIMBA_REMOTO_TELA_TESTE"):
@@ -692,7 +692,7 @@ class Servidor:
                 d = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "simba-remoto"
                 d.mkdir(parents=True, exist_ok=True)
                 (d / "ultima-oferta-com-erro.sdp").write_text(sessao.sdp_oferta)
-                await sessao.responder(self.chaves.selar(sessao._cab("recusa", motivo=f"erro no PC: {e}"), ""))
+                await sessao.responder(self.chaves.selar(sessao._cab("recusa", motivo="o computador não conseguiu iniciar a conexão. Tente novamente."), ""))
             except Exception:
                 pass
             self.evento("erro", texto=f"Falha ao abrir a conexão: {e}")

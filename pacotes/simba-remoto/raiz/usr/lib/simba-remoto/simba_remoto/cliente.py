@@ -133,7 +133,7 @@ class ConexaoCliente:
     async def iniciar(self):
         self._thread_loop = threading.get_ident()
         try:
-            self.evento("preparando", texto="Preparando conexão e derivando chaves…")
+            self.evento("preparando", texto="Preparando uma conexão segura…")
             ice_servers = [RTCIceServer(s) for s in STUNS]
             self.pc = RTCPeerConnection(RTCConfiguration(iceServers=ice_servers))
             self.canal = self.pc.createDataChannel("controle")
@@ -203,7 +203,7 @@ class ConexaoCliente:
             self._criar_oferta_selada()
 
             self._resposta_fut = self.loop.create_future()
-            self.evento("procurando", texto="Procurando o computador remoto na rede local e mundial (DHT)…")
+            self.evento("procurando", texto="Procurando o computador…")
 
             # Inicia canais LAN e DHT em paralelo
             await self._iniciar_lan()
@@ -214,7 +214,7 @@ class ConexaoCliente:
         except Exception as e:
             log.exception("Falha ao iniciar cliente")
             self._fim_avisado = True
-            self.evento("erro", texto=f"Erro ao iniciar conexão: {e}")
+            self.evento("erro", texto="Não foi possível iniciar a conexão. Tente novamente.")
             await self.fechar()
 
     def _criar_oferta_selada(self):
@@ -320,7 +320,7 @@ class ConexaoCliente:
                 await aq
                 if not (self._resposta_fut and self._resposta_fut.done()):
                     self.evento("aguardando_pc",
-                                texto="Pedido enviado. Aguardando o computador remoto aceitar…")
+                                texto="Aguardando aprovação no computador…")
                 while not self.encerrado and not (self._resposta_fut and self._resposta_fut.done()):
                     try:
                         d = await self.cdht.receber(desde_ms=self._desde_ms)
@@ -367,7 +367,7 @@ class ConexaoCliente:
 
             self.nome_remoto = cab.get("nome", self.nome_remoto)
             self.sas = codigo_verificacao(self.sdp_local, sdp_resposta)
-            self.evento("conectando", texto=f"Resposta recebida via {via}. Abrindo fluxo direto (P2P)…",
+            self.evento("conectando", texto="Iniciando transmissão segura…",
                         sas=self.sas, nome=self.nome_remoto)
 
             await self.pc.setRemoteDescription(RTCSessionDescription(sdp_resposta, "answer"))
@@ -379,25 +379,25 @@ class ConexaoCliente:
                 await asyncio.sleep(0.2)
             else:
                 self._fim_avisado = True
-                self.evento("erro", texto="Não foi possível abrir um caminho direto até o computador remoto "
-                                          "(redes muito fechadas dos dois lados).")
+                self.evento("erro", texto="Não foi possível conectar a este computador agora. "
+                                          "Verifique a internet dos dois lados e tente novamente.")
                 await self.fechar()
         except asyncio.TimeoutError:
             self._fim_avisado = True
-            self.evento("erro", texto="O computador remoto não respondeu. Confira o endereço e se o "
+            self.evento("erro", texto="O computador não respondeu. Confira o endereço e se o "
                                       "Simba Remoto está aberto nele.")
             await self.fechar()
         except Exception as e:
             log.exception("Erro processando resposta")
             self._fim_avisado = True
-            self.evento("erro", texto=f"Erro ao estabelecer conexão: {e}")
+            self.evento("erro", texto="Não foi possível conectar. Tente novamente.")
             await self.fechar()
 
     async def entrar_com_senha(self, senha: str):
         """Reenvia a oferta assinada com a prova da senha fornecida."""
         self.chave_senha = chave_senha(senha, self.codigo)
         self._criar_oferta_selada()
-        self.evento("aguardando_pc", texto="Verificando senha com o computador remoto…")
+        self.evento("aguardando_pc", texto="Acessando com senha…")
         # Envia novamente por LAN e DHT
         if self.lan:
             self.lan.enviar(self.selado)

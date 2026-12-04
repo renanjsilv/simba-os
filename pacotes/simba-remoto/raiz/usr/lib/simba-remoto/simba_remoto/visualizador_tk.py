@@ -250,7 +250,7 @@ class JanelaVisualizadorTk(tk.Toplevel):
             self._painel("Reconectando…", "A conexão caiu; retomando automaticamente.")
         else:
             self._painel("Procurando o computador…",
-                         "Na rede local e na rede P2P mundial. Pode levar alguns segundos.")
+                         "Isso leva só alguns segundos.")
         gen = object()
         self._geracao = gen
 
@@ -401,15 +401,15 @@ class JanelaVisualizadorTk(tk.Toplevel):
             if d.get("nome"):
                 self._nome_remoto = d["nome"]
                 self.lbl_nome.config(text=d["nome"])
-            self._painel("Conectando…", "Abrindo o caminho direto entre os computadores. "
-                                        "O código abaixo deve ser igual ao mostrado do outro lado.",
+            self._painel("Conectando…", "Iniciando transmissão segura. "
+                                        "Confirme se o código abaixo é igual ao exibido no computador.",
                          sas=d.get("sas"))
         elif tipo == "conectado":
             from .config import salvar_recente
             self._conectado = True
             self._reconexoes = 0
             self.ponto.cor(E.OK)
-            self.lbl_estado.config(text=f"Conectado • {d.get('caminho', 'P2P')}")
+            self.lbl_estado.config(text="Conectado • Criptografia de ponta a ponta")
             if d.get("sas"):
                 self.lbl_sas.config(text=f"Verificação  {d['sas']}")
                 self.lbl_sas.pack(side="left", padx=E.px(6))

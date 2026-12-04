@@ -16,141 +16,188 @@ from .sinal import formatar_codigo  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
+VERSAO = "1.10"
+SLOGAN = "Acesse seus computadores de qualquer lugar"
+
+# Mesmas cores do app do celular
 CSS = b"""
-.codigo { font-size: 38px; font-weight: 800; letter-spacing: 4px; font-feature-settings: "tnum"; }
-.entrada-codigo { font-size: 22px; font-weight: 700; letter-spacing: 2px; font-feature-settings: "tnum"; }
+:root {
+  --window-bg-color: #16171A; --window-fg-color: #E8E8E6;
+  --view-bg-color: #16171A; --headerbar-bg-color: #16171A; --headerbar-shade-color: transparent;
+  --card-bg-color: #222428; --dialog-bg-color: #222428; --popover-bg-color: #222428;
+  --accent-bg-color: #E8E8E6; --accent-fg-color: #000000; --accent-color: #E8E8E6;
+}
+headerbar { box-shadow: none; }
+.titulo-app { font-size: 22px; font-weight: 700; }
+.apagado { color: alpha(white, 0.6); }
+.apagado-2 { color: alpha(white, 0.38); }
+.cartao { background: #222428; border-radius: 14px; padding: 18px; }
+.secao { font-weight: 600; color: alpha(white, 0.6); }
+.secao-viva { font-weight: 600; }
+.entrada-codigo { font-size: 28px; letter-spacing: 3px; font-feature-settings: "tnum";
+                  background: rgba(0,0,0,0.26); border-radius: 12px; min-height: 60px; }
+.codigo { font-size: 34px; font-weight: 800; letter-spacing: 3px; font-feature-settings: "tnum"; }
 .verificacao { font-size: 30px; font-weight: 800; letter-spacing: 3px; }
-.estado-ok { color: #8fd18f; }
-.estado-ruim { color: #e0a060; }
-.cartao { padding: 20px; }
+.botao-grande { padding: 12px; font-size: 15px; border-radius: 12px; }
+.ponto { min-width: 8px; min-height: 8px; border-radius: 99px; background: #2EC27E; }
+.ponto.espera { background: #E0A060; }
+.verde { color: #2EC27E; }
+.icone-recurso { color: #B8BCC4; }
+.estado { background: rgba(0,0,0,0.26); border-radius: 12px; padding: 10px 14px; }
 """
+
+
+def _rotulo(texto, *classes, **kw):
+    kw.setdefault("xalign", 0)
+    return Gtk.Label(label=texto, css_classes=list(classes), wrap=True, **kw)
+
+
+def _cartao(spacing=10):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing, css_classes=["cartao"])
 
 
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app, codigo_inicial=None):
-        super().__init__(application=app, title="Simba Remoto", default_width=480, default_height=700)
+        super().__init__(application=app, title="Simba Remoto", default_width=460, default_height=760)
         self.app = app
         self.loop = None
         self.servidor = None
         self._formatando_codigo = False
 
+        Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         prov = Gtk.CssProvider()
         prov.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        barra = Adw.HeaderBar()
+        barra = Adw.HeaderBar(show_title=False)
         menu = Gio.Menu()
+        menu.append("Nome deste computador", "app.nome")
         menu.append("Gerar novo endereço", "app.novo-codigo")
-        menu.append("Sobre", "app.sobre")
-        botao_menu = Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu)
-        barra.pack_end(botao_menu)
+        menu.append("Sobre o Simba Remoto", "app.sobre")
+        barra.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
-        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
-                        margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
+                        margin_top=4, margin_bottom=24, margin_start=20, margin_end=20)
 
-        # --- cartão "Acessar outro computador"
-        cartao_conectar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["card", "cartao"])
-        topo_c = Gtk.Box(spacing=12)
-        img_c = Gtk.Image(icon_name="computer-symbolic", pixel_size=40)
-        topo_c.append(img_c)
-        tit_c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        tit_c.append(Gtk.Label(label="Acessar outro computador", xalign=0, css_classes=["title-3"]))
-        tit_c.append(Gtk.Label(label="Digite o endereço de 9 dígitos do computador que quer controlar", xalign=0,
-                               css_classes=["dim-label", "caption"]))
-        topo_c.append(tit_c)
-        cartao_conectar.append(topo_c)
+        # --- cabeçalho (igual ao celular)
+        cab = Gtk.Box(spacing=14)
+        try:
+            from pathlib import Path
+            logo = Gtk.Picture.new_for_filename(str(Path(__file__).with_name("simba.png")))
+            logo.set_size_request(52, 52)
+            logo.set_can_shrink(True)
+            logo.set_content_fit(Gtk.ContentFit.CONTAIN)
+            logo.set_valign(Gtk.Align.CENTER)
+            cab.append(logo)
+        except Exception:
+            cab.append(Gtk.Image(icon_name="com.simba.Remoto", pixel_size=52))
+        tit = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
+        tit.append(_rotulo("Simba Remoto", "titulo-app"))
+        tit.append(_rotulo(SLOGAN, "apagado"))
+        cab.append(tit)
+        caixa.append(cab)
 
-        linha_c = Gtk.Box(spacing=10, margin_top=8)
-        self.entrada_conectar = Gtk.Entry(placeholder_text="000 000 000", hexpand=True,
-                                          css_classes=["entrada-codigo"])
+        # --- acessar outro computador
+        c = _cartao(4)
+        c.set_margin_top(26)
+        c.append(_rotulo("Endereço do computador", "heading"))
+        c.append(_rotulo("Os 9 dígitos que aparecem no Simba Remoto do outro computador.", "apagado", "caption"))
+        self.entrada_conectar = Gtk.Entry(placeholder_text="000 000 000", xalign=0.5, margin_top=12,
+                                          input_purpose=Gtk.InputPurpose.DIGITS, css_classes=["entrada-codigo"])
         self.entrada_conectar.connect("changed", self._ao_mudar_entrada_conectar)
         self.entrada_conectar.connect("activate", lambda *_: self._conectar())
-        linha_c.append(self.entrada_conectar)
+        c.append(self.entrada_conectar)
+        bt = Gtk.Button(css_classes=["suggested-action", "botao-grande"], margin_top=12)
+        bt.set_child(Adw.ButtonContent(icon_name="computer-symbolic", label="Conectar"))
+        bt.connect("clicked", lambda *_: self._conectar())
+        c.append(bt)
+        caixa.append(c)
 
-        btn_conectar = Gtk.Button(label="Conectar", css_classes=["suggested-action"], valign=Gtk.Align.CENTER)
-        btn_conectar.connect("clicked", lambda *_: self._conectar())
-        linha_c.append(btn_conectar)
-        cartao_conectar.append(linha_c)
-        caixa.append(cartao_conectar)
-
-        # --- PCs nesta rede (descobertos automaticamente) e recentes
-        self.grupo_vizinhos = Adw.PreferencesGroup(title="Nesta rede", visible=False)
-        caixa.append(self.grupo_vizinhos)
-        self._linhas_vizinhos = []
+        # --- nesta rede / recentes
+        self.caixa_vizinhos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=26)
+        tv = Gtk.Box(spacing=8, margin_start=4, margin_bottom=8)
+        tv.append(Gtk.Box(css_classes=["ponto"], valign=Gtk.Align.CENTER))
+        tv.append(_rotulo("Nesta rede", "secao-viva"))
+        self.caixa_vizinhos.append(tv)
+        self.lista_vizinhos = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        self.caixa_vizinhos.append(self.lista_vizinhos)
+        caixa.append(self.caixa_vizinhos)
         self.vizinhos = []
-        self.grupo_recentes = Adw.PreferencesGroup(title="Recentes")
-        caixa.append(self.grupo_recentes)
 
-        # --- cartão "este PC"
-        cartao = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card", "cartao"])
-        topo = Gtk.Box(spacing=12)
-        img = Gtk.Image(icon_name="simba", pixel_size=44)
-        topo.append(img)
-        tit = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        tit.append(Gtk.Label(label="Este PC", xalign=0, css_classes=["title-3"]))
-        tit.append(Gtk.Label(label="Passe este endereço para quem vai acessar", xalign=0,
-                             css_classes=["dim-label", "caption"]))
-        topo.append(tit)
-        cartao.append(topo)
+        self.caixa_recentes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False, margin_top=26)
+        self.caixa_recentes.append(_rotulo("Recentes", "secao", margin_start=4, margin_bottom=8))
+        self.lista_recentes = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
+        self.caixa_recentes.append(self.lista_recentes)
+        caixa.append(self.caixa_recentes)
 
-        linha = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_top=10)
+        # --- este computador
+        c = _cartao(4)
+        c.set_margin_top(26)
+        c.append(_rotulo("Este computador", "heading"))
+        c.append(_rotulo("Passe este endereço para quem vai acessar.", "apagado", "caption"))
+        linha = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=10)
         self.rotulo_codigo = Gtk.Label(css_classes=["codigo"], selectable=True)
         linha.append(self.rotulo_codigo)
-        copiar = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER,
-                            tooltip_text="Copiar", css_classes=["flat", "circular"])
+        copiar = Gtk.Button(icon_name="edit-copy-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Copiar",
+                            css_classes=["flat", "circular"])
         copiar.connect("clicked", self._copiar)
         linha.append(copiar)
-        cartao.append(linha)
-        caixa.append(cartao)
-
-        # --- estado do servidor
-        self.grupo_estado = Adw.PreferencesGroup(title="Estado deste PC")
-        self.linha_estado = Adw.ActionRow(title="Iniciando…", subtitle="Entrando na rede P2P")
-        self.icone_estado = Gtk.Image(icon_name="network-idle-symbolic")
-        self.linha_estado.add_prefix(self.icone_estado)
+        c.append(linha)
+        est = Gtk.Box(spacing=12, css_classes=["estado"])
+        self.ponto_estado = Gtk.Box(css_classes=["ponto", "espera"], valign=Gtk.Align.CENTER)
+        est.append(self.ponto_estado)
+        tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        self.lbl_estado = _rotulo("Preparando…", "heading")
+        self.lbl_sub_estado = _rotulo("Só um instante", "apagado", "caption")
+        tx.append(self.lbl_estado)
+        tx.append(self.lbl_sub_estado)
+        est.append(tx)
         self.botao_desconectar = Gtk.Button(label="Desconectar", valign=Gtk.Align.CENTER,
                                             css_classes=["destructive-action"], visible=False)
         self.botao_desconectar.connect("clicked", lambda *_: self.servidor and self._no_loop(self.servidor.desconectar))
-        self.linha_estado.add_suffix(self.botao_desconectar)
-        self.grupo_estado.add(self.linha_estado)
-        caixa.append(self.grupo_estado)
+        est.append(self.botao_desconectar)
+        c.append(est)
+        caixa.append(c)
 
-        # --- acesso não supervisionado
-        grupo_auto = Adw.PreferencesGroup(
-            title="Acesso não supervisionado neste PC",
-            description="Com uma senha, dá para entrar neste PC sem ninguém precisar aceitar aqui.")
-        self.linha_auto = Adw.SwitchRow(title="Permitir acesso com senha")
+        # --- acesso sem supervisão
+        lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE, margin_top=26)
+        self.linha_auto = Adw.SwitchRow(title="Acesso sem supervisão",
+                                        subtitle="Entre neste computador com uma senha, sem precisar que alguém aceite.")
+        self.linha_auto.add_prefix(Gtk.Image(icon_name="dialog-password-symbolic"))
         self.linha_auto.connect("notify::active", self._alternar_autonomo)
-        grupo_auto.add(self.linha_auto)
+        lista.append(self.linha_auto)
         self.linha_senha = Adw.ActionRow(title="Senha", activatable=True)
         self.linha_senha.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         self.linha_senha.connect("activated", lambda *_: self._dialogo_senha())
-        grupo_auto.add(self.linha_senha)
-        caixa.append(grupo_auto)
+        lista.append(self.linha_senha)
+        caixa.append(lista)
 
-        # --- rede
-        self.grupo_rede = Adw.PreferencesGroup(
-            title="Caminhos de conexão",
-            description="Sem servidor intermediário: o acesso encontra o PC pela rede local ou pela DHT.")
-        self.linhas_rede = {}
-        for chave, titulo in (("lan", "Rede local"), ("dht", "Rede P2P mundial (DHT)"),
-                              ("ipv6", "IPv6 público"), ("upnp", "Porta aberta no roteador (UPnP)"),
-                              ("stun", "Perfuração de NAT (STUN)")):
-            r = Adw.ActionRow(title=titulo, subtitle="verificando…")
-            ic = Gtk.Image(icon_name="content-loading-symbolic")
-            r.add_suffix(ic)
-            self.linhas_rede[chave] = (r, ic)
-            self.grupo_rede.add(r)
-        caixa.append(self.grupo_rede)
+        # --- como funciona (mesmos textos do celular)
+        c = _cartao(12)
+        c.set_margin_top(26)
+        for icone, t, sub in (
+                ("weather-storm-symbolic", "Conexão Instantânea",
+                 "Acesse e controle outros computadores com alta velocidade e baixa latência."),
+                ("video-display-symbolic", "Multiplataforma",
+                 "Conecte com computadores Linux e Windows, e também pelo celular."),
+                ("channel-secure-symbolic", "Criptografia de ponta a ponta",
+                 "Sua transmissão de tela e comandos de mouse e teclado são totalmente protegidos.")):
+            ln = Gtk.Box(spacing=12)
+            ln.append(Gtk.Image(icon_name=icone, pixel_size=20, valign=Gtk.Align.START, css_classes=["icone-recurso"]))
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            col.append(_rotulo(t, "heading"))
+            col.append(_rotulo(sub, "apagado", "caption"))
+            ln.append(col)
+            c.append(ln)
+        caixa.append(c)
 
-        rolagem = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-        rolagem.set_child(caixa)
-        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        vbox.append(barra)
+        clamp = Adw.Clamp(maximum_size=520, child=caixa)
+        rolagem = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp)
         self.toasts = Adw.ToastOverlay(child=rolagem)
-        vbox.append(self.toasts)
-        self.set_content(vbox)
+        vista = Adw.ToolbarView(content=self.toasts)
+        vista.add_top_bar(barra)
+        self.set_content(vista)
 
         self.cfg = carregar_config()
         self.rotulo_codigo.set_label(formatar_codigo(self.cfg["codigo"]))
@@ -208,53 +255,47 @@ class Janela(Adw.ApplicationWindow):
         vis.present()
         GLib.timeout_add(1500, self._atualizar_recentes)
 
+    def _linha_pc(self, lista, titulo, subtitulo, icone, codigo, remover=False, senha=False):
+        row = Adw.ActionRow(title=GLib.markup_escape_text(titulo), subtitle=subtitulo or "", activatable=True)
+        ic = Gtk.Image(icon_name=icone)
+        if icone == "network-wired-symbolic":
+            ic.add_css_class("verde")
+        row.add_prefix(ic)
+        if senha:
+            row.add_suffix(Gtk.Image(icon_name="dialog-password-symbolic", tooltip_text="Senha salva",
+                                     css_classes=["apagado"]))
+        if remover:
+            b = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remover dos recentes",
+                           css_classes=["flat", "circular"])
+            b.connect("clicked", lambda *_: self._remover_recente(codigo))
+            row.add_suffix(b)
+        row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        row.connect("activated", lambda *_: self._conectar(codigo))
+        lista.append(row)
+
     def _atualizar_vizinhos(self, lista):
         self.vizinhos = lista
-        for row in self._linhas_vizinhos:
-            self.grupo_vizinhos.remove(row)
-        self._linhas_vizinhos = []
+        self.lista_vizinhos.remove_all()
         for v in lista[:8]:
-            row = Adw.ActionRow(title=v["nome"], subtitle=f"{formatar_codigo(v['codigo'])} · "
-                                f"{'Windows' if v.get('so') == 'windows' else 'Linux'}", activatable=True)
-            row.add_prefix(Gtk.Image(icon_name="network-wired-symbolic"))
-            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-            row.connect("activated", lambda _r, c=v["codigo"]: self._conectar(c))
-            self.grupo_vizinhos.add(row)
-            self._linhas_vizinhos.append(row)
-        self.grupo_vizinhos.set_visible(bool(lista))
+            self._linha_pc(self.lista_vizinhos, v["nome"],
+                           f"{formatar_codigo(v['codigo'])} · {'Windows' if v.get('so') == 'windows' else 'Linux'}",
+                           "network-wired-symbolic", v["codigo"])
+        self.caixa_vizinhos.set_visible(bool(lista))
         self._atualizar_recentes()
 
     def _atualizar_recentes(self):
+        from .config import obter_senha_remota
         na_rede = {v["codigo"] for v in getattr(self, "vizinhos", [])}
         recentes = [r for r in obter_recentes() if r.get("codigo") not in na_rede]
-        self.grupo_recentes.set_visible(bool(recentes))
-
-        # Limpa linhas antigas
-        while True:
-            filho = None
-            # PreferencesGroup children
-            pass
-            break
-        # Recria o grupo com as linhas atuais
-        # Em GTK4 Adw.PreferencesGroup não tem remove_all direto, então removemos linhas
-        for row in getattr(self, "_linhas_recentes", []):
-            self.grupo_recentes.remove(row)
-        self._linhas_recentes = []
-
+        self.lista_recentes.remove_all()
         for r in recentes:
             cod = r.get("codigo", "")
-            nome = r.get("nome") or formatar_codigo(cod)
-            row = Adw.ActionRow(title=nome, subtitle=formatar_codigo(cod), activatable=True)
-            row.add_prefix(Gtk.Image(icon_name="computer-symbolic"))
-            row.connect("activated", lambda _r, c=cod: self._conectar(c))
-
-            btn_del = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
-                                 css_classes=["flat", "circular"], tooltip_text="Remover")
-            btn_del.connect("clicked", lambda _b, c=cod: self._remover_recente(c))
-            row.add_suffix(btn_del)
-
-            self.grupo_recentes.add(row)
-            self._linhas_recentes.append(row)
+            nome = r.get("nome") or cod
+            tem_nome = nome != cod
+            self._linha_pc(self.lista_recentes, nome if tem_nome else formatar_codigo(cod),
+                           formatar_codigo(cod) if tem_nome else None, "computer-symbolic", cod, remover=True,
+                           senha=bool(obter_senha_remota(cod)))
+        self.caixa_recentes.set_visible(bool(recentes))
         return False
 
     def _remover_recente(self, codigo):
@@ -318,10 +359,10 @@ class Janela(Adw.ApplicationWindow):
     # ------------------------------------------------------------- interface
     def _dialogo_pedido(self, nome, sas, responder):
         self.present()
-        _notificar("Pedido de acesso remoto", f"{nome} quer acessar este PC. Verificação: {sas}")
-        d = Adw.AlertDialog(heading=f"{nome} quer acessar este PC",
+        _notificar("Pedido de acesso remoto", f"{nome} quer acessar este computador. Código de segurança: {sas}")
+        d = Adw.AlertDialog(heading=f"{nome} quer acessar este computador",
                             body="Só aceite se foi você ou alguém de confiança. "
-                                 "O código abaixo deve ser igual ao do computador remoto.")
+                                 "Confirme se o código abaixo é igual ao exibido no outro aparelho.")
         lbl = Gtk.Label(label=sas, css_classes=["verificacao"])
         d.set_extra_child(lbl)
         d.add_response("recusar", "Recusar")
@@ -355,71 +396,53 @@ class Janela(Adw.ApplicationWindow):
             self._dialogo = None
         return False
 
-    def _rede(self, chave, ok, texto):
-        r, ic = self.linhas_rede[chave]
-        r.set_subtitle(texto)
-        ic.set_from_icon_name("emblem-ok-symbolic" if ok else ("dialog-warning-symbolic" if ok is False else "content-loading-symbolic"))
-        ic.set_css_classes(["estado-ok"] if ok else ["estado-ruim"] if ok is False else [])
-
-    def _estado(self, titulo, sub, icone, conectado=False):
-        self.linha_estado.set_title(titulo)
-        self.linha_estado.set_subtitle(sub)
-        self.icone_estado.set_from_icon_name(icone)
+    def _estado(self, titulo, sub, pronto=True, conectado=False):
+        self.lbl_estado.set_label(titulo)
+        self.lbl_sub_estado.set_label(sub)
+        if pronto:
+            self.ponto_estado.remove_css_class("espera")
+        else:
+            self.ponto_estado.add_css_class("espera")
         self.botao_desconectar.set_visible(conectado)
 
     def _tratar_evento(self, tipo, d):
+        seguro = "Criptografia de ponta a ponta"
         if tipo == "vizinhos":
             self._atualizar_vizinhos(d.get("lista", []))
-            return False
-        if tipo == "pronto":
+        elif tipo == "pronto":
             for r in obter_recentes()[:3]:
                 self._preaquecer(r.get("codigo", ""))
-            self._estado("Pronto para receber conexões", "Aguardando um pedido pelo endereço acima",
-                         "network-transmit-receive-symbolic")
-            self._rede("dht", True, f"conectado a {len(self.servidor.dht.bons)} nós")
-            lan = getattr(self.servidor, "lan", None)
-            self._rede("lan", bool(lan and lan.transporte),
-                       "escutando na porta 21118/UDP" if lan and lan.transporte else "porta 21118 indisponível")
-        elif tipo == "rede":
-            self._rede("ipv6", bool(d.get("ipv6")),
-                       d["ipv6"] if d.get("ipv6") else "sem IPv6 global (o ICE usa IPv4/STUN)")
-            self._rede("upnp", bool(d.get("upnp")),
-                       "porta aberta automaticamente a cada conexão" if d.get("upnp")
-                       else "roteador sem UPnP (não é obrigatório)")
-            ip = d.get("ip_externo")
-            self._rede("stun", bool(ip), f"IP público {ip}" if ip else "sem resposta")
+            self._estado("Pronto para receber conexões", "Aguardando um pedido pelo endereço acima")
         elif tipo == "pedido":
-            self._estado(f"Pedido de {d['nome']}", f"Verificação {d['verificacao']}", "dialog-question-symbolic")
+            self._estado(f"Pedido de {d['nome']}", f"Código de segurança {d['verificacao']}", False)
         elif tipo == "conectando":
-            self._estado(f"Conectando com {d['nome']}…", "Abrindo caminho direto (ICE)", "network-wireless-acquiring-symbolic")
+            self._estado(f"Conectando com {d['nome']}…", "Iniciando transmissão segura…", False)
         elif tipo == "conectado":
             total = d.get("total", 1)
-            titulo = f"Conectado ({total} ativos)" if total > 1 else f"Conectado com {d['nome']}"
-            self._estado(titulo, d.get("caminho", "P2P"), "video-display-symbolic", True)
+            titulo = f"{total} conexões ativas" if total > 1 else f"{d['nome']} está conectado"
+            self._estado(titulo, seguro, True, True)
             _notificar("Simba Remoto", f"{d['nome']} está vendo e controlando esta tela.")
         elif tipo == "sessao_encerrada":
             restantes = d.get("restantes", 0)
-            nomes = d.get("nomes", [])
             _notificar("Simba Remoto", f"{d.get('nome', 'Dispositivo')} desconectou.")
             if restantes > 0:
-                self._estado(f"{restantes} conexões ativas", ", ".join(nomes), "video-display-symbolic", True)
+                self._estado(f"{restantes} conexões ativas", ", ".join(d.get("nomes", [])), True, True)
             else:
-                self._estado("Pronto para receber conexões", "Conexão encerrada", "network-transmit-receive-symbolic", False)
+                self._estado("Pronto para receber conexões", "Conexão encerrada")
         elif tipo in ("desconectado", "recusado"):
             self._estado("Pronto para receber conexões",
-                         "Conexão encerrada" if tipo == "desconectado" else "Pedido recusado",
-                         "network-transmit-receive-symbolic")
+                         "Conexão encerrada" if tipo == "desconectado" else "Pedido recusado")
         elif tipo == "autonomo":
-            self._estado(f"{d['nome']} entrou com a senha", "Acesso não supervisionado", "dialog-password-symbolic")
-            _notificar("Simba Remoto", f"{d['nome']} entrou com a senha de acesso não supervisionado.")
+            self._estado(f"{d['nome']} entrou com a senha", seguro, True, True)
+            _notificar("Simba Remoto", f"{d['nome']} entrou neste computador com a senha de acesso.")
         elif tipo == "reconectado":
-            self._estado(f"{d['nome']} reconectou", "Conexão retomada automaticamente", "view-refresh-symbolic")
+            self._estado(f"{d['nome']} reconectou", seguro, True, True)
         elif tipo == "senha_errada":
             self.toasts.add_toast(Adw.Toast(title=f"Senha errada vinda de {d['nome']}", timeout=5))
             _notificar("Simba Remoto", f"Tentativa com senha errada: {d['nome']}")
         elif tipo == "erro":
-            self.toasts.add_toast(Adw.Toast(title=d.get("texto", "erro"), timeout=6))
-            _notificar("Simba Remoto", d.get("texto", "erro"))
+            self.toasts.add_toast(Adw.Toast(title=d.get("texto", "Algo deu errado"), timeout=6))
+            _notificar("Simba Remoto", d.get("texto", "Algo deu errado"))
         return False
 
     def _copiar(self, *_):
@@ -431,7 +454,7 @@ class Janela(Adw.ApplicationWindow):
         self._mudando = True
         tem = bool(self.cfg.get("senha_chave"))
         self.linha_auto.set_active(bool(self.cfg.get("autonomo")) and tem)
-        self.linha_senha.set_subtitle("definida (toque para trocar)" if tem else "nenhuma — toque para definir")
+        self.linha_senha.set_subtitle("Definida — clique para trocar" if tem else "Clique para definir")
         self._mudando = False
 
     def _alternar_autonomo(self, row, _p):
@@ -453,8 +476,9 @@ class Janela(Adw.ApplicationWindow):
                 self.servidor.cfg = self.cfg
 
     def _dialogo_senha(self):
-        d = Adw.AlertDialog(heading="Senha de acesso não supervisionado",
-                            body="Use pelo menos 8 caracteres. Ela não é guardada: o PC guarda só uma chave derivada.")
+        d = Adw.AlertDialog(heading="Senha de acesso",
+                            body="Com ela, você entra neste computador de qualquer lugar sem precisar que alguém aceite. "
+                                 "Use pelo menos 8 caracteres.")
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE)
         e1 = Adw.PasswordEntryRow(title="Senha")
@@ -484,8 +508,29 @@ class Janela(Adw.ApplicationWindow):
                 self.cfg = definir_senha(e1.get_text())
                 if self.servidor:
                     self.servidor.cfg = self.cfg
-                self.toasts.add_toast(Adw.Toast(title="Senha salva. Acesso não supervisionado ligado.", timeout=3))
+                self.toasts.add_toast(Adw.Toast(title="Senha salva. Acesso sem supervisão ligado.", timeout=3))
             self._atualizar_autonomo()
+        d.connect("response", resposta)
+        d.present(self)
+
+    def dialogo_nome(self):
+        d = Adw.AlertDialog(heading="Nome deste computador",
+                            body="É o nome que aparece para quem se conecta a você.")
+        e = Gtk.Entry(text=self.cfg.get("nome", ""), activates_default=True)
+        d.set_extra_child(e)
+        d.add_response("cancelar", "Cancelar")
+        d.add_response("salvar", "Salvar")
+        d.set_response_appearance("salvar", Adw.ResponseAppearance.SUGGESTED)
+        d.set_default_response("salvar")
+        d.set_close_response("cancelar")
+
+        def resposta(_d, r):
+            nome = e.get_text().strip()
+            if r == "salvar" and nome:
+                self.cfg["nome"] = nome
+                salvar_config(self.cfg)
+                if self.servidor:
+                    self.servidor.cfg = self.cfg
         d.connect("response", resposta)
         d.present(self)
 
@@ -499,9 +544,7 @@ class Janela(Adw.ApplicationWindow):
         self._atualizar_autonomo()
         if tinha_senha:
             self.toasts.add_toast(Adw.Toast(title="Endereço novo: defina a senha de novo", timeout=5))
-        for chave in self.linhas_rede:
-            self._rede(chave, None, "verificando…")
-        self._estado("Reiniciando…", "Novo endereço", "network-idle-symbolic")
+        self._estado("Preparando…", "Novo endereço", False)
         self._iniciar_servidor()
 
 
@@ -524,14 +567,18 @@ class App(Adw.Application):
             a = Gio.SimpleAction.new("novo-codigo", None)
             a.connect("activate", lambda *_: self.janela.trocar_codigo())
             self.add_action(a)
+            n = Gio.SimpleAction.new("nome", None)
+            n.connect("activate", lambda *_: self.janela.dialogo_nome())
+            self.add_action(n)
             s = Gio.SimpleAction.new("sobre", None)
             s.connect("activate", self._sobre)
             self.add_action(s)
         self.janela.present()
 
     def _sobre(self, *_):
-        Adw.AboutDialog(application_name="Simba Remoto", application_icon="simba", version="0.2",
-                        comments="Acesso remoto P2P sem servidor: DHT + WebRTC, criptografia de ponta a ponta.",
+        Adw.AboutDialog(application_name="Simba Remoto", application_icon="com.simba.Remoto", version=VERSAO,
+                        comments=f"{SLOGAN}. Rápido, gratuito e com criptografia de ponta a ponta "
+                                 "— no Linux, no Windows e no celular.",
                         developer_name="Simba OS").present(self.janela)
 
 

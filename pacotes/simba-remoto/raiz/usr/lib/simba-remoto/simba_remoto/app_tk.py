@@ -15,7 +15,8 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.9"
+VERSAO = "1.10"
+SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 
 def _recurso(nome):
@@ -66,7 +67,8 @@ class App:
         self.root.update_idletasks()
         largura = E.px(460)
         self.root.minsize(largura, 0)
-        self.root.geometry(f"{largura}x{self.root.winfo_reqheight()}")
+        alt = min(self.base.winfo_reqheight(), int(self.root.winfo_screenheight() * 0.86))
+        self.root.geometry(f"{largura}x{alt}")
         _centralizar(self.root)
         self.root.deiconify()
         E.janela_escura(self.root)
@@ -80,24 +82,32 @@ class App:
     # ------------------------------------------------------------------ interface
     def _montar(self):
         r = self.root
-        base = tk.Frame(r, bg=E.FUNDO, padx=E.px(18), pady=E.px(14))
-        base.pack(fill="both", expand=True)
+        # conteúdo com rolagem (a janela pode ficar mais alta que a tela em escala 150%)
+        self.tela = tk.Canvas(r, bg=E.FUNDO, highlightthickness=0, bd=0)
+        self.tela.pack(fill="both", expand=True)
+        base = tk.Frame(self.tela, bg=E.FUNDO, padx=E.px(20), pady=E.px(18))
+        self._id_base = self.tela.create_window(0, 0, window=base, anchor="nw")
+        base.bind("<Configure>", lambda e: self.tela.configure(scrollregion=self.tela.bbox("all")))
+        self.tela.bind("<Configure>", lambda e: self.tela.itemconfigure(self._id_base, width=e.width))
+        r.bind_all("<MouseWheel>", self._rolar)
+        r.bind_all("<Button-4>", lambda e: self.tela.yview_scroll(-2, "units"))
+        r.bind_all("<Button-5>", lambda e: self.tela.yview_scroll(2, "units"))
         self.base = base
 
-        # cabeçalho
+        # cabeçalho (igual ao celular)
         cab = tk.Frame(base, bg=E.FUNDO)
-        cab.pack(fill="x", pady=(0, E.px(14)))
+        cab.pack(fill="x")
         if self.icone_peq:
-            tk.Label(cab, image=self.icone_peq, bg=E.FUNDO).pack(side="left", padx=(0, E.px(10)))
+            tk.Label(cab, image=self.icone_peq, bg=E.FUNDO).pack(side="left", padx=(0, E.px(12)))
         t = tk.Frame(cab, bg=E.FUNDO)
         t.pack(side="left")
-        tk.Label(t, text="Simba Remoto", bg=E.FUNDO, fg=E.TEXTO, font=E.fonte(15, "bold")).pack(anchor="w")
-        tk.Label(t, text="Acesso remoto direto, sem servidor", bg=E.FUNDO, fg=E.APAGADO,
-                 font=E.fonte(9)).pack(anchor="w")
+        tk.Label(t, text="Simba Remoto", bg=E.FUNDO, fg=E.TEXTO, font=E.fonte(17, "bold")).pack(anchor="w")
+        tk.Label(t, text=SLOGAN, bg=E.FUNDO, fg=E.APAGADO, font=E.fonte(9)).pack(anchor="w")
         self.bt_menu = E.Botao(cab, "⋯", self._abrir_menu, estilo="fantasma", tam=14, padx=10, pady=0)
         self.bt_menu.pack(side="right")
         self.menu = tk.Menu(r, tearoff=0, bg=E.CARTAO, fg=E.TEXTO, activebackground=E.HOVER,
                             activeforeground=E.TEXTO, bd=0, font=E.fonte(9))
+        self.menu.add_command(label="Nome deste computador", command=self._dialogo_nome)
         self.menu.add_command(label="Gerar novo endereço", command=self._novo_codigo)
         self.menu.add_command(label="Sobre o Simba Remoto", command=self._sobre)
         self.menu.add_separator()
@@ -105,88 +115,96 @@ class App:
 
         # --- acessar outro computador
         c = E.Cartao(base)
-        c.pack(fill="x", pady=(0, E.px(12)))
-        tk.Label(c, text="Acessar outro computador", bg=E.CARTAO, fg=E.TEXTO,
+        c.pack(fill="x", pady=(E.px(22), 0))
+        tk.Label(c, text="Endereço do computador", bg=E.CARTAO, fg=E.TEXTO,
                  font=E.fonte(11, "bold")).pack(anchor="w")
-        tk.Label(c, text="Digite o endereço de 9 dígitos que aparece no outro computador",
-                 bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9)).pack(anchor="w", pady=(E.px(2), E.px(10)))
-        linha = tk.Frame(c, bg=E.CARTAO)
-        linha.pack(fill="x")
-        self.campo_codigo = E.Campo(linha, dica="000 000 000", tam=16, peso="bold", centro=True, width=12)
-        self.campo_codigo.pack(side="left", fill="x", expand=True)
+        tk.Label(c, text="Os 9 dígitos que aparecem no Simba Remoto do outro computador.",
+                 bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9)).pack(anchor="w", pady=(E.px(2), E.px(12)))
+        self.campo_codigo = E.Campo(c, dica="000 000 000", tam=20, centro=True, width=12)
+        self.campo_codigo.pack(fill="x")
         self.campo_codigo.entrada.bind("<KeyRelease>", self._formatar_codigo)
         self.campo_codigo.entrada.bind("<Return>", lambda e: self._conectar())
-        self.bt_conectar = E.Botao(linha, "Conectar", self._conectar, estilo="principal", tam=11, peso="bold",
-                                   padx=20, pady=11)
-        self.bt_conectar.pack(side="left", padx=(E.px(8), 0), fill="y")
+        self.bt_conectar = E.Botao(c, "Conectar", self._conectar, estilo="principal", tam=11, peso="bold",
+                                   padx=20, pady=12)
+        self.bt_conectar.pack(fill="x", pady=(E.px(12), 0))
         self.lbl_aviso_codigo = tk.Label(c, text="", bg=E.CARTAO, fg=E.AVISO, font=E.fonte(8))
         self.lbl_aviso_codigo.pack(anchor="w")
-        self.caixa_vizinhos = tk.Frame(c, bg=E.CARTAO)
+
+        # --- nesta rede / recentes
+        self.caixa_vizinhos = tk.Frame(base, bg=E.FUNDO)
         self.caixa_vizinhos.pack(fill="x")
         self.vizinhos = []
-        self.caixa_recentes = tk.Frame(c, bg=E.CARTAO)
+        self.caixa_recentes = tk.Frame(base, bg=E.FUNDO)
         self.caixa_recentes.pack(fill="x")
-        self._atualizar_recentes()
 
         # --- este computador
         c = E.Cartao(base)
-        c.pack(fill="x", pady=(0, E.px(12)))
+        c.pack(fill="x", pady=(E.px(22), 0))
         topo = tk.Frame(c, bg=E.CARTAO)
         topo.pack(fill="x")
         tk.Label(topo, text="Este computador", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(11, "bold")).pack(side="left")
         self.bt_copiar = E.Botao(topo, "Copiar", self._copiar, estilo="plano", tam=9, padx=10, pady=3)
         self.bt_copiar.pack(side="right")
-        tk.Label(c, text="Passe este endereço para quem vai acessar", bg=E.CARTAO, fg=E.APAGADO,
+        tk.Label(c, text="Passe este endereço para quem vai acessar.", bg=E.CARTAO, fg=E.APAGADO,
                  font=E.fonte(9)).pack(anchor="w", pady=(E.px(2), 0))
         self.lbl_codigo = tk.Label(c, text=formatar_codigo(self.cfg["codigo"]), bg=E.CARTAO, fg=E.TEXTO,
                                    font=E.fonte(26, "bold"))
-        self.lbl_codigo.pack(pady=(E.px(8), E.px(8)))
+        self.lbl_codigo.pack(pady=(E.px(8), E.px(10)))
 
-        est = tk.Frame(c, bg=E.CAMPO, padx=E.px(12), pady=E.px(9))
+        est = tk.Frame(c, bg=E.CAMPO, padx=E.px(14), pady=E.px(10))
         est.pack(fill="x")
-        self.ponto_estado = E.Ponto(est, E.AVISO)
-        self.ponto_estado.pack(side="left", padx=(0, E.px(10)))
+        self.ponto_estado = E.Ponto(est, E.AVISO, tam=8)
+        self.ponto_estado.pack(side="left", padx=(0, E.px(12)))
         tx = tk.Frame(est, bg=E.CAMPO)
         tx.pack(side="left", fill="x", expand=True)
-        self.lbl_estado = tk.Label(tx, text="Iniciando…", bg=E.CAMPO, fg=E.TEXTO, font=E.fonte(10, "bold"),
+        self.lbl_estado = tk.Label(tx, text="Preparando…", bg=E.CAMPO, fg=E.TEXTO, font=E.fonte(10, "bold"),
                                    anchor="w")
         self.lbl_estado.pack(fill="x")
-        self.lbl_sub_estado = tk.Label(tx, text="Entrando na rede P2P", bg=E.CAMPO, fg=E.APAGADO,
-                                       font=E.fonte(8), anchor="w", justify="left", wraplength=E.px(300))
+        self.lbl_sub_estado = tk.Label(tx, text="Só um instante", bg=E.CAMPO, fg=E.APAGADO,
+                                       font=E.fonte(8), anchor="w", justify="left", wraplength=E.px(280))
         self.lbl_sub_estado.pack(fill="x")
         self.bt_desconectar = E.Botao(est, "Desconectar", self._desconectar, estilo="perigo", tam=9, pady=4)
 
-        # acesso sem supervisão
-        tk.Frame(c, bg=E.BORDA, height=1).pack(fill="x", pady=(E.px(14), E.px(12)))
+        # --- acesso sem supervisão
+        c = E.Cartao(base)
+        c.pack(fill="x", pady=(E.px(22), 0))
         a = tk.Frame(c, bg=E.CARTAO)
         a.pack(fill="x")
         txa = tk.Frame(a, bg=E.CARTAO)
         txa.pack(side="left", fill="x", expand=True)
-        tk.Label(txa, text="Acesso sem supervisão", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10)).pack(anchor="w")
-        self.lbl_senha = tk.Label(txa, text="", bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), cursor="hand2")
-        self.lbl_senha.pack(anchor="w")
+        tk.Label(txa, text="Acesso sem supervisão", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10, "bold")).pack(anchor="w")
+        tk.Label(txa, text="Entre neste computador com uma senha,\nsem precisar que alguém aceite.",
+                 bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), justify="left").pack(anchor="w")
+        self.lbl_senha = tk.Label(txa, text="", bg=E.CARTAO, fg=E.DESTAQUE, font=E.fonte(8, "underline"),
+                                  cursor="hand2")
+        self.lbl_senha.pack(anchor="w", pady=(E.px(4), 0))
         self.lbl_senha.bind("<Button-1>", lambda e: self._dialogo_senha())
         self.interruptor = E.Interruptor(a, ao_mudar=self._alternar_auto)
         self.interruptor.pack(side="right")
         self._atualizar_senha()
 
-        # --- rede (compacto)
-        rede = tk.Frame(base, bg=E.FUNDO)
-        rede.pack(fill="x")
-        self.rede = {}
-        for i, (chave, nome) in enumerate((("lan", "Rede local"), ("dht", "Rede P2P"), ("ipv6", "IPv6"),
-                                           ("upnp", "UPnP"), ("stun", "NAT"))):
-            f = tk.Frame(rede, bg=E.FUNDO)
-            f.pack(side="left", padx=(0, E.px(12)))
-            p = E.Ponto(f, "#3a3c42", tam=7)
-            p.pack(side="left", padx=(0, E.px(5)))
-            lb = tk.Label(f, text=nome, bg=E.FUNDO, fg=E.APAGADO, font=E.fonte(8))
-            lb.pack(side="left")
-            self.rede[chave] = (p, lb, nome)
-        self.lbl_rede = tk.Label(base, text="", bg=E.FUNDO, fg="#6c6e75", font=E.fonte(8), anchor="w",
-                                 justify="left", wraplength=E.px(420))
-        self.lbl_rede.pack(fill="x", pady=(E.px(4), 0))
-        self.detalhes_rede = {}
+        # --- como funciona (mesmos textos do celular)
+        c = E.Cartao(base)
+        c.pack(fill="x", pady=(E.px(22), 0))
+        for i, (simbolo, titulo, sub) in enumerate((
+                ("raio", "Conexão Instantânea",
+                 "Acesse e controle outros computadores com alta velocidade e baixa latência."),
+                ("telas", "Multiplataforma", "Conecte com computadores Linux e Windows, e também pelo celular."),
+                ("cadeado", "Criptografia de ponta a ponta",
+                 "Sua transmissão de tela e comandos de mouse e teclado são totalmente protegidos."))):
+            ln = tk.Frame(c, bg=E.CARTAO)
+            ln.pack(fill="x", pady=(0 if i == 0 else E.px(10), 0))
+            E.icone(ln, simbolo, tam=12, width=2, anchor="n").pack(side="left", anchor="n", padx=(0, E.px(8)))
+            col = tk.Frame(ln, bg=E.CARTAO)
+            col.pack(side="left", fill="x", expand=True)
+            tk.Label(col, text=titulo, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10, "bold")).pack(anchor="w")
+            tk.Label(col, text=sub, bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), justify="left", anchor="w",
+                     wraplength=E.px(330)).pack(anchor="w", fill="x")
+        self._atualizar_recentes()
+
+    def _rolar(self, e):
+        if self.tela.winfo_height() < self.base.winfo_reqheight():
+            self.tela.yview_scroll(int(-e.delta / 120) * 2, "units")
 
     def _abrir_menu(self):
         self.menu.tk_popup(self.bt_menu.winfo_rootx(), self.bt_menu.winfo_rooty() + self.bt_menu.winfo_height())
@@ -195,9 +213,8 @@ class App:
         d = self._dialogo_base("Sobre")
         tk.Label(d.caixa, text=f"Simba Remoto {VERSAO}", bg=E.CARTAO, fg=E.TEXTO,
                  font=E.fonte(13, "bold")).pack(anchor="w")
-        tk.Label(d.caixa, text="Acesso remoto P2P sem servidor: a conexão é encontrada pela rede local ou pela "
-                               "DHT do BitTorrent e vai direto entre os computadores, com criptografia de ponta "
-                               "a ponta (WebRTC/DTLS).\n\nSimba OS",
+        tk.Label(d.caixa, text=f"{SLOGAN}. Rápido, gratuito e com criptografia de ponta a ponta "
+                               "— no Linux, no Windows e no celular.\n\nSimba OS",
                  bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9), wraplength=E.px(340), justify="left"
                  ).pack(anchor="w", pady=(E.px(6), E.px(14)))
         E.Botao(d.caixa, "Fechar", d.destroy, estilo="principal").pack(anchor="e")
@@ -242,49 +259,69 @@ class App:
         v.bind("<Destroy>", lambda e: e.widget is v and self.root.after(200, self._atualizar_recentes), add="+")
         self.root.after(1500, self._atualizar_recentes)
 
+    def _secao(self, pai, titulo, viva=False):
+        for w in pai.winfo_children():
+            w.destroy()
+        pai.configure(height=1)                     # Tk não encolhe um quadro que ficou vazio
+        t = tk.Frame(pai, bg=E.FUNDO)
+        t.pack(fill="x", pady=(E.px(22), E.px(8)), padx=(E.px(4), 0))
+        if viva:
+            E.Ponto(t, E.OK, tam=8).pack(side="left", padx=(0, E.px(8)))
+        tk.Label(t, text=titulo, bg=E.FUNDO, fg=E.TEXTO if viva else E.APAGADO,
+                 font=E.fonte(10, "bold")).pack(side="left")
+        cartao = tk.Frame(pai, bg=E.CARTAO, pady=E.px(4))
+        cartao.pack(fill="x")
+        return cartao
+
     def _atualizar_vizinhos(self, lista):
         self.vizinhos = lista
-        for w in self.caixa_vizinhos.winfo_children():
-            w.destroy()
-        self.caixa_vizinhos.configure(height=1)      # Tk não encolhe um quadro que ficou vazio
-        if lista:
-            tk.Label(self.caixa_vizinhos, text="NESTA REDE", bg=E.CARTAO, fg="#6c6e75",
-                     font=E.fonte(7, "bold")).pack(anchor="w", pady=(E.px(12), E.px(4)))
-        for v in lista[:6]:
-            self._linha_pc(self.caixa_vizinhos, v["codigo"], v["nome"],
-                           "Windows" if v.get("so") == "windows" else "Linux", E.OK, remover=False)
+        if not lista:
+            for w in self.caixa_vizinhos.winfo_children():
+                w.destroy()
+            self.caixa_vizinhos.configure(height=1)
+        else:
+            cartao = self._secao(self.caixa_vizinhos, "Nesta rede", viva=True)
+            for v in lista[:6]:
+                self._linha_pc(cartao, v["codigo"], v["nome"],
+                               f"{formatar_codigo(v['codigo'])} · {'Windows' if v.get('so') == 'windows' else 'Linux'}",
+                               E.OK, remover=False)
         self._atualizar_recentes()
 
     def _atualizar_recentes(self):
-        for w in self.caixa_recentes.winfo_children():
-            w.destroy()
-        self.caixa_recentes.configure(height=1)      # Tk não encolhe um quadro que ficou vazio
         na_rede = {v["codigo"] for v in self.vizinhos}
         recentes = [r for r in obter_recentes() if r.get("codigo") not in na_rede][:5]
-        if recentes:
-            tk.Label(self.caixa_recentes, text="RECENTES", bg=E.CARTAO, fg="#6c6e75",
-                     font=E.fonte(7, "bold")).pack(anchor="w", pady=(E.px(12), E.px(4)))
-        for r in recentes:
-            cod = r.get("codigo", "")
-            nome = r.get("nome") or formatar_codigo(cod)
-            if nome == cod:
-                nome = formatar_codigo(cod)
-            self._linha_pc(self.caixa_recentes, cod, nome, formatar_codigo(cod), "#55575e")
+        if not recentes:
+            for w in self.caixa_recentes.winfo_children():
+                w.destroy()
+            self.caixa_recentes.configure(height=1)
+        else:
+            cartao = self._secao(self.caixa_recentes, "Recentes")
+            for r in recentes:
+                cod = r.get("codigo", "")
+                nome = r.get("nome") or cod
+                self._linha_pc(cartao, cod, formatar_codigo(cod) if nome == cod else nome,
+                               "" if nome == cod else formatar_codigo(cod), E.APAGADO)
         self._ajustar_altura()
 
     def _linha_pc(self, pai, cod, nome, detalhe, cor, remover=True):
-        linha = tk.Frame(pai, bg=E.CARTAO, cursor="hand2")
+        linha = tk.Frame(pai, bg=E.CARTAO, cursor="hand2", padx=E.px(12), pady=E.px(8))
         linha.pack(fill="x")
-        ic = E.Ponto(linha, cor, tam=7)
-        ic.pack(side="left", padx=(E.px(6), E.px(10)), pady=E.px(9))
-        n = tk.Label(linha, text=nome, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10))
-        n.pack(side="left")
-        cl = tk.Label(linha, text=detalhe, bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9))
-        cl.pack(side="left", padx=(E.px(8), 0))
+        ic = (tk.Label(linha, text="●", bg=E.CARTAO, fg=cor, font=E.fonte(11)) if cor == E.OK
+              else E.icone(linha, "pc", cor=E.APAGADO, tam=12))
+        ic.pack(side="left", padx=(0, E.px(12)))
+        tx = tk.Frame(linha, bg=E.CARTAO)
+        tx.pack(side="left", fill="x", expand=True)
+        n = tk.Label(tx, text=nome, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10), anchor="w")
+        n.pack(fill="x")
+        cl = tk.Label(tx, text=detalhe, bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8), anchor="w")
+        if detalhe:
+            cl.pack(fill="x")
+        seta = tk.Label(linha, text="›", bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(14))
+        seta.pack(side="right")
         x = tk.Label(linha, text="✕" if remover else "", bg=E.CARTAO, fg="#5c5e65", font=E.fonte(9),
                      padx=E.px(8), cursor="hand2")
         x.pack(side="right")
-        partes = (linha, ic, n, cl, x)
+        partes = (linha, ic, tx, n, cl, seta, x)
 
         def hover(cor, ps=partes):
             for p in ps:
@@ -303,8 +340,9 @@ class App:
 
     def _ajustar_altura(self):
         self.root.update_idletasks()
-        if self.root.state() == "normal":
-            self.root.geometry(f"{self.root.winfo_width()}x{self.root.winfo_reqheight()}")
+        if self.root.state() == "normal" and hasattr(self, "tela"):
+            alt = min(self.base.winfo_reqheight(), int(self.root.winfo_screenheight() * 0.86))
+            self.root.geometry(f"{self.root.winfo_width()}x{alt}")
 
     # ------------------------------------------------------------------ este PC
     def _copiar(self):
@@ -322,22 +360,9 @@ class App:
         else:
             self.bt_desconectar.pack_forget()
 
-    def _rede(self, chave, ok, detalhe):
-        p, lb, nome = self.rede[chave]
-        p.cor(E.OK if ok else E.AVISO)
-        lb.config(fg=E.TEXTO if ok else E.APAGADO)
-        self.detalhes_rede[chave] = detalhe
-        partes = []
-        if self.detalhes_rede.get("stun"):
-            partes.append(self.detalhes_rede["stun"])
-        if self.detalhes_rede.get("ipv6"):
-            partes.append(self.detalhes_rede["ipv6"])
-        self.lbl_rede.config(text="  •  ".join(partes))
-
     def _atualizar_senha(self):
         tem = bool(self.cfg.get("senha_chave"))
-        self.lbl_senha.config(text="Senha definida — clique para trocar" if tem else
-                              "Entrar sem ninguém aceitar, usando uma senha — clique para definir")
+        self.lbl_senha.config(text="Trocar senha" if tem else "Definir senha")
         self.interruptor.definir(bool(self.cfg.get("autonomo")) and tem)
 
     def _alternar_auto(self, ligado):
@@ -367,10 +392,10 @@ class App:
     def _dialogo_senha(self):
         d = self._dialogo_base("Senha de acesso")
         cx = d.caixa
-        tk.Label(cx, text="Senha de acesso sem supervisão", bg=E.CARTAO, fg=E.TEXTO,
+        tk.Label(cx, text="Senha de acesso", bg=E.CARTAO, fg=E.TEXTO,
                  font=E.fonte(12, "bold")).pack(anchor="w")
-        tk.Label(cx, text="Com ela dá para entrar neste computador sem ninguém aceitar aqui.\n"
-                          "Mínimo de 8 caracteres. Fica guardada só uma chave derivada.",
+        tk.Label(cx, text="Com ela, você entra neste computador de qualquer lugar\n"
+                          "sem precisar que alguém aceite. Use pelo menos 8 caracteres.",
                  bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9), justify="left").pack(anchor="w", pady=(E.px(4), E.px(12)))
         e1 = E.Campo(cx, dica="Senha", senha=True, width=32)
         e1.pack(fill="x", pady=(0, E.px(8)))
@@ -478,7 +503,7 @@ class App:
         tk.Label(cx, text=f"{nome} quer acessar este computador", bg=E.CARTAO, fg=E.TEXTO,
                  font=E.fonte(13, "bold"), wraplength=E.px(380)).pack()
         tk.Label(cx, text="Só aceite se foi você ou alguém de confiança.\n"
-                          "O código abaixo deve ser igual ao do outro computador.",
+                          "Confirme se o código abaixo é igual ao exibido no outro aparelho.",
                  bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9)).pack(pady=(E.px(6), E.px(10)))
         tk.Label(cx, text=sas, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(28, "bold")).pack(pady=(0, E.px(16)))
         bt = tk.Frame(cx, bg=E.CARTAO)
@@ -507,50 +532,69 @@ class App:
                 pass
 
     def _evento(self, tipo, d):
+        seguro = "Criptografia de ponta a ponta"
         if tipo == "vizinhos":
             self._atualizar_vizinhos(d.get("lista", []))
         elif tipo == "pronto":
             for r in obter_recentes()[:3]:          # recentes já ficam com o caminho preparado
                 self._preaquecer(r.get("codigo", ""))
             self._estado("Pronto para receber conexões", "Aguardando um pedido pelo endereço acima")
-            self._rede("dht", True, "")
-            lan = getattr(self.servidor, "lan", None)
-            self._rede("lan", bool(lan and lan.transporte), "")
-        elif tipo == "rede":
-            self._rede("ipv6", bool(d.get("ipv6")), "IPv6 público" if d.get("ipv6") else "")
-            self._rede("upnp", bool(d.get("upnp")), "")
-            ip = d.get("ip_externo")
-            self._rede("stun", bool(ip), f"IP público {ip}" if ip else "")
         elif tipo == "pedido":
-            self._estado(f"Pedido de {d['nome']}", f"Verificação {d['verificacao']}", E.AVISO)
+            self._estado(f"Pedido de {d['nome']}", f"Código de segurança {d['verificacao']}", E.AVISO)
         elif tipo == "conectando":
-            self._estado(f"Conectando com {d['nome']}…", "Abrindo caminho direto", E.AVISO)
+            self._estado(f"Conectando com {d['nome']}…", "Iniciando transmissão segura…", E.AVISO)
         elif tipo == "conectado":
             total = d.get("total", 1)
-            titulo = f"Conectado ({total} ativos)" if total > 1 else f"{d['nome']} está conectado"
-            self._estado(titulo, d.get("caminho", "P2P"), E.OK, True)
+            titulo = f"{total} conexões ativas" if total > 1 else f"{d['nome']} está conectado"
+            self._estado(titulo, seguro, E.OK, True)
         elif tipo == "sessao_encerrada":
             restantes = d.get("restantes", 0)
-            nomes = d.get("nomes", [])
             if restantes > 0:
-                self._estado(f"{restantes} conexões ativas", ", ".join(nomes), E.OK, True)
+                self._estado(f"{restantes} conexões ativas", ", ".join(d.get("nomes", [])), E.OK, True)
             else:
                 self._estado("Pronto para receber conexões", "Conexão encerrada")
         elif tipo == "autonomo":
-            self._estado(f"{d['nome']} entrou com a senha", "Acesso sem supervisão", E.OK, True)
+            self._estado(f"{d['nome']} entrou com a senha", seguro, E.OK, True)
         elif tipo == "reconectado":
-            self._estado(f"{d['nome']} reconectou", "Conexão retomada automaticamente", E.OK, True)
+            self._estado(f"{d['nome']} reconectou", seguro, E.OK, True)
         elif tipo == "senha_errada":
             self.lbl_sub_estado.config(text=f"Tentativa com senha errada: {d['nome']}")
         elif tipo in ("desconectado", "recusado"):
             self._estado("Pronto para receber conexões",
                          "Conexão encerrada" if tipo == "desconectado" else "Pedido recusado")
         elif tipo == "erro":
-            self.lbl_sub_estado.config(text=d.get("texto", "erro"))
+            self.lbl_sub_estado.config(text=d.get("texto", "Algo deu errado"))
 
     def _desconectar(self):
         if self.loop and self.servidor:
             self.loop.call_soon_threadsafe(self.servidor.desconectar)
+
+    def _dialogo_nome(self):
+        d = self._dialogo_base("Nome deste computador")
+        tk.Label(d.caixa, text="Nome deste computador", bg=E.CARTAO, fg=E.TEXTO,
+                 font=E.fonte(12, "bold")).pack(anchor="w")
+        tk.Label(d.caixa, text="É o nome que aparece para quem se conecta a você.", bg=E.CARTAO, fg=E.APAGADO,
+                 font=E.fonte(9)).pack(anchor="w", pady=(E.px(4), E.px(12)))
+        e = E.Campo(d.caixa, width=32)
+        e.pack(fill="x")
+        e.set(self.cfg.get("nome", ""))
+
+        def salvar(*_):
+            nome = e.get().strip()
+            if nome:
+                self.cfg["nome"] = nome
+                salvar_config(self.cfg)
+                if self.servidor:
+                    self.servidor.cfg = self.cfg
+            d.destroy()
+        bt = tk.Frame(d.caixa, bg=E.CARTAO)
+        bt.pack(fill="x", pady=(E.px(14), 0))
+        E.Botao(bt, "Salvar", salvar, estilo="principal", peso="bold").pack(side="right")
+        E.Botao(bt, "Cancelar", d.destroy).pack(side="right", padx=E.px(8))
+        e.entrada.bind("<Return>", salvar)
+        _centralizar(d, self.root)
+        e.entrada.focus_set()
+        d.grab_set()
 
     def _novo_codigo(self):
         d = self._dialogo_base("Novo endereço")
@@ -569,7 +613,7 @@ class App:
             self.cfg = carregar_config()
             self.lbl_codigo.config(text=formatar_codigo(self.cfg["codigo"]))
             self._atualizar_senha()
-            self._estado("Reiniciando…", "Novo endereço", E.AVISO)
+            self._estado("Preparando…", "Novo endereço", E.AVISO)
             self._iniciar_servidor()
         E.Botao(bt, "Gerar", gerar, estilo="principal", peso="bold").pack(side="right")
         E.Botao(bt, "Cancelar", d.destroy).pack(side="right", padx=E.px(8))

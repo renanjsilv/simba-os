@@ -265,7 +265,9 @@ class Instalar(Base):
         ok, det = self._instalar(adb, limite=60)
         self.assertTrue(ok)
         start = next(c for c in adb.cmds if c.startswith("am start"))
-        self.assertIn("market://details?id=com.exemplo.app -p com.aurora.store", start)
+        # pelo componente da Aurora: sem o "Continuar na Aurora Store?" do market://
+        self.assertIn("-n com.aurora.store/.ComposeActivity -a android.intent.action.SHOW_APP_INFO "
+                      "--es android.intent.extra.PACKAGE_NAME com.exemplo.app", start)
         self.assertFalse(any("dumpsys account" in c or "ADD_ACCOUNT" in c for c in adb.cmds))
         self.assertEqual(adb.taps, [centro(1)])   # o "Instalar" da Aurora, nunca o do WhatsApp
 
@@ -371,8 +373,9 @@ class Instalar(Base):
         self.assertEqual(det, "aurora-visivel")
 
     def test_confirma_link_externo(self):
+        # Aurora 4.8: o pacote do link aparece no diálogo e o botão é "Abrir"
         telas = [xml(("com.aurora.store", "Continuar na Aurora Store?", False), ("com.aurora.store", "Cancelar"),
-                     ("com.aurora.store", "OK")), AURORA_XML]
+                     ("com.aurora.store", "Abrir"), ("com.aurora.store", "com.exemplo.app", False)), AURORA_XML]
         atual = {"i": 0}
         orig_tocar = play.tocar
 
@@ -386,7 +389,243 @@ class Instalar(Base):
                        "pm path": lambda c: "package:/x" if atual["i"] >= 2 else ""})
         ok, _ = self._instalar(adb, limite=60)
         self.assertTrue(ok)
-        self.assertEqual(adb.taps, [centro(2), centro(1)])   # OK (não Cancelar), depois Instalar
+        self.assertEqual(adb.taps, [centro(2), centro(1)])   # Abrir (não Cancelar), depois Instalar
+
+    def test_link_de_outro_app_nao_abre_nem_conta_como_instalando(self):
+        # o "Abrir" do diálogo não é o "Abrir" de app instalado: o vigia dispara
+        self.patch(play, "SEM_RECONHECER", 0.0001)
+        tela = xml(("com.aurora.store", "Continuar na Aurora Store?", False), ("com.aurora.store", "Cancelar"),
+                   ("com.aurora.store", "Abrir"), ("com.aurora.store", "com.outro.app", False))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": tela})
+        ok, det = self._instalar(adb, limite=60)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(adb.taps, [])
+
+    def test_sem_conta_passa_pela_tela_inicial_e_volta_a_pagina(self):
+        # página aberta direto sem a conta: erro → Aurora pela tela inicial → conta anônima →
+        # tela inicial dela → reinicia a Aurora e abre a página → Instalar
+        erro = xml(("com.aurora.store", "Attempt to invoke virtual method", False),
+                   ("com.aurora.store", "Tentar novamente"))
+        login = xml(("com.aurora.store", "Conecte-se à sua conta do Google Play", False),
+                    ("com.aurora.store", "Google"), ("com.aurora.store", "Anônimo"))
+        inicio = xml(("com.aurora.store", "Para você", False), ("com.aurora.store", "Instalar"))
+        estado = {"tela": erro}
+
+        def start(c):
+            if "LAUNCHER" in c:
+                estado["tela"] = login
+            elif "SHOW_APP_INFO" in c and estado["tela"] is inicio:
+                estado["tela"] = AURORA_XML
+            return "Starting: Intent"
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            if r and estado["tela"] is login:
+                estado["tela"] = inicio
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": start, "uiautomator dump": "", "cat ": lambda c: estado["tela"],
+                       "pm path": lambda c: "package:/x" if len(adb.taps) >= 2 else ""})
+        ok, _ = self._instalar(adb, limite=60)
+        self.assertTrue(ok)
+        self.assertEqual(adb.taps, [centro(2), centro(1)])   # Anônimo, depois o Instalar da página
+        self.assertTrue(any(c == "am force-stop com.aurora.store" for c in adb.cmds))
+
+    def _relogio(self, passo=0.25):
+        """Relógio falso: cada time.monotonic() anda `passo` s (os vigias de 45 s/5 min em milissegundos)."""
+        r = {"t": 1_000_000.0}
+
+        def agora():
+            r["t"] += passo
+            return r["t"]
+        self.patch(time, "monotonic", agora)
+        return r
+
+    def test_recua_para_market_se_o_componente_falha(self):
+        def start(c):
+            return "Error: Activity class {com.aurora.store/.ComposeActivity} does not exist." \
+                if "ComposeActivity" in c else "Starting: Intent"
+        adb = FakeAdb({"am start": start, "pm path": lambda c: "package:/x" if adb.taps else "",
+                       "uiautomator dump": "", "cat ": AURORA_XML})
+        ok, _ = self._instalar(adb, limite=60)
+        self.assertTrue(ok)
+        starts = [c for c in adb.cmds if c.startswith("am start")]
+        self.assertIn("ComposeActivity", starts[0])
+        self.assertIn("-d market://details?id=com.exemplo.app -p com.aurora.store", starts[1])
+
+    def test_instalar_no_maximo_3_toques(self):
+        self._relogio(1)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": AURORA_XML})
+        ok, det = self._instalar(adb, limite=1800)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(adb.taps, [centro(1)] * 3)
+
+    def test_pagina_com_erro_desiste_depois_de_3_tentativas(self):
+        rel = self._relogio()
+        inicio = rel["t"]
+        erro = xml(("com.aurora.store", "Falhou", False), ("com.aurora.store", "Tentar novamente"))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": erro})
+        ok, det = self._instalar(adb, limite=1800)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(adb.taps, [])
+        self.assertEqual(sum("LAUNCHER" in c for c in adb.cmds), 1)   # 1º: tela inicial da Aurora
+        self.assertEqual(sum(c == "am force-stop com.aurora.store" for c in adb.cmds), 2)
+        self.assertEqual(sum("SHOW_APP_INFO" in c for c in adb.cmds), 3)
+        self.assertLess(rel["t"] - inicio, 300)   # o vigia de 45 s, não os 30 min
+
+    def test_login_que_volta_sempre_nao_gira_30_min(self):
+        # serviço anônimo fora do ar: "Anônimo" volta sempre à mesma tela de login
+        rel = self._relogio()
+        inicio = rel["t"]
+        login = xml(("com.aurora.store", "Conecte-se à sua conta do Google Play", False),
+                    ("com.aurora.store", "Google"), ("com.aurora.store", "Anônimo"))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": login})
+        ok, det = self._instalar(adb, limite=1800)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertTrue(adb.taps)
+        self.assertTrue(all(t == centro(2) for t in adb.taps))   # só "Anônimo", nunca "Google"
+        self.assertLess(rel["t"] - inicio, 300)
+
+    def test_download_sem_porcentagem_com_rede_andando_nao_dispara_vigia(self):
+        # Aurora 4.8: só "Cancelar" na tela, sem % e sem sessão até o fim; a rede anda
+        rel = self._relogio(1)
+        inicio = rel["t"]
+        baixando = xml(("com.aurora.store", "BTG", False), ("com.aurora.store", "Cancelar"))
+        estado = {"tela": AURORA_XML, "rx": 0}
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            if r:
+                estado["tela"] = baixando
+            return r
+        self.patch(play, "tocar", tocar)
+
+        def rede(c):
+            estado["rx"] += 5_000_000   # rede rápida: MB por volta, muito acima de REDE_TAXA
+            return f"Inter-|\n face |bytes\n    lo: 5 0\n  eth0: {estado['rx']} 10 0 0\n"
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "",
+                       "cat /proc/net/dev": rede, "cat ": lambda c: estado["tela"],
+                       "pm path": lambda c: "package:/x" if rel["t"] - inicio > 900 else ""})
+        ok, _ = self._instalar(adb, limite=1800)
+        self.assertTrue(ok)   # 15 min baixando sem % e sem o vigia de 5 min disparar
+        self.assertEqual(adb.taps, [centro(1)])
+        self.assertFalse(any("force-stop" in c for c in adb.cmds))
+
+    def test_reabrir_a_pagina_tem_limite(self):
+        # a conta "entra", mas a Aurora reiniciada volta sempre ao login: no máximo REABRIR_MAX
+        # voltas à página, depois o vigia de 45 s mostra a Aurora
+        rel = self._relogio()
+        inicio = rel["t"]
+        login = xml(("com.aurora.store", "Conecte-se à sua conta do Google Play", False),
+                    ("com.aurora.store", "Google"), ("com.aurora.store", "Anônimo"))
+        casa = xml(("com.aurora.store", "Para você", False), ("com.aurora.store", "Atualizações", False))
+        estado = {"tela": login}
+
+        def start(c):
+            estado["tela"] = login   # a página reaberta cai de novo no login
+            return "Starting: Intent"
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            if r:
+                estado["tela"] = casa
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": start, "uiautomator dump": "", "cat ": lambda c: estado["tela"]})
+        ok, det = self._instalar(adb, limite=1800)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(sum(c == "am force-stop com.aurora.store" for c in adb.cmds), play.REABRIR_MAX)
+        self.assertLess(rel["t"] - inicio, 300)
+
+    def _acompanhar(self, sessao, rx_por_leitura):
+        rel = self._relogio(1)
+        rx = {"n": 0}
+
+        def rede(c):
+            rx["n"] += rx_por_leitura
+            return f"Inter-|\n face |bytes\n  eth0: {rx['n']} 10 0 0\n"
+        adb = FakeAdb({"dumpsys package installer": sessao, "cat /proc/net/dev": rede,
+                       "pm path": lambda c: "package:/x" if rel["t"] - inicio > 900 else ""})
+        inicio = rel["t"]
+        r = play.acompanhar(adb, "com.exemplo.app", lambda f, t: None, lambda: False, inicio + 1800)
+        return r, rel["t"] - inicio
+
+    def test_acompanhar_sessao_parada_desiste_em_5_min(self):
+        # sessão do instalador existe mas não anda; a rede só tem o custo do adb (~17 KB/leitura)
+        sessao = "Session 12:\n  appPackageName=com.exemplo.app mClientProgress=0.4\n"
+        r, passou = self._acompanhar(sessao, 17_000)
+        self.assertEqual(r, (False, "tempo esgotado"))
+        self.assertLess(passou, 600)   # o vigia de 5 min, não os 30 min
+
+    def test_acompanhar_com_rede_andando_espera(self):
+        sessao = "Session 12:\n  appPackageName=com.exemplo.app mClientProgress=0.4\n"
+        r, passou = self._acompanhar(sessao, 5_000_000)
+        self.assertEqual(r, (True, ""))   # 15 min com a rede rápida: instalou
+
+    def test_nunca_force_stop_depois_do_instalar(self):
+        # depois do toque, a página dá erro e a Aurora cai na tela inicial: nada de force-stop
+        self.patch(play, "SEM_RECONHECER", 0.0001)
+        erro = xml(("com.aurora.store", "Falhou", False), ("com.aurora.store", "Tentar novamente"),
+                   ("com.aurora.store", "Para você", False))
+        estado = {"tela": AURORA_XML}
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            if r:
+                estado["tela"] = erro
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": lambda c: estado["tela"]})
+        ok, det = self._instalar(adb, limite=60)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(adb.taps, [centro(1)])
+        self.assertFalse(any("force-stop" in c for c in adb.cmds))
+
+    def test_nao_toca_instalar_na_tela_inicial_da_aurora(self):
+        self.patch(play, "SEM_RECONHECER", 0.0001)
+        inicio = xml(("com.aurora.store", "Para você", False), ("com.aurora.store", "Instalar"))
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat ": inicio})
+        ok, det = self._instalar(adb, limite=60)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))
+        self.assertEqual(adb.taps, [])
+
+    def test_link_com_url_do_pacote_abre(self):
+        self.assertTrue(play.mostra_pacote(["market://details?id=com.exemplo.app"], "com.exemplo.app"))
+        self.assertTrue(play.mostra_pacote(["com.exemplo.app"], "com.exemplo.app"))
+        self.assertFalse(play.mostra_pacote(["com.exemplo.app.falso"], "com.exemplo.app"))
+        self.assertFalse(play.mostra_pacote(["xcom.exemplo.app"], "com.exemplo.app"))
+
+    def test_download_parado_mostra_aurora(self):
+        # depois do "Instalar", tela e sessão sem mudar por SEM_AVANCO (5 min): para e mostra a
+        # Aurora — mesmo com o /proc/net/dev crescendo ~17 KB por volta (o custo do próprio adb)
+        rel = self._relogio()
+        inicio = rel["t"]
+        rx = {"n": 0}
+
+        def rede(c):
+            rx["n"] += 17_000
+            return f"Inter-|\n face |bytes\n    lo: 5 0\n  eth0: {rx['n']} 10 0 0\n"
+        baixando = xml(("com.aurora.store", "Na fila", False), ("com.aurora.store", "Cancelar"))
+        estado = {"tela": AURORA_XML}
+        orig_tocar = play.tocar
+
+        def tocar(a, e, *k):
+            r = orig_tocar(a, e, *k)
+            if r:
+                estado["tela"] = baixando
+            return r
+        self.patch(play, "tocar", tocar)
+        adb = FakeAdb({"am start": "Starting: Intent", "uiautomator dump": "", "cat /proc/net/dev": rede,
+                       "cat ": lambda c: estado["tela"]})
+        ok, det = self._instalar(adb, limite=1800)
+        self.assertEqual((ok, det), (False, "aurora-visivel"))   # não "tempo esgotado"
+        self.assertEqual(adb.taps, [centro(1)])   # só um "Instalar": nada de re-toque com download na fila
+        self.assertGreater(rx["n"], 0)            # o sinal da rede entrou no teste
+        self.assertLess(rel["t"] - inicio, 600)   # o vigia de 5 min, não os 30 min
 
     def _com_instalador(self, sessao):
         """Depois do toque em Instalar, o diálogo do instalador do Android fica na frente."""
@@ -437,10 +676,26 @@ class Abrir(Base):
         self.patch(janelas, "garantir_lojas", lambda a: True)
         self.assertTrue(play.abrir("com.whatsapp"))
         start = next(c for c in adb.cmds if c.startswith("am start"))
-        self.assertIn("-d market://details?id=com.whatsapp -p com.aurora.store", start)
+        self.assertIn("-n com.aurora.store/.ComposeActivity -a android.intent.action.SHOW_APP_INFO "
+                      "--es android.intent.extra.PACKAGE_NAME com.whatsapp", start)
         self.assertFalse(any("ADD_ACCOUNT" in c or "dumpsys account" in c for c in adb.cmds))
         self.assertEqual(self.modos, ["Waydroid"])
         self.assertTrue(janelas.trava_livre())
+
+    def test_abrir_recua_para_market_se_o_componente_falha(self):
+        def start(c):
+            return "Error: Activity class {com.aurora.store/.ComposeActivity} does not exist." \
+                if "ComposeActivity" in c else "Starting: Intent"
+        adb = FakeAdb({"am start": start, "pm path com.aurora.store": "package:/system/app/A.apk"})
+        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "Adb", lambda: adb)
+        self.patch(play, "mostrar_janela", lambda espera=6: True)
+        self.patch(janelas, "imersao", lambda a: None)
+        self.patch(janelas, "garantir_lojas", lambda a: True)
+        self.assertTrue(play.abrir("com.whatsapp"))
+        starts = [c for c in adb.cmds if c.startswith("am start")]
+        self.assertEqual(len(starts), 2)
+        self.assertIn("-d market://details?id=com.whatsapp -p com.aurora.store", starts[1])
 
     def test_sem_aurora(self):
         self.patch(play, "_sessao", lambda: True)
@@ -806,7 +1061,7 @@ class Tarefas(Base):
         starts = re.findall(r'adb\.sh\("am", "start",[^)]*\)', src, re.S)
         self.assertTrue(starts)
         for s in starts:
-            self.assertTrue("TAREFA_NA_HOME" in s or "0x10204000" in s, s)
+            self.assertTrue("TAREFA_NA_HOME" in s or "TAREFA_NOVA" in s or "0x10204000" in s, s)
 
 
 # ======================================================================== orientação por app

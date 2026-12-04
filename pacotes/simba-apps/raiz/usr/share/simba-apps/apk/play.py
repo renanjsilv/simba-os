@@ -61,7 +61,15 @@ PACOTE = re.compile(r"[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+")
 # NEW_TASK | TASK_ON_HOME: a tarefa aberta fica por cima da tela inicial (preta) — ao terminar, o
 # Android volta a ela (a janela fecha), não a uma tarefa antiga que ficou na pilha
 TAREFA_NA_HOME = "0x10004000"
+TAREFA_NOVA = "0x1000c000"   # TAREFA_NA_HOME | CLEAR_TASK: recria a tela da tarefa
 SEM_RECONHECER = 45   # s sem reconhecer a tela da Aurora → mostra a Aurora para a pessoa resolver
+SEM_AVANCO = 300      # s depois do "Instalar" sem o download andar nem a tela mudar → idem
+TOQUES_POR_TELA = 5   # toques no mesmo tipo de tela (1º uso, conta, diálogo, aviso) que renovam o vigia
+# download andando = o Android recebendo pelo menos isto por segundo. O próprio adb (TCP até o
+# Android) custa ~20 KB por volta do laço (~3,5 KB/s; medido em 2026-12-02; ~12 KiB/s sem a
+# pausa, no pior caso), parado ~0,1 KB/s
+REDE_TAXA = 32 * 1024
+REABRIR_MAX = 3       # voltas à página do app depois da conta anônima
 
 
 class ErroPlay(Exception):
@@ -94,6 +102,26 @@ def pronto(adb, espera=120):
             return False
         descongelar()
         time.sleep(2)
+
+
+def abrir_pagina(adb, pkg):
+    """Página do app na Aurora pelo componente dela (SHOW_APP_INFO): o market:// passa pelo
+    "Continuar na Aurora Store?" (DeepLinkConfirmActivity, opção "Confirmar links externos").
+    Aurora antiga sem esse caminho: market://. Devolve a saída do `am start`."""
+    r = adb.sh("am", "start", "-f", TAREFA_NA_HOME, "-n", f"{AURORA}/.ComposeActivity",
+               "-a", "android.intent.action.SHOW_APP_INFO", "--es", "android.intent.extra.PACKAGE_NAME", pkg)
+    if am_ok(r):
+        return r
+    return adb.sh("am", "start", "-f", TAREFA_NA_HOME, "-a", "android.intent.action.VIEW", "-d",
+                  f"market://details?id={pkg}", "-p", AURORA)
+
+
+def inicio_aurora(adb):
+    """Aurora pela tela inicial dela: é por onde passam o 1º uso e a conta anônima (a página
+    aberta direto, sem conta, só mostra um erro)."""
+    # recria a tela: com a página do erro na frente, só trazer a tarefa não bastaria
+    return adb.sh("am", "start", "-f", TAREFA_NOVA, "-a", "android.intent.action.MAIN",
+                  "-c", "android.intent.category.LAUNCHER", "-p", AURORA)
 
 
 def instalado(adb, pkg):
@@ -189,7 +217,7 @@ def tocar(adb, e, pacotes=(AURORA,)):
 # rótulos da Aurora Store 4.8 (pt-BR e inglês, dos recursos do APK) e do instalador do Android
 INSTALAR = ("Instalar", "Install")
 ATUALIZAR = ("Atualizar", "Update")
-ABRIR = ("Abrir", "Open")
+ABRIR = ("Abrir", "Open")   # app instalado; também o botão do "Continuar na Aurora Store?"
 DESINSTALAR = ("Desinstalar", "Uninstall")
 CANCELAR = ("Cancelar", "Cancel")
 # depois do toque em "Instalar" (pedido da pessoa): avisos da própria Aurora
@@ -204,6 +232,11 @@ CONFIGURACAO = re.compile(r"^(Boas-vindas|Welcome|Permissões|Permissions|Compat
 # "Continuar na Aurora Store?" (link market:// vindo de fora, opção "Confirmar links externos")
 CONFIRMAR_LINK = re.compile(r"^(Continuar na Aurora Store\?|Continue to Aurora Store\?)$", re.I)
 GOOGLE_LOGIN = ("Conectar-se com Google", "Sign in with Google")
+LOGIN = re.compile(r"^(Conecte-se à sua conta do Google Play|Sign in to your Google Play account)$", re.I)
+# abas da tela inicial da Aurora: a conta anônima terminou de entrar
+INICIO = ("Para você", "For you", "Atualizações", "Updates")
+# página sem conta (sem o 1º uso) ou sem internet: só o erro e "Tentar novamente"
+TENTAR = ("Tentar novamente", "Retry", "Try again")
 PRECO = re.compile(r"^(R\$|US\$|\$|€|£)\s?\d|^(Comprar em|Buy @)\s", re.I)
 
 
@@ -214,6 +247,29 @@ def progresso_na_tela(elems):
         if m and int(m.group(1)) <= 100:
             return int(m.group(1)) / 100
     return None
+
+
+def bytes_recebidos(adb):
+    """Bytes recebidos pela rede do Android (/proc/net/dev, todas as interfaces menos lo), ou
+    None. A Aurora 4.8 não mostra porcentagem nem cria a sessão do instalador antes do fim do
+    download: a taxa disto (REDE_TAXA) é o sinal de que ele anda. Conta o Android inteiro (o
+    tráfego por app, netstats, só é gravado de tempos em tempos e não há xt_qtaguid); durante a
+    instalação é quase só a Aurora, e um falso "anda" só adia o vigia."""
+    total = None
+    for l in (adb.sh("cat", "/proc/net/dev", timeout=10) or "").splitlines():
+        nome, _, resto = l.partition(":")
+        campos = resto.split()
+        if not resto or nome.strip() == "lo" or not campos or not campos[0].isdigit():
+            continue
+        total = (total or 0) + int(campos[0])
+    return total
+
+
+def mostra_pacote(rotulos, pkg):
+    """O diálogo "Continuar na Aurora Store?" mostra o link: o pacote como palavra exata
+    (sozinho ou dentro da URL market://details?id=...), nunca um prefixo de outro pacote."""
+    p = re.compile(rf"(?<![\w.]){re.escape(pkg)}(?![\w.])")
+    return any(p.search(r) for r in rotulos)
 
 
 def progresso_sessao(adb, pkg):
@@ -464,7 +520,9 @@ def abrir(pkg=None, termo=None, url=None):
         janelas.imersao(adb)
         descongelar()
         # a Aurora sobe antes da janela aparecer: a janela já nasce nela, sem a tela inicial
-        if url:
+        if pkg and not termo and url == f"market://details?id={pkg}":
+            r = abrir_pagina(adb, pkg)   # sem o "Continuar na Aurora Store?"
+        elif url:
             r = adb.sh("am", "start", "-f", TAREFA_NA_HOME, "-a", "android.intent.action.VIEW", "-d", url, "-p", AURORA)
         else:
             r = adb.sh("am", "start", "-f", TAREFA_NA_HOME, "-a", "android.intent.action.MAIN",
@@ -489,10 +547,11 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
 
     Toques, sempre conferindo o app da frente logo antes (tocar):
       - na Aurora: 1º uso (Avançar/Concluir, conta "Anônimo" — nunca "Conectar-se com Google"),
-        "Continuar na Aurora Store?" e o "Instalar" da página do app;
+        "Continuar na Aurora Store?" (só do link deste app) e o "Instalar" da página do app;
       - no instalador do Android ("Deseja instalar este app?"): só depois do nosso toque em
         "Instalar" e só se há uma sessão para ESTE pacote criada pela Aurora (sessao_da_aurora).
-    Qualquer outra tela por 45 s: a Aurora aparece para a pessoa resolver (aurora-visivel)."""
+    Qualquer outra tela por 45 s, ou 5 min sem o download andar nem a tela mudar depois do
+    "Instalar": a Aurora aparece para a pessoa resolver (aurora-visivel)."""
     if not PACOTE.fullmatch(pkg or ""):
         raise ErroPlay("pacote")
     descongelar()
@@ -519,17 +578,22 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
         janelas.publicar_tamanho()
         progresso(None, "Abrindo a Aurora Store…")
         descongelar()
-        r = adb.sh("am", "start", "-f", TAREFA_NA_HOME, "-a", "android.intent.action.VIEW", "-d",
-                   f"market://details?id={pkg}", "-p", AURORA)
-        if not am_ok(r):
+        if not am_ok(abrir_pagina(adb, pkg)):
             return False, "android"
         modo("Waydroid")
-        tocou, ultimo_toque, reconhecido = False, 0, time.time()
-        fim = time.time() + limite
+        tocou, ultimo_toque, reconhecido = False, 0, time.monotonic()
+        toques = 0          # toques em "Instalar": de novo só se nada começou, no máximo 3
+        reabrir = False     # conta anônima feita: voltar à página do app
+        erros = 0           # página com erro ("Tentar novamente") antes do toque
+        avanco, marca = time.monotonic(), None   # depois do toque: última mudança real (download/tela)
+        rede = None         # (instante, bytes recebidos) da volta anterior: taxa da rede
+        reaberturas = 0
+        por_tela = {}       # tipo de tela → (toques, rótulos no último toque)
+        fim = time.monotonic() + limite
 
         def mostrar_aurora():
             """Tela que não sabemos tratar (erro da Aurora, app incompatível, permissão que faltou,
-            1º uso diferente...): para de automatizar e mostra a Aurora para a pessoa."""
+            1º uso diferente...) ou instalação parada: para de automatizar e mostra a Aurora."""
             nonlocal visivel
             esconder(False)
             if not mostrar_janela(espera=8):
@@ -537,7 +601,7 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
             visivel = True
             return False, "aurora-visivel"
 
-        while time.time() < fim:
+        while time.monotonic() < fim:
             descongelar()   # sem janela (alguém fechou) o Android congela e o adb trava
             if cancelado():
                 if tocou and (c := achar(tela(adb), *CANCELAR)):
@@ -555,26 +619,65 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
                 _seguro(fechar_janelas)
                 trava.soltar()
                 return acompanhar(adb, pkg, progresso, cancelado, fim)
+            if tocou and time.monotonic() - avanco > SEM_AVANCO:
+                return mostrar_aurora()   # nem o download nem a tela mudam: parado
             top = janelas.topo(adb) or ""
             if tocou and top.startswith(tuple(p + "/" for p in INSTALADORES)):
                 # "Deseja instalar este app?" do Android: confirma só a sessão deste app vinda da Aurora
                 d = achar(tela(adb, INSTALADORES), *INSTALAR, *ATUALIZAR)
                 if d and sessao_da_aurora(adb, pkg) and tocar(adb, d, INSTALADORES):
-                    reconhecido = time.time()
+                    reconhecido = time.monotonic()
                     progresso(None, "Instalando…")
                     time.sleep(2)
                     continue
                 # diálogo do instalador que não é nosso para confirmar: não conta como progresso
-                if time.time() - reconhecido > SEM_RECONHECER:
+                if time.monotonic() - reconhecido > SEM_RECONHECER:
                     return mostrar_aurora()
                 time.sleep(1.5)
                 continue
             elems = tela(adb)
             rotulos = [_rotulo(e) for e in elems]
-            if elems and (not tocou or time.time() - ultimo_toque > 20):
+            dialogo = any(CONFIRMAR_LINK.match(r) for r in rotulos)   # "Continuar na Aurora Store?"
+            configurar = any(CONFIGURACAO.match(r) for r in rotulos)
+            login = any(LOGIN.match(r) for r in rotulos) or bool(
+                achar(elems, *ANONIMO) and achar(elems, "Google", *GOOGLE_LOGIN))
+            pagina = bool(elems) and not (dialogo or configurar or login)
+            if reabrir and (tocou or reaberturas >= REABRIR_MAX):
+                reabrir = False   # chega de voltar à página: o vigia de 45 s decide
+            if reabrir and pagina and achar(elems, *INICIO):
+                # conta pronta, Aurora na tela inicial dela: volta à página do app. A Aurora só
+                # usa a conta nova depois de reiniciar (a página dava erro); antes do "Instalar"
+                # nada nosso está baixando — depois dele, nunca force-stop
+                reabrir = False
+                reaberturas += 1
+                adb.sh("am", "force-stop", AURORA)
+                if am_ok(abrir_pagina(adb, pkg)):
+                    reconhecido = time.monotonic()
+                time.sleep(3)
+                continue
+            f = None
+            if tocou:
+                f = progresso_na_tela(elems) if elems else None
+                if f is None:
+                    f = progresso_sessao(adb, pkg)
+                agora = (None if f is None else round(f, 3), tuple(rotulos))
+                # taxa por volta, não o total: o adb sozinho somaria 64 KB em poucos segundos
+                t, recebidos = time.monotonic(), bytes_recebidos(adb)
+                rapida = (recebidos is not None and rede is not None and t > rede[0]
+                          and (recebidos - rede[1]) / (t - rede[0]) >= REDE_TAXA)
+                rede = (t, recebidos) if recebidos is not None else None
+                if agora != marca or rapida:
+                    marca, avanco = agora, time.monotonic()
+            baixando = tocou and (f is not None or bool(achar(elems, *CANCELAR)))
+            # "Instalar" só na página do app; de novo (a cada 20 s, até 3 vezes) só se o download
+            # não começou — tocar com ele andando poderia reiniciá-lo
+            # (nunca na tela inicial da Aurora: lá os "Instalar" são de outros apps)
+            if pagina and not baixando and not achar(elems, *INICIO) and (
+                    not tocou or (time.monotonic() - ultimo_toque > 20 and toques < 3)):
                 botao = achar(elems, *INSTALAR)
                 if botao and tocar(adb, botao):
-                    tocou, ultimo_toque, reconhecido = True, time.time(), time.time()
+                    tocou, ultimo_toque, reconhecido = True, time.monotonic(), time.monotonic()
+                    toques += 1
                     progresso(None, "Baixando pela Aurora Store…")
                     time.sleep(2)
                     continue
@@ -582,27 +685,46 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
                     raise ErroPlay("pago")
             # telas da própria Aurora. Antes do toque em "Instalar" (o pedido da pessoa), só o
             # 1º uso (Avançar/Concluir nas telas de configuração, conta anônima) e o "Continuar na
-            # Aurora Store?"; depois, também os avisos dela (OK/Pular). Nunca o login com Google.
-            d = None
-            if any(CONFIRMAR_LINK.match(r) for r in rotulos):
-                d = achar(elems, *ACEITAR)
-            elif any(CONFIGURACAO.match(r) for r in rotulos):
-                d = achar(elems, *CONFIGURAR)
-            elif achar(elems, *GOOGLE_LOGIN) or achar(elems, *ANONIMO):
-                d = achar(elems, *ANONIMO)
+            # Aurora Store?" deste app; depois, também os avisos dela (OK/Pular). Nunca o login com Google.
+            d, tipo = None, None
+            if dialogo:
+                if mostra_pacote(rotulos, pkg):   # o diálogo mostra o pacote do link: só o nosso
+                    d, tipo = achar(elems, *ABRIR, *ACEITAR), "dialogo"
+            elif configurar:
+                d, tipo = achar(elems, *CONFIGURAR), "configurar"
+            elif login:
+                d, tipo = achar(elems, *ANONIMO), "login"
+            elif not tocou and achar(elems, *TENTAR) and not achar(elems, *INSTALAR):
+                # página com erro: sem conta (a página aberta direto pula o 1º uso) ou sem internet.
+                # 1ª vez: a Aurora pela tela inicial dela (1º uso, conta); depois, a página de novo
+                erros += 1
+                if erros <= 3:
+                    if erros > 1 and not tocou:
+                        adb.sh("am", "force-stop", AURORA)   # antes do "Instalar": nada baixando
+                    r = inicio_aurora(adb) if erros == 1 else abrir_pagina(adb, pkg)
+                    if am_ok(r):
+                        reconhecido = time.monotonic()
+                        reabrir = erros == 1
+                    time.sleep(3)
+                    continue
             elif tocou and elems:
-                d = achar(elems, *ACEITAR) or achar(elems, *PULAR)
+                d, tipo = achar(elems, *ACEITAR) or achar(elems, *PULAR), "aviso"
             if d and tocar(adb, d):
-                reconhecido = time.time()
-            f = progresso_na_tela(elems) if elems else None
-            if tocou and f is None:
-                f = progresso_sessao(adb, pkg)
-            if tocou and (f is not None or achar(elems, *CANCELAR)):
-                reconhecido = time.time()
+                # só renova o vigia se a tela mudou desde o último toque desse tipo, e até
+                # TOQUES_POR_TELA vezes: a Aurora que volta sempre ao login (serviço anônimo fora
+                # do ar) ou um aviso que reaparece não giram até o limite
+                n, antes = por_tela.get(tipo, (0, None))
+                por_tela[tipo] = (n + 1, tuple(rotulos))
+                if n < TOQUES_POR_TELA and tuple(rotulos) != antes:
+                    reconhecido = time.monotonic()
+                if login:
+                    reabrir = True   # depois da conta, a Aurora vai à tela inicial dela
+            if baixando:
+                reconhecido = time.monotonic()
                 progresso(f, "Baixando pela Aurora Store…" if f is None or f < 1 else "Instalando…")
-            elif elems and achar(elems, *ABRIR, *DESINSTALAR):
-                reconhecido = time.time()   # terminando de instalar
-            if time.time() - reconhecido > SEM_RECONHECER:
+            elif tocou and pagina and achar(elems, *ABRIR, *DESINSTALAR):
+                reconhecido = time.monotonic()   # página do app: terminando de instalar
+            if time.monotonic() - reconhecido > SEM_RECONHECER:
                 return mostrar_aurora()
             time.sleep(1.5)
         return False, "tempo esgotado"
@@ -617,9 +739,12 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
 
 
 def acompanhar(adb, pkg, progresso, cancelado, fim):
-    """Download já começado, mas a tela agora é da pessoa: acompanha pelo instalador do Android."""
+    """Download já começado, mas a tela agora é da pessoa: acompanha pelo instalador do Android.
+    `fim` em time.monotonic(). SEM_AVANCO sem a fração mudar nem a rede andar: "tempo esgotado"
+    (a Aurora não está visível para a pessoa resolver)."""
     sem_sessao = 0
-    while time.time() < fim:
+    marca, avanco, rede = None, time.monotonic(), None
+    while time.monotonic() < fim:
         descongelar()
         if cancelado():
             return False, "cancelado"
@@ -630,6 +755,15 @@ def acompanhar(adb, pkg, progresso, cancelado, fim):
         sem_sessao = 0 if f is not None else sem_sessao + 1
         if sem_sessao >= 30:   # ~1 min sem sessão de instalação: a Aurora parou
             return False, "interrompido"
+        t, recebidos = time.monotonic(), bytes_recebidos(adb)
+        rapida = (recebidos is not None and rede is not None and t > rede[0]
+                  and (recebidos - rede[1]) / (t - rede[0]) >= REDE_TAXA)
+        rede = (t, recebidos) if recebidos is not None else None
+        agora = None if f is None else round(f, 3)
+        if agora != marca or rapida:
+            marca, avanco = agora, t
+        elif t - avanco > SEM_AVANCO:
+            return False, "tempo esgotado"   # sessão parada
         progresso(f, "Baixando pela Aurora Store…")
         time.sleep(2)
     return False, "tempo esgotado"

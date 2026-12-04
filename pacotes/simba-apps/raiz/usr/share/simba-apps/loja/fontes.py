@@ -73,11 +73,10 @@ FDROID_DESTAQUES = [
 # vitrines da Google Play no Início/aba Android: o que as pessoas mais usam no Brasil (só vitrine:
 # a instalação é pela Aurora Store, que baixa da Play sem conta Google). Pacote que sumir da Play some da vitrine sozinho.
 PLAY_POPULARES = [
-    "com.whatsapp", "com.instagram.android", "com.zhiliaoapp.musically", "com.nu.production",
+    "com.whatsapp", "com.instagram.android", "com.zhiliaoapp.musically",
     "com.mercadolibre", "com.shopee.br", "br.com.brainweb.ifood", "com.spotify.music",
     "com.netflix.mediaclient", "com.ubercab", "com.taxis99", "org.telegram.messenger",
-    "com.openai.chatgpt", "com.lemon.lvoverseas", "com.canva.editor", "com.picpay",
-    "com.mercadopago.wallet", "com.kwai.video", "com.duolingo", "com.globo.globotv",
+    "com.openai.chatgpt", "com.lemon.lvoverseas", "com.canva.editor", "com.kwai.video", "com.duolingo", "com.globo.globotv",
     "com.waze", "com.pinterest", "com.discord", "br.gov.meugovbr",
 ]
 PLAY_JOGOS = [
@@ -91,10 +90,6 @@ PLAY_JOGOS = [
 # coleções editoriais do Início (Android pela Play + Linux pelo Flathub, intercalados):
 # (id, título, subtítulo, rótulo, itens "play:<pacote>" | "flathub:<app-id>")
 COLECOES = [
-    ("dinheiro", "Seu dinheiro em dia", "Bancos digitais, Pix e pagamentos", "Finanças",
-     ["play:com.nu.production", "play:br.com.intermedium", "play:com.picpay", "play:com.mercadopago.wallet",
-      "play:com.itau", "play:com.bradesco", "play:br.com.bb.android", "play:br.gov.caixa.tem",
-      "play:com.c6bank.app", "play:com.santander.app"]),
     ("compras", "Compras e entregas", "Do mercado à comida, sem sair de casa", "Compras",
      ["play:com.mercadolibre", "play:com.shopee.br", "play:br.com.brainweb.ifood", "play:com.amazon.mShop.android.shopping",
       "play:com.luizalabs.mlapp", "play:com.alibaba.aliexpresshd", "play:com.zzkko", "play:com.grability.rappi"]),
@@ -120,6 +115,48 @@ COLECOES = [
       "play:com.facebook.katana", "play:com.twitter.android", "play:com.instagram.barcelona",
       "play:com.linkedin.android", "play:com.snapchat.android"]),
 ]
+
+# Apps que se recusam a abrir no Android do Simba (Waydroid): bancos e carteiras exigem um celular
+# certificado pelo Google (Play Integrity "dispositivo", chave de fábrica no chip) e fecham de
+# propósito em emulador. Não há imagem de Android para PC que passe sem falsificar um celular, e o
+# Simba não falsifica. A Loja não oferece "Instalar": mostra o aviso e o site do banco.
+# pacote → site para usar no navegador ("" = sem alternativa conhecida)
+BLOQUEIA_ANDROID_PC = {
+    "com.nu.production": "https://app.nubank.com.br",
+    "br.com.intermedium": "https://internetbanking.bancointer.com.br",
+    "com.picpay": "https://picpay.com",
+    "com.mercadopago.wallet": "https://www.mercadopago.com.br",
+    "com.itau": "https://www.itau.com.br",
+    "com.bradesco": "https://banco.bradesco",
+    "br.com.bb.android": "https://www.bb.com.br",
+    "br.gov.caixa.tem": "",
+    "br.com.gabba.Caixa": "https://internetbanking.caixa.gov.br",
+    "com.c6bank.app": "https://www.c6bank.com.br",
+    "com.santander.app": "https://www.santander.com.br",
+    "com.btg.pactual.banking": "https://www.btgpactual.com",
+    "br.com.uol.ps.myaccount": "https://pagbank.com.br",
+    "com.neon": "https://neon.com.br",
+    "br.com.bancopan": "https://www.bancopan.com.br",
+    "com.sicredi.app": "https://www.sicredi.com.br",
+    "br.com.sicoob.sisbr.app": "https://www.sicoob.com.br",
+    "br.com.xp.carteira": "https://www.xpi.com.br",
+}
+_BANCO_NO_NOME = re.compile(r"\b(banco|bank|banking|internet banking)\b", re.I)
+
+
+def bloqueia_android_pc(app):
+    """(bloqueia, site) — app da Play que fecha sozinho no Android do PC (banco, carteira)."""
+    if (app or {}).get("tipo") != "android" or app.get("origem") != "play":
+        return False, ""
+    pkg = app.get("id_play") or app.get("id") or ""
+    if pkg in BLOQUEIA_ANDROID_PC:
+        return True, BLOQUEIA_ANDROID_PC[pkg]
+    # banco fora da lista: categoria Finanças e "banco/bank" no nome
+    cat = app.get("categoria") or app.get("resumo") or ""
+    if re.search(r"Finan(ças|ce)", cat) and _BANCO_NO_NOME.search(app.get("nome") or ""):
+        return True, ""
+    return False, ""
+
 
 # categorias da Loja → (categoria principal do Flathub, categorias do F-Droid)
 CATEGORIAS = [

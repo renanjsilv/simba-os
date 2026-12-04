@@ -615,7 +615,7 @@ Item {
         Text {
           width: parent.width
           leftPadding: 8; topPadding: 4; bottomPadding: 6
-          text: menu.modoBarra ? I18n.t("Barra de tarefas") : (menu.alvo ? menu.alvo.nome : "")
+          text: menu.modoBarra ? I18n.t("Barra de tarefas") : ((menu.alvo && menu.alvo.nome) || "")
           color: Color.popups.text
           opacity: 0.6
           font.family: root.bar ? root.bar.fontFamily : "monospace"
@@ -677,7 +677,7 @@ Item {
     id: previa
     property var alvo: null
     property var pendente: null
-    readonly property var janelas: alvo ? alvo.modelData.janelas : []
+    readonly property var janelas: (alvo && alvo.modelData && alvo.modelData.janelas) || []
     // Lista estável de endereços: os grupos são recriados a cada troca de título
     // (ex.: indicador animado no título do terminal), e recriar os cartões reinicia a
     // captura — era o que fazia a prévia piscar.
@@ -797,7 +797,7 @@ Item {
             Text {
               visible: !captura.hasContent
               anchors.centerIn: captura.hasContent ? undefined : parent
-              text: previa.alvo ? previa.alvo.nome : ""
+              text: (previa.alvo && previa.alvo.nome) || ""
               color: Color.popups.text
               opacity: 0.5
               font.family: root.bar ? root.bar.fontFamily : "monospace"

@@ -320,6 +320,7 @@ def rotulo_selo(app):
     return Gtk.Label(label=texto, css_classes=["loja-selo", cls], halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
 
 
+MSG_BLOQUEIA = _t("Este app fecha sozinho fora de um celular certificado (proteção do próprio banco), por isso não abre no Android do Simba.")
 MSG_PAGO = _t("A Aurora Store instala da Google Play sem conta Google, por isso só apps grátis.")
 MSG_SEM_AURORA = _t("A Aurora Store ainda não está no Android. Use “Preparar o Android” no menu da Loja.")
 
@@ -758,6 +759,11 @@ class BotaoAcao(Gtk.Box):
 
     def _instalar(self):
         app = self.app
+        bloqueia, site = fontes.bloqueia_android_pc(app)
+        if bloqueia:
+            if site:
+                Gtk.UriLauncher(uri=site).launch(self.get_root(), None, None)
+            return
         if app["origem"] == "play" and not app.get("gratis", True):
             self.janela.abrir_play(app.get("id_play") or None, app.get("termo"))   # pago: só a página
             return
@@ -779,6 +785,14 @@ class BotaoAcao(Gtk.Box):
             else:
                 self.barra.set_fraction(op.fracao)
             return
+        bloqueia, site = fontes.bloqueia_android_pc(app)
+        if bloqueia and not loja.instalado(app):
+            self.b_instalar.set_label(_t("Usar no navegador") if site else _t("Não abre no Simba"))
+            self.b_instalar.set_sensitive(bool(site))
+            self.b_instalar.set_tooltip_text(MSG_BLOQUEIA)
+            self.pilha.set_visible_child_name("nao")
+            return
+        self.b_instalar.set_sensitive(True)
         if app["origem"] == "play" and not loja.instalado(app) and not app.get("gratis", True):
             self.b_instalar.set_label(_t("Ver na Aurora Store"))
             self.b_instalar.set_tooltip_text(MSG_PAGO)
@@ -2592,6 +2606,8 @@ class PaginaApp(Adw.NavigationPage):
 
         # avisos
         avisos = []
+        if fontes.bloqueia_android_pc(d)[0]:
+            avisos.append(MSG_BLOQUEIA + " " + _t("Use pelo site do banco ou no seu celular."))
         if d["tipo"] == "android" and d.get("abis") and not any(a in fontes.ABI_PREFERIDAS for a in d["abis"]):
             avisos.append(_t("Feito para celulares ARM: roda pela camada de compatibilidade e pode ficar mais lento."))
         af = {"Ads": _t("anúncios"), "Tracking": _t("rastreamento"), "NonFreeNet": _t("serviços de rede não livres"),

@@ -34,7 +34,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -259,6 +258,48 @@ _SINAIS_DRIVE_CHEIO = ("storagequotaexceeded", "storage quota has been exceeded"
                        "insufficient storage", "insufficientfilepermissions-storage")
 
 
+def espaco_livre(cota):
+    """Bytes livres no Drive pela cota do `rclone about` (negativo = acima do limite), ou None.
+    O `used` do rclone já inclui a lixeira; o `free` some quando a conta passa do limite."""
+    total = int(cota.get("total") or 0)
+    if not total:
+        return None
+    if cota.get("free") is not None:
+        return int(cota["free"])
+    return total - int(cota.get("used") or 0) - int(cota.get("other") or 0)
+
+
+def cota_esgotada(cota):
+    """A cota do `rclone about` (obter_cota_drive) não tem mais espaço para enviar nada."""
+    livre = espaco_livre(cota)
+    return livre is not None and livre <= 64 << 20
+
+
+# Drive cheio: o timer só tenta de novo quando o espaço livre crescer isso desde a falha
+# (upload que falha não ocupa cota, então "algum espaço" não basta), ou a cada
+# RETENTAR_CHEIO — que também mantém as pastas (bisync, nos dois sentidos) andando.
+RETENTAR_CHEIO_LIBERADO = 256 << 20
+RETENTAR_CHEIO = 3 * 3600
+
+
+def esperar_drive_cheio():
+    """True = rodada do timer não deve tentar enviar (Drive continua cheio desde a falha)."""
+    e = estado()
+    if not e.get("drive_cheio") or time.time() - float(e.get("cheio_em") or 0) >= RETENTAR_CHEIO:
+        return False
+    antes = time.time()
+    cota = obter_cota_drive(forcado=True)
+    if float(cota.get("timestamp") or 0) < antes - 1:
+        return False            # o `about` falhou e veio o cache antigo: não decide por ele
+    livre = espaco_livre(cota)
+    if livre is None:
+        return False
+    na_falha = e.get("livre_na_falha")
+    if na_falha is None:
+        return cota_esgotada(cota)
+    return livre < int(na_falha) + RETENTAR_CHEIO_LIBERADO
+
+
 def drive_cheio(msg):
     """Se a falha foi por falta de espaço no Google Drive, devolve a explicação para o
     usuário (com quanto está usado); senão, "". Confere a cota de verdade, porque o rclone
@@ -270,10 +311,8 @@ def drive_cheio(msg):
     except Exception:  # noqa: BLE001
         cota = {}
     total = int(cota.get("total") or 0)
-    ocupado = int(cota.get("used") or 0) + int(cota.get("other") or 0) + int(cota.get("trashed") or 0)
-    livre = cota.get("free")
-    pela_cota = bool(total) and ((livre is not None and int(livre) <= 64 << 20) or ocupado >= total)
-    if not (pelo_erro or pela_cota):
+    ocupado = int(cota.get("used") or 0) + int(cota.get("other") or 0)   # used já inclui a lixeira
+    if not (pelo_erro or cota_esgotada(cota)):
         return ""
     if total:
         txt = _t("Seu Google Drive está sem espaço (%1 usados de %2). ", _mb(ocupado), _mb(total))
@@ -1285,6 +1324,7 @@ def cmd_status(_a):
         "ultima": e.get("ultima", ""),
         "resultado": e.get("resultado", ""),
         "erro": e.get("erro", ""),
+        "drive_cheio": bool(e.get("drive_cheio")),
         "tamanho": e.get("tamanho", 0),
         "arquivos": e.get("arquivos", 0),
         "progresso": e.get("progresso", ""),
@@ -2475,6 +2515,14 @@ def _sincronizar(a):
     if not estado().get("entrando"):
         (CACHE / "login.log").unlink(missing_ok=True)   # versões antigas deixavam o token nele
     with Trava():
+        # Drive cheio: enquanto não liberar espaço, a rodada do timer só confere a cota (um
+        # `rclone about`) e para. Antes ela passava ~5 min enviando a cada 5 min para falhar de
+        # novo com storageQuotaExceeded (centenas de falhas por dia no journal, rede e CPU gastos).
+        if a.silencioso and esperar_drive_cheio():
+            if time.time() - float(estado().get("aviso_drive_cheio") or 0) >= AVISAR_CHEIO_INTERVALO:
+                salvar_estado(aviso_drive_cheio=time.time())
+                avisar(_t("Google Drive cheio: backup parado"), estado().get("erro") or drive_cheio(""), True)
+            return 0
         c = config()
         salvar_estado(progresso=_t("Preparando…"), erro="")
         try:
@@ -2490,13 +2538,18 @@ def _sincronizar(a):
                 if not ok_pastas:
                     raise RuntimeError(_t("pastas: %1", erro_pastas))
                 agora = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-                salvar_estado(ultima=agora, resultado="ok", progresso="", erro="", falhas_seguidas=0)
+                salvar_estado(ultima=agora, resultado="ok", progresso="", erro="", falhas_seguidas=0,
+                              drive_cheio=False)
                 return 0
             lista, total = listar_arquivos(c)
             meta = preparar_extras(c, lista)
             CACHE.mkdir(parents=True, exist_ok=True)
             arq_lista = CACHE / "lista.txt"
             arq_lista.write_text("\n".join(lista) + "\n")
+            # Lista vazia (só "Pastas"/"Programas" marcados, ou leitura falhou): com
+            # --delete-excluded o sync moveria o backup de configurações inteiro — que é o
+            # mesmo para todas as máquinas da conta — para a lixeira. Nesse caso não envia.
+            enviar_home = bool(lista)
             # --fast-list: lista a pasta do Drive em poucas chamadas (antes, uma por pasta:
             # centenas a cada 20 min, o que estourava o limite de uso do Google).
             comuns = ["--skip-links", "--stats", "1s", "--use-json-log", "-v", "--transfers", "4",
@@ -2506,9 +2559,8 @@ def _sincronizar(a):
             lixeira = f"{dados}/lixeira/{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
             p = subprocess.Popen([rclone_bin(), "sync", str(HOME), f"{dados}/home", "--files-from", str(arq_lista),
                                   "--delete-excluded", "--backup-dir", lixeira, *comuns],
-                                 stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-            acomp = Acompanhamento(_t("Enviando configurações"), "", HOME)
-            if acomp.acompanhar(p) != 0:
+                                 stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True) if enviar_home else None
+            if p and (acomp := Acompanhamento(_t("Enviando configurações"), "", HOME)).acompanhar(p) != 0:
                 # leva junto o erro do rclone: sem ele, "Drive cheio" virava "sem conexão"
                 raise RuntimeError(_t("falha ao enviar os arquivos (veja a conexão)") + ": " + acomp.erro()[-300:])
             p = subprocess.Popen([rclone_bin(), "sync", str(EXTRA), f"{dados}/extra", *comuns],
@@ -2524,7 +2576,7 @@ def _sincronizar(a):
             agora = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             salvar_estado(ultimo_backup_config=agora)
             salvar_estado(ultima=agora, resultado="ok", tamanho=total, arquivos=len(lista), progresso="", remoto_meta=meta,
-                          precisa_decidir=False, conflito=None, falhas_seguidas=0)
+                          precisa_decidir=False, conflito=None, falhas_seguidas=0, drive_cheio=False)
             marcar_base_enviada()
             if not a.silencioso:
                 avisar(_t("Backup concluído"), _t("%1 arquivos sincronizados com o Google Drive.", len(lista)))
@@ -2549,7 +2601,11 @@ def _sincronizar(a):
                     else _t("Sem conexão com o Google Drive agora; o backup tenta de novo sozinho.")
             else:
                 legivel = msg[-300:]
-            salvar_estado(resultado="erro", erro=legivel, progresso="", falhas_seguidas=falhas)
+            salvar_estado(resultado="erro", erro=legivel, progresso="", falhas_seguidas=falhas,
+                          drive_cheio=bool(cheio))
+            if cheio:
+                salvar_estado(cheio_em=time.time(),
+                              livre_na_falha=espaco_livre(obter_cota_drive(somente_cache=True)))
             # Erro temporário (limite do Google, rede): só avisa se o backup está parado há horas.
             if cheio:
                 # Drive cheio não passa sozinho, mas avisar a cada 5 min (a cada rodada do

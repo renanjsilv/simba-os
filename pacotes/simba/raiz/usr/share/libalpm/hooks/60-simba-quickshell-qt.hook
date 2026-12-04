@@ -1,0 +1,9 @@
+[Trigger]
+Type = Package
+Operation = Upgrade
+Target = qt6-base
+
+[Action]
+Description = Agendando recompilação do Quickshell próprio contra o Qt novo...
+When = PostTransaction
+Exec = /usr/bin/systemd-run --no-block --quiet --collect --unit=simba-quickshell-recompilar /usr/bin/simba-quickshell-recompilar

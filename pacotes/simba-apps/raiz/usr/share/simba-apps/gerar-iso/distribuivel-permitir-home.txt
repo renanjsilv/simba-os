@@ -1,0 +1,100 @@
+# Modo "Distribuível": SÓ isto da pasta de quem gerou vai para a ISO (lista do que pode entrar).
+# Qualquer outra coisa fica fora, inclusive apps novos que guardem login ou chaves (as listas
+# excluir-*.txt continuam valendo dentro do que entra). Caminho relativo à pasta pessoal;
+# aceita curingas (* ?) por componente. Uma pasta liberada entra inteira.
+#
+# Antes desta lista (2026-12-04) a ISO levaria: chave do Secure Boot, backup do chaveiro,
+# credenciais do simba-os, chave de assinatura, chaves do adb, logins do Netlify/Cloudflare...
+
+# Shell
+.bashrc
+.bash_profile
+.bash_logout
+.XCompose
+
+# Visual e comportamento do Simba
+.config/simba
+.config/hypr
+.config/quickshell
+.config/configuracoes
+.config/botoes-janela
+.config/explorador
+.config/agentes/config.json
+.config/draco/config.env
+.local/share/simba
+.local/share/simba-apps
+.local/share/simba-idioma
+.local/share/simba-inicio
+.local/share/draco
+.local/state/configuracoes
+
+# Aparência, terminal e entrada
+.config/gtk-3.0
+.config/gtk-4.0
+.config/dconf
+.config/alacritty
+.config/foot
+.config/ghostty
+.config/kitty
+.config/starship.toml
+.config/btop
+.config/lazygit
+.config/tmux
+.config/nvim
+.config/fcitx
+.config/fcitx5
+.config/ibus
+.local/share/fcitx5
+.local/share/fonts
+.local/share/icons
+
+# Programas padrão, menus, sessão
+.config/mimeapps.list
+.config/hyprland-mimeapps.list
+.config/menus
+.config/user-dirs.dirs
+.config/autostart
+.config/environment.d
+.config/systemd
+.config/user-tmpfiles.d
+.config/xdg-desktop-portal
+.config/hyprland-preview-share-picker
+.config/wireplumber
+.config/brave-flags.conf
+.config/chromium-flags.conf
+.config/mpv
+.config/imv
+.config/celluloid
+.config/nautilus
+.config/yay
+.config/procps
+.local/share/applications
+.local/share/desktop-directories
+.local/share/mime
+.local/share/dbus-1
+.local/share/systemd
+.local/share/xdg-desktop-portal
+.local/share/nautilus-python
+.local/share/hyprland
+.local/share/vulkan
+.local/state/wireplumber
+
+# Ferramentas instaladas para o usuário (mise, Claude Code etc.) e o runtime do Hydra
+.local/bin
+.config/mise
+.local/share/mise
+.local/state/mise
+.local/share/nvim
+.local/share/flatpak
+.local/share/umu
+.cache
+
+# Pastas padrão (vazias: o conteúdo sai pelo excluir-pessoal.txt)
+Desktop
+Área de trabalho
+Documents
+Downloads
+Music
+Pictures
+Videos
+Wallpapers

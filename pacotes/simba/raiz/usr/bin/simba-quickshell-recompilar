@@ -1,0 +1,32 @@
+#!/bin/bash
+# Recompila o Quickshell próprio (build fora do repositório) contra o Qt recém-instalado.
+# Chamado pelo gancho 60-simba-quickshell-qt.hook depois que o qt6-base muda: um binário
+# compilado contra outro Qt derruba a barra. Quem usa o quickshell do [extra] não precisa
+# (o Arch recompila); só age se /var/lib/simba/quickshell-build aponta a pasta do PKGBUILD.
+set -euo pipefail
+CFG=/var/lib/simba/quickshell-build
+[[ -r $CFG ]] || exit 0
+DIR=$(<"$CFG")
+[[ -f $DIR/PKGBUILD ]] || { echo "sem PKGBUILD em $DIR" >&2; exit 0; }
+DONO=$(stat -c %U "$DIR/PKGBUILD")
+
+# o gancho roda dentro da transação: espera o pacman soltar a trava
+for _ in $(seq 600); do [[ -e /var/lib/pacman/db.lck ]] || break; sleep 2; done
+
+avisar() {
+  local uid; uid=$(id -u "$DONO")
+  runuser -u "$DONO" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    notify-send -a "Simba" -i preferences-system "$@" 2>/dev/null || true
+}
+
+rel=$(sed -n 's/^pkgrel=//p' "$DIR/PKGBUILD")
+sed -i "s/^pkgrel=.*/pkgrel=$((rel + 1))/" "$DIR/PKGBUILD"
+if ! runuser -u "$DONO" -- bash -c "cd '$DIR' && makepkg -f --noconfirm >makepkg.log 2>&1"; then
+  tail -30 "$DIR/makepkg.log" >&2
+  avisar -u critical "Barra: falha ao recompilar o Quickshell" "Veja $DIR/makepkg.log"
+  exit 1
+fi
+pkg=$(ls -t "$DIR"/quickshell-*-"$((rel + 1))"-*.pkg.tar.zst | head -1)
+pacman -U --noconfirm "$pkg"
+find "$DIR" -maxdepth 1 -name 'quickshell-*.pkg.tar.zst' ! -path "$pkg" -delete
+avisar "Barra atualizada para o Qt novo" "Reinicie a sessão ou rode simba-restart-shell."

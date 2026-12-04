@@ -4,13 +4,26 @@
 # atualizar: instalações anteriores a 1.1.9-26 ficaram com os dois desligados (cache do
 # pacman sem limite, SSD sem TRIM periódico). Liga uma vez só, na passagem por esta versão;
 # quem desligar depois não é religado.
+# NVIDIA: o nvidia-utils só liga nvidia-suspend/resume/hibernate. Sem o
+# nvidia-suspend-then-hibernate, o "suspender e depois hibernar" (tampa fechada) falha com
+# "nvidia PM: failed to suspend async: error -5" e o notebook fica acordado na mochila.
+_simba_nvidia_sono() {
+  [ -f /usr/lib/systemd/system/nvidia-suspend-then-hibernate.service ] || return 0
+  systemctl is-enabled nvidia-suspend.service >/dev/null 2>&1 || return 0
+  systemctl enable nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
+}
+
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
   systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
+  _simba_nvidia_sono
 }
 
 post_upgrade() {
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  if (( $(vercmp "$2" 1.1.9-64) < 0 )); then
+    _simba_nvidia_sono
+  fi
   # 1.1.9-63: abre a página de login de Wi-Fi com portal cativo (visitantes, hotéis).
   if (( $(vercmp "$2" 1.1.9-63) < 0 )); then
     systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true

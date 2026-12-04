@@ -76,6 +76,7 @@ Item {
   readonly property bool syncPrecisaDecidir: !!(syncData ? (syncData.conflito || syncData.precisa_decidir) : (syncEst.conflito || syncEst.precisa_decidir))
   readonly property bool syncPausado: !!(syncData ? syncData.pausado : syncEst.pausado_ate)
   readonly property bool syncRodando: !!(syncData ? (syncData.rodando || syncData.sincronizando) : syncEst.sincronizando)
+  readonly property bool syncCheio: !!(syncData ? syncData.drive_cheio : syncEst.drive_cheio)
   readonly property bool syncErro: !!((syncData && syncData.resultado === "erro" && !syncPrecisaDecidir) || (syncEst.resultado === "erro" && !syncPrecisaDecidir))
 
   readonly property string syncEstadoNome: {
@@ -83,6 +84,7 @@ Item {
     if (syncPrecisaDecidir) return I18n.t("Precisa de você")
     if (syncPausado) return I18n.t("Pausado")
     if (syncRodando) return I18n.t("Sincronizando…")
+    if (syncErro && syncCheio) return I18n.t("Google Drive cheio")
     if (syncErro) return I18n.t("Sem conexão")
     return I18n.t("Tudo em dia")
   }
@@ -1313,7 +1315,7 @@ Item {
 
               Text {
                 anchors.centerIn: parent
-                text: I18n.t("Ver no Drive")
+                text: root.syncCheio ? I18n.t("Liberar espaço") : I18n.t("Ver no Drive")
                 color: "#ededee"
                 font.family: root.fonte
                 font.pixelSize: 13
@@ -1326,7 +1328,8 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                  Quickshell.execDetached(["xdg-open", "https://drive.google.com/drive/search?q=%22Simba%20Conta%22"])
+                  // Drive cheio: página de armazenamento (lista os maiores arquivos primeiro)
+                  Quickshell.execDetached(["xdg-open", root.syncCheio ? "https://drive.google.com/drive/quota" : "https://drive.google.com/drive/search?q=%22Simba%20Conta%22"])
                   painelSync.fechar()
                 }
               }

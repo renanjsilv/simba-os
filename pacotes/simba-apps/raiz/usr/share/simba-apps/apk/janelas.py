@@ -30,6 +30,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -1082,6 +1083,63 @@ def guardar_tamanho():
     threading.Thread(target=laco, daemon=True).start()
 
 
+# ---------------------------------------------------------------- app que fecha sozinho
+
+AVISADOS_CRASH = set()   # um aviso por app por sessão do serviço
+
+
+def motivo_crash(texto, pkg):
+    """Lê `logcat -b crash` e diz por que o `pkg` caiu: "arm" (só roda em celular: o tradutor
+    ARM→x86 houdini falhou), "erro" (outra falha) ou None (não caiu)."""
+    blocos, atual = [], []
+    for l in texto.splitlines():
+        if ("AndroidRuntime: FATAL EXCEPTION" in l or "*** *** ***" in l) and atual:
+            blocos.append("\n".join(atual))
+            atual = []
+        atual.append(l)
+    if atual:
+        blocos.append("\n".join(atual))
+    motivo = None
+    for b in blocos:
+        if f"Process: {pkg}," not in b and f">>> {pkg} <<<" not in b and f"/{pkg}-" not in b:
+            continue
+        motivo = "arm" if ("libhoudini" in b or "houdini64" in b or "/lib/arm" in b) else (motivo or "erro")
+    return motivo
+
+
+def vigiar_crash(pkg, titulo_janela="", segundos=40):
+    """Abriu o app: se o processo principal morrer nesse tempo com registro de falha, avisa
+    (antes a janela só sumia e a pessoa não sabia se era o PC, a internet ou o app)."""
+    if pkg in AVISADOS_CRASH or pkg == "Waydroid":
+        return
+    adb = Adb()
+    adb.sh("logcat", "-b", "crash", "-c", timeout=10)   # só falhas desta abertura
+    viu_vivo = False
+    fim = time.monotonic() + segundos
+    while time.monotonic() < fim:
+        time.sleep(2)
+        vivo = bool((adb.sh("pidof", pkg, timeout=10) or "").strip())
+        viu_vivo = viu_vivo or vivo
+        if vivo or not viu_vivo:
+            continue
+        motivo = motivo_crash(adb.sh("logcat", "-b", "crash", "-d", timeout=15) or "", pkg)
+        if not motivo:
+            return   # fechou normalmente (a pessoa saiu do app)
+        AVISADOS_CRASH.add(pkg)
+        nome = titulo_janela.strip() or pkg
+        if motivo == "arm":
+            titulo = _t("Este app não funciona no PC")
+            texto = _t("{} foi feito só para celular e fechou ao abrir. Procure a versão para "
+                       "navegador ou para computador.").format(nome)
+        else:
+            titulo = _t("O app fechou com um erro")
+            texto = _t("{} fechou sozinho logo depois de abrir. Tente abrir de novo; se "
+                       "continuar, ele pode não ser compatível com o PC.").format(nome)
+        log(f"{pkg}: caiu ({motivo})")
+        _run(["notify-send", "-a", _t("Android"), "-i", "simba-android", titulo, texto])
+        return
+
+
 def servico():
     for f in PASTA.glob("abrir-*.lock"):   # versão anterior guardava aqui (acumulavam)
         f.unlink(missing_ok=True)
@@ -1107,6 +1165,7 @@ def servico():
             if not tela_ok:
                 tela_ok = ajustar_tela(adb)
             ajustar_app(pkg, partes[0])   # tamanho exato (tela cheia derruba o Android)
+            threading.Thread(target=vigiar_crash, args=(pkg, partes[3] if len(partes) > 3 else ""), daemon=True).start()
             if pkg == "Waydroid" and OCULTO.exists():
                 # a Loja está instalando pela Aurora: a janela trabalha escondida
                 _disp(f"hl.dsp.window.move({{ workspace = '{OCULTA}', follow = false, "

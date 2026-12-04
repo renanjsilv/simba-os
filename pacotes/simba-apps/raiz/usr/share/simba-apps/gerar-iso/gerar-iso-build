@@ -200,6 +200,10 @@ for d in "$SNAP_HOME"/*/; do
     continue
   fi
   for l in "${listas_home[@]}"; do patterns "$l"; done | sed "s|^|$u/|" >> "$WORK/excl-home"
+  # Distribuível: lista do que PODE entrar (o resto fica fora, inclusive apps novos com login)
+  if [ "$MODO" = distribuivel ]; then
+    python3 -I "$SRC/permitir-home.py" "$d" "$SRC/distribuivel-permitir-home.txt" "$u/" >> "$WORK/excl-home"
+  fi
   # mise: só as versões em uso (alvos de latest/global/lts); as antigas ficam fora
   for t in "$d".local/share/mise/installs/*/; do
     [ -d "$t" ] || continue

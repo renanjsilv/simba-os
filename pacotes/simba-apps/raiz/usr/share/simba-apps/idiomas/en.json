@@ -3266,5 +3266,15 @@
   "Pode ser um app que exige os serviços do Google ou um app dividido (split APK).": "It may require Google services or be a split app (split APK).",
   "Primeira vez: o Simba vai preparar o Android com o microG e a Aurora Store, o que baixa cerca de 1 GB e leva alguns minutos. Isso só acontece uma vez.": "First time: Simba will set up Android with microG and Aurora Store, which downloads about 1 GB and takes a few minutes. This only happens once.",
   "Ver na Aurora Store": "See in Aurora Store",
-  "Baixando pela Aurora Store…": "Downloading via Aurora Store…"
+  "Baixando pela Aurora Store…": "Downloading via Aurora Store…",
+  "Este app fecha sozinho fora de um celular certificado (proteção do próprio banco), por isso não abre no Android do Simba.": "This app closes itself outside a certified phone (the bank's own protection), so it doesn't open on Simba's Android.",
+  "Use pelo site do banco ou no seu celular.": "Use the bank's website or your phone.",
+  "Usar no navegador": "Use in browser",
+  "Não abre no Simba": "Doesn't open on Simba",
+  "Google Drive cheio": "Google Drive full",
+  "Ver no Drive": "View in Drive",
+  "Este app não funciona no PC": "This app doesn't work on PC",
+  "{} foi feito só para celular e fechou ao abrir. Procure a versão para navegador ou para computador.": "{} was made for phones only and closed on launch. Look for a web or desktop version.",
+  "O app fechou com um erro": "The app closed with an error",
+  "{} fechou sozinho logo depois de abrir. Tente abrir de novo; se continuar, ele pode não ser compatível com o PC.": "{} closed right after opening. Try again; if it keeps happening, it may not be compatible with PC."
 }

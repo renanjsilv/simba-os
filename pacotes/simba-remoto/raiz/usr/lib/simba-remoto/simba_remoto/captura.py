@@ -26,6 +26,20 @@ class Cancelado(Exception):
     pass
 
 
+class PortalQuebrado(Exception):
+    """O portal aceitou a tela mas não abriu o vídeo (ex.: PipeWire reiniciou e o xdph ficou com a
+    conexão morta: "[pipewire] Failed to initialize stream: timed out")."""
+
+
+def reiniciar_portal():
+    import subprocess
+    import time
+    log.warning("reiniciando xdg-desktop-portal-hyprland (portal sem PipeWire)")
+    subprocess.run(["systemctl", "--user", "restart", "xdg-desktop-portal-hyprland.service"],
+                   timeout=20, check=False)
+    time.sleep(1.5)
+
+
 class Captura:
     def __init__(self, ao_quadro):
         """ao_quadro(bytes_i420, largura, altura) é chamado na thread do GStreamer."""
@@ -68,7 +82,11 @@ class Captura:
         self._chamar(metodo, tuple(args_antes) + (opcoes,), assinatura)
         fim.run()
         self.con.signal_unsubscribe(sub)
-        if resultado.get("codigo") != 0:
+        codigo = resultado.get("codigo")
+        if codigo != 0:
+            log.warning("portal: %s respondeu %s", metodo, codigo)
+            if metodo == "Start" and codigo == 2:
+                raise PortalQuebrado("o portal de tela do Hyprland não conseguiu abrir o vídeo (PipeWire)")
             raise Cancelado("o compartilhamento de tela foi cancelado")
         return resultado["res"]
 
@@ -164,9 +182,18 @@ class Captura:
         return Gst.FlowReturn.OK
 
     def iniciar(self):
-        """Bloqueia até a captura começar (ou falhar)."""
+        """Bloqueia até a captura começar (ou falhar). Portal sem PipeWire: reinicia e tenta 1x."""
         if os.environ.get("SIMBA_REMOTO_TELA_TESTE"):
             return self._teste()
+        try:
+            self._iniciar_uma_vez()
+        except PortalQuebrado:
+            reiniciar_portal()
+            self.erro = None
+            self.pronto.clear()
+            self._iniciar_uma_vez()
+
+    def _iniciar_uma_vez(self):
         self.thread = threading.Thread(target=self._rodar, daemon=True, name="captura")
         self.thread.start()
         if not self.pronto.wait(30):

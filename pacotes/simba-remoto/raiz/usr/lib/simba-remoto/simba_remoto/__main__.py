@@ -2,16 +2,40 @@
 import sys
 
 
+def configurar_log(nivel=None):
+    """Terminal + ~/.local/state/simba-remoto/simba-remoto.log (1 MB, guarda 2 anteriores)."""
+    import logging
+    import logging.handlers
+    import os
+    from pathlib import Path
+    nivel = nivel or logging.INFO
+    fmt = logging.Formatter("%(asctime)s %(name)s %(levelname)s %(message)s")
+    raiz = logging.getLogger()
+    raiz.setLevel(nivel)
+    if sys.stderr is not None:
+        h = logging.StreamHandler()
+        h.setFormatter(fmt)
+        raiz.addHandler(h)
+    try:
+        d = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "simba-remoto"
+        d.mkdir(parents=True, exist_ok=True)
+        h = logging.handlers.RotatingFileHandler(d / "simba-remoto.log", maxBytes=1_000_000,
+                                                 backupCount=2, encoding="utf-8")
+        h.setFormatter(fmt)
+        raiz.addHandler(h)
+    except OSError:
+        pass
+    for n in ("aioice", "aiortc"):
+        logging.getLogger(n).setLevel(logging.WARNING)
+
+
 def main():
     args = sys.argv[1:]
     if "--servidor" in args or "--aceitar-tudo" in args:
         import asyncio
         import logging
         from .host import Servidor
-        logging.basicConfig(level=logging.DEBUG if "-v" in args else logging.INFO,
-                            format="%(asctime)s %(name)s %(message)s")
-        for n in ("aioice", "aiortc"):
-            logging.getLogger(n).setLevel(logging.WARNING)
+        configurar_log(logging.DEBUG if "-v" in args else logging.INFO)
 
         async def aprovar(nome, sas):
             return "--aceitar-tudo" in args

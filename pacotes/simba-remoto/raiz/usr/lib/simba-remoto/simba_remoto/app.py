@@ -419,6 +419,7 @@ class Janela(Adw.ApplicationWindow):
             _notificar("Simba Remoto", f"Tentativa com senha errada: {d['nome']}")
         elif tipo == "erro":
             self.toasts.add_toast(Adw.Toast(title=d.get("texto", "erro"), timeout=6))
+            _notificar("Simba Remoto", d.get("texto", "erro"))
         return False
 
     def _copiar(self, *_):
@@ -535,7 +536,6 @@ class App(Adw.Application):
 
 
 def main(codigo_alvo=None):
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    for n in ("aioice", "aiortc"):
-        logging.getLogger(n).setLevel(logging.WARNING)
+    from .__main__ import configurar_log
+    configurar_log()
     sys.exit(App(codigo_inicial=codigo_alvo).run(sys.argv[:1]))

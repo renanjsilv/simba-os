@@ -3,6 +3,20 @@
 Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado recebe tudo pelo
 **Atualizar tudo**, sem reinstalar.
 
+## Atualização — 3 de dezembro de 2026
+
+Chega pelo **Atualizar tudo**, sem reinstalar.
+
+**Simba Remoto 1.10**
+- Visual novo no Linux e no Windows, no mesmo estilo do app do celular, numa janela larga com
+  duas colunas: de um lado, acessar outro computador; do outro, o endereço deste computador.
+- Mensagens mais claras durante a conexão e quando algo não dá certo, sem termos técnicos.
+- Novo item no menu: "Nome deste computador", o nome que aparece para quem se conecta.
+- Corrigido: depois de algumas atualizações do sistema, o computador recusava todas as conexões
+  ("o compartilhamento de tela foi cancelado"). Agora o compartilhamento de tela se recupera
+  sozinho.
+- App do celular e versão para Windows também atualizados.
+
 ## 1.0 — 22 de novembro de 2026
 
 A primeira versão estável.

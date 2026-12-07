@@ -43,6 +43,9 @@ build() {
 
 package() {
   cp -a "$startdir/raiz/." "$pkgdir/"
+  # caches do Python dos testes no repositório (inclusive em /usr/bin) não entram: refaz limpo
+  find "$pkgdir" -name __pycache__ -type d -prune -exec rm -rf {} +
+  python -m compileall -q -s "$pkgdir" -p / "$pkgdir/usr/share/simba-apps" >/dev/null 2>&1 || true
   chmod 750 "$pkgdir/etc/sudoers.d"
   chmod 440 "$pkgdir"/etc/sudoers.d/*
   install -Dm755 "$srcdir/simba-jogo-telhados" "$pkgdir/usr/share/simba-apps/gerar-iso/simba-jogo-telhados"

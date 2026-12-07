@@ -26,6 +26,15 @@ Nova ISO. Quem já tem o Simba OS recebe tudo pelo **Atualizar tudo**, sem reins
 - Instalação nova já vem com o OpenCode (grátis, sem conta) e o Claude Code. Fica faltando só
   entrar na conta, e um aviso no topo do chat leva direto para o login.
 
+**Simba Remoto 1.11**
+- Fica ligado como serviço: fechar no X só esconde a janela, e o computador continua pronto para
+  receber acesso. O ícone fica na bandeja (perto do relógio, no Linux e no Windows), com
+  Abrir, copiar o endereço, "Iniciar junto com o sistema" e Sair.
+- Depois de aberto pela primeira vez, já inicia junto com o sistema, direto na bandeja (dá para
+  desligar no menu do ícone).
+- Abrir de novo, ou abrir um link de conexão, usa o Simba Remoto que já está rodando, em vez de
+  abrir outro.
+
 **Sistema**
 - Chaveiro: o Simba não pede mais a senha do chaveiro a cada login.
 - Suspensão em notebooks com placa NVIDIA mais confiável.

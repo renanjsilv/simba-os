@@ -1,4 +1,6 @@
-"""simba-remoto [--servidor] [--aceitar-tudo] [--sem-lan] [-v] [CODIGO]"""
+"""simba-remoto [--segundo-plano] [--servidor] [--aceitar-tudo] [--sem-lan] [-v] [CODIGO]
+
+--segundo-plano: liga só o servidor e o ícone da bandeja (início junto com o sistema)."""
 import sys
 
 
@@ -31,6 +33,10 @@ def configurar_log(nivel=None):
 
 def main():
     args = sys.argv[1:]
+    if "--bandeja" in args:
+        from .bandeja import main as bandeja_main
+        bandeja_main()
+        return
     if "--servidor" in args or "--aceitar-tudo" in args:
         import asyncio
         import logging
@@ -56,7 +62,7 @@ def main():
             if len(digitos) == 9:
                 alvo = digitos
                 break
-        app_main(codigo_alvo=alvo)
+        app_main(codigo_alvo=alvo, segundo_plano="--segundo-plano" in args)
 
 
 if __name__ == "__main__":

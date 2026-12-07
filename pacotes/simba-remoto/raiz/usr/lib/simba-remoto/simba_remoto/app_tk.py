@@ -15,7 +15,7 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.10"
+VERSAO = "1.11"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 
@@ -37,7 +37,7 @@ def _centralizar(janela, pai=None):
 
 
 class App:
-    def __init__(self, codigo_inicial=None):
+    def __init__(self, codigo_inicial=None, segundo_plano=False):
         E.configurar_dpi()
         self.root = tk.Tk()
         E.iniciar_escala(self.root)
@@ -62,6 +62,8 @@ class App:
         self.servidor = None
         self.dialogo = None
         self.cfg = carregar_config()
+        self.bandeja = None
+        self.avisou_bandeja = False
 
         self._montar()
         self.root.update_idletasks()
@@ -69,9 +71,11 @@ class App:
         self.root.minsize(min(largura, E.px(860)), 0)
         self.root.geometry(f"{largura}x{alt}")
         _centralizar(self.root)
-        self.root.deiconify()
+        self._iniciar_bandeja()
+        if not (segundo_plano and self.bandeja):
+            self.root.deiconify()
         E.janela_escura(self.root)
-        self.root.protocol("WM_DELETE_WINDOW", self._sair)
+        self.root.protocol("WM_DELETE_WINDOW", self._fechar)
         self.root.after(80, self._processar_eventos)
         # o servidor começa depois que a janela já apareceu
         self.root.after(50, self._iniciar_servidor)
@@ -499,6 +503,8 @@ class App:
                 try:
                     if ev[0] == "pedido":
                         self._dialogo_pedido(*ev[1:])
+                    elif ev[0] == "bandeja":
+                        self._comando_bandeja(ev[1])
                     elif ev[0] == "fechar_pedido":
                         if self.dialogo:
                             self.dialogo.destroy()
@@ -534,7 +540,7 @@ class App:
                                                                                               padx=E.px(6))
         d.protocol("WM_DELETE_WINDOW", lambda: r(False))
         self.dialogo = d
-        if self.root.state() == "iconic":
+        if self.root.state() in ("iconic", "withdrawn"):
             self.root.deiconify()
         _centralizar(d)
         self.root.bell()
@@ -636,15 +642,64 @@ class App:
         _centralizar(d, self.root)
         d.grab_set()
 
+    # ------------------------------------------------------------- bandeja
+    def _iniciar_bandeja(self):
+        """Ícone na área de notificação: o X só esconde e o PC segue pronto para acesso."""
+        if sys.platform != "win32":
+            return
+        from . import inicio
+        from .bandeja_windows import Bandeja
+        inicio.padrao()
+        b = Bandeja(_recurso("simba.ico"), lambda nome: self.eventos.put(("bandeja", nome)),
+                    lambda: f"Endereço: {formatar_codigo(self.cfg['codigo'])}  (copiar)",
+                    inicio.ligado)
+        self.bandeja = b if b.hwnd else None
+
+    def _comando_bandeja(self, nome):
+        if nome == "abrir":
+            self._mostrar()
+        elif nome == "copiar":
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.cfg["codigo"])
+            if self.bandeja:
+                self.bandeja.avisar("Endereço copiado", formatar_codigo(self.cfg["codigo"]))
+        elif nome == "auto":
+            from . import inicio
+            try:
+                inicio.definir(not inicio.ligado())
+            except OSError:
+                log.exception("iniciar com o Windows")
+        elif nome == "sair":
+            self._sair()
+
+    def _mostrar(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self.root.attributes("-topmost", True)
+        self.root.after(200, lambda: self.root.attributes("-topmost", False))
+
+    def _fechar(self):
+        if not self.bandeja:
+            self._sair()
+            return
+        self.root.withdraw()
+        if not self.avisou_bandeja:
+            self.avisou_bandeja = True
+            self.bandeja.avisar("O Simba Remoto continua ligado",
+                                "Este PC segue pronto para acesso. Abra ou saia pelo ícone perto do relógio.")
+
     def _sair(self):
         self._parar_servidor()
+        if self.bandeja:
+            self.bandeja.fechar()
         self.root.destroy()
 
     def rodar(self):
         self.root.mainloop()
 
 
-def main(codigo_alvo=None):
+def main(codigo_alvo=None, segundo_plano=False):
     fmt = "%(asctime)s %(name)s %(message)s"
     if sys.stderr is None:           # .exe sem console: registro em %APPDATA%\Simba Remoto\simba-remoto.log
         from .config import CONFIG
@@ -660,4 +715,8 @@ def main(codigo_alvo=None):
         logging.basicConfig(level=logging.INFO, format=fmt)
     for n in ("aioice", "aiortc"):
         logging.getLogger(n).setLevel(logging.WARNING)
-    App(codigo_inicial=codigo_alvo).rodar()
+    if sys.platform == "win32":
+        from .bandeja_windows import ja_aberto
+        if ja_aberto():          # já roda (talvez só na bandeja): ele aparece e esta cópia sai
+            return
+    App(codigo_inicial=codigo_alvo, segundo_plano=segundo_plano).rodar()

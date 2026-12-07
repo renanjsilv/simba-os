@@ -16,7 +16,7 @@ from .sinal import formatar_codigo  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
-VERSAO = "1.10"
+VERSAO = "1.11"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 # Mesmas cores do app do celular
@@ -342,8 +342,17 @@ class Janela(Adw.ApplicationWindow):
         self.loop = self.servidor = None
 
     def _fechar(self, *_):
-        self._parar_servidor()
-        return False
+        """O X só esconde: o servidor continua e o ícone fica na bandeja (Sair encerra de vez)."""
+        app = self.get_application()
+        if app is None or not getattr(app, "bandeja", None):
+            self._parar_servidor()
+            return False
+        self.set_visible(False)
+        if not getattr(app, "avisou_bandeja", False):
+            app.avisou_bandeja = True
+            _notificar("O Simba Remoto continua ligado",
+                       "Este PC segue pronto para acesso. Abra ou saia pelo ícone na bandeja.")
+        return True
 
     # chamado na thread do asyncio
     async def _aprovar(self, nome, sas):
@@ -564,13 +573,66 @@ def _notificar(titulo, texto):
 
 
 class App(Adw.Application):
-    def __init__(self, codigo_inicial=None):
-        super().__init__(application_id="com.simba.Remoto", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+    def __init__(self, codigo_inicial=None, segundo_plano=False):
+        super().__init__(application_id="com.simba.Remoto", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.janela = None
         self.codigo_inicial = codigo_inicial
+        self.segundo_plano = segundo_plano
+        self.bandeja = None
+        for nome, f in (("mostrar", lambda *_: self.activate()), ("sair", lambda *_: self._sair())):
+            a = Gio.SimpleAction.new(nome, None)
+            a.connect("activate", f)
+            self.add_action(a)
+
+    def _iniciar_bandeja(self):
+        """Ícone na bandeja (processo GTK 3 à parte). Sem AyatanaAppIndicator, o X fecha como antes."""
+        from . import inicio
+        inicio.padrao()
+        try:
+            self.bandeja = subprocess.Popen([sys.executable, "-m", "simba_remoto", "--bandeja"],
+                                            stdin=subprocess.DEVNULL)
+        except OSError:
+            log.exception("bandeja")
+            self.bandeja = None
+            return
+        GLib.timeout_add_seconds(3, self._conferir_bandeja)
+
+    def _conferir_bandeja(self):
+        if self.bandeja and self.bandeja.poll() is not None:
+            log.warning("bandeja indisponível (código %s): o X volta a fechar o app", self.bandeja.returncode)
+            self.bandeja = None
+            if self.janela and not self.janela.get_visible():
+                self.janela.present()
+        return False
+
+    def _sair(self):
+        if self.janela:
+            self.janela._parar_servidor()
+        self.quit()
+
+    def do_shutdown(self):
+        if self.bandeja and self.bandeja.poll() is None:
+            self.bandeja.terminate()
+        Adw.Application.do_shutdown(self)
+
+    def do_command_line(self, cl):
+        """Roda na instância já aberta também: `simba-remoto 123456789` conecta mesmo com o app na bandeja."""
+        args = cl.get_arguments()[1:]
+        alvo = next((d for d in ("".join(c for c in a if c.isdigit()) for a in args) if len(d) == 9), None)
+        if self.janela is None:
+            self.codigo_inicial = alvo
+            self.segundo_plano = "--segundo-plano" in args
+            self.activate()
+        elif "--segundo-plano" not in args:
+            self.activate()
+            if alvo:
+                self.janela._conectar(alvo)
+        return 0
 
     def do_activate(self):
         if not self.janela:
+            self.hold()          # janela escondida não encerra o app
+            self._iniciar_bandeja()
             self.janela = Janela(self, self.codigo_inicial)
             a = Gio.SimpleAction.new("novo-codigo", None)
             a.connect("activate", lambda *_: self.janela.trocar_codigo())
@@ -581,6 +643,8 @@ class App(Adw.Application):
             s = Gio.SimpleAction.new("sobre", None)
             s.connect("activate", self._sobre)
             self.add_action(s)
+            if self.segundo_plano:
+                return
         self.janela.present()
 
     def _sobre(self, *_):
@@ -590,7 +654,7 @@ class App(Adw.Application):
                         developer_name="Simba OS").present(self.janela)
 
 
-def main(codigo_alvo=None):
+def main(codigo_alvo=None, segundo_plano=False):
     from .__main__ import configurar_log
     configurar_log()
-    sys.exit(App(codigo_inicial=codigo_alvo).run(sys.argv[:1]))
+    sys.exit(App(codigo_inicial=codigo_alvo, segundo_plano=segundo_plano).run(sys.argv))

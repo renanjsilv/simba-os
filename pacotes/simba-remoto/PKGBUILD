@@ -1,16 +1,19 @@
 # Simba OS — Simba Remoto: acesso remoto P2P sem servidor (DHT BEP 44 + WebRTC)
 pkgname=simba-remoto
-pkgver=1.10.1
+pkgver=1.11.0
 pkgrel=1
 pkgdesc="Simba OS: acesso remoto P2P sem servidor (cliente e servidor)"
 arch=('x86_64')
 url="https://github.com/SIMBA_GH_USER/simba-os"
 license=('MIT')
 options=('!debug' '!strip')
-depends=('python>=3.12' 'python-gobject' 'gtk4' 'libadwaita' 'python-numpy' 'python-evdev' 'python-pyee' 'python-dnspython' 'python-ifaddr' 'libsrtp' 'wtype' 'hyprland')
+depends=('python>=3.12' 'python-gobject' 'gtk4' 'libadwaita' 'python-numpy' 'python-evdev' 'python-pyee' 'python-dnspython' 'python-ifaddr' 'libsrtp' 'wtype' 'hyprland' 'libayatana-appindicator')
 install=simba-remoto.install
 
 package() {
   cp -a "$startdir/raiz/." "$pkgdir/"
+  # caches de testes locais ficam de fora; os do pacote são gerados aqui (abre mais rápido)
+  find "$pkgdir" -name __pycache__ -type d -prune -exec rm -rf {} +
+  python -m compileall -q -s "$pkgdir" -p / "$pkgdir/usr/lib/simba-remoto" >/dev/null || true
   install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

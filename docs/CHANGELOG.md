@@ -34,11 +34,15 @@ Nova ISO. Quem já tem o Simba OS recebe tudo pelo **Atualizar tudo**, sem reins
   desligar no menu do ícone).
 - Abrir de novo, ou abrir um link de conexão, usa o Simba Remoto que já está rodando, em vez de
   abrir outro.
+- Logo novo em pixel art: o Simba espiando atrás do notebook (Linux, Windows e celular).
+- App do celular se atualiza sozinho: avisa quando sai versão nova, baixa e abre o instalador.
 
 **Sistema**
 - Chaveiro: o Simba não pede mais a senha do chaveiro a cada login.
 - Suspensão em notebooks com placa NVIDIA mais confiável.
 - Google Drive cheio aparece na bandeja, e o backup não falha mais por isso.
+- Ícone da sincronização na bandeja: erro aparece com uma marca vermelha, e a nuvem riscada
+  fica só para quando a conta está desconectada.
 - Registros da barra bem menores (antes, cerca de 36 MB por dia).
 
 **Loja**

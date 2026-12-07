@@ -567,7 +567,7 @@ class Janela(Adw.ApplicationWindow):
 
 def _notificar(titulo, texto):
     try:
-        subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", "simba", titulo, texto])
+        subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", "com.simba.Remoto", titulo, texto])
     except OSError:
         pass
 

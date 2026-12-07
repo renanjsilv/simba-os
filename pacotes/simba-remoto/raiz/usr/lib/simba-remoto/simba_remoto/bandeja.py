@@ -5,6 +5,7 @@ GTK 4. Fala com o app pelas ações do GApplication no D-Bus (com.simba.Remoto) 
 quando o app fecha."""
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -18,6 +19,8 @@ from .config import CONFIG  # noqa: E402
 from .sinal import formatar_codigo  # noqa: E402
 
 APP_ID = "com.simba.Remoto"
+_SIMBA_PNG = Path(__file__).with_name("simba.png")
+ICONE = str(_SIMBA_PNG) if _SIMBA_PNG.is_file() else APP_ID
 
 
 def _codigo():
@@ -30,7 +33,7 @@ def _codigo():
 class Bandeja:
     def __init__(self):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-        self.ind = AI.Indicator.new("simba-remoto", APP_ID, AI.IndicatorCategory.APPLICATION_STATUS)
+        self.ind = AI.Indicator.new("simba-remoto", ICONE, AI.IndicatorCategory.APPLICATION_STATUS)
         self.ind.set_title("Simba Remoto")
         self.ind.set_status(AI.IndicatorStatus.ACTIVE)
 
@@ -77,7 +80,7 @@ class Bandeja:
         if self.codigo:
             try:
                 subprocess.run(["wl-copy", self.codigo], timeout=3)
-                subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", APP_ID,
+                subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", ICONE,
                                   "Endereço copiado", formatar_codigo(self.codigo)])
             except (OSError, subprocess.SubprocessError):
                 pass

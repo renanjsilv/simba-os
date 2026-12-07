@@ -566,8 +566,11 @@ class Janela(Adw.ApplicationWindow):
 
 
 def _notificar(titulo, texto):
+    from pathlib import Path
+    png = Path(__file__).with_name("simba.png")
+    icone = str(png) if png.is_file() else "com.simba.Remoto"
     try:
-        subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", "com.simba.Remoto", titulo, texto])
+        subprocess.Popen(["notify-send", "-a", "Simba Remoto", "-i", icone, titulo, texto])
     except OSError:
         pass
 

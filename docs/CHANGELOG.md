@@ -3,6 +3,39 @@
 Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado recebe tudo pelo
 **Atualizar tudo**, sem reinstalar.
 
+## 1.0.1 — 7 de dezembro de 2026
+
+Nova ISO. Quem já tem o Simba OS recebe tudo pelo **Atualizar tudo**, sem reinstalar.
+
+**Agentes de IA**
+- **Sem censura na nuvem:** modelos grandes e sem filtros numa GPU grátis do Kaggle (cerca de
+  30 horas por semana), para computadores fracos. Um assistente de boas-vindas leva do zero à
+  primeira conversa em 5 passos: entrar no Kaggle (o site abre dentro da janela), verificar o
+  telefone, pegar a chave de acesso (o assistente pega sozinho da página), escolher o modelo e
+  pronto.
+- Botão **Pausar** numa barra acima da caixa de mensagem, com as horas usadas na semana. A GPU
+  também se desliga sozinha depois de 30 minutos parada.
+- **IA local** mais leve: usa metade da memória para lembrar a conversa e responde mais rápido no
+  processador.
+- **Entrar em cada agente** (Claude, ChatGPT/Codex, Copilot, Grok, Antigravity…) numa tela
+  própria dentro do chat, com o passo a passo ao lado. No fim, o Simba confere se a conta
+  conectou.
+- **Central de agentes** abre na hora, já com os agentes instalados. Instalação e atualização
+  mostram o progresso. Remover desinstala de verdade, e o agente volta para a lista de
+  "Adicionar agentes".
+- Instalação nova já vem com o OpenCode (grátis, sem conta) e o Claude Code. Fica faltando só
+  entrar na conta, e um aviso no topo do chat leva direto para o login.
+
+**Sistema**
+- Chaveiro: o Simba não pede mais a senha do chaveiro a cada login.
+- Suspensão em notebooks com placa NVIDIA mais confiável.
+- Google Drive cheio aparece na bandeja, e o backup não falha mais por isso.
+- Registros da barra bem menores (antes, cerca de 36 MB por dia).
+
+**Loja**
+- Instalar apps da Google Play pela Aurora não trava mais.
+- Apps de banco, que não funcionam no Android do PC, abrem direto no navegador.
+
 ## Atualização — 3 de dezembro de 2026
 
 Chega pelo **Atualizar tudo**, sem reinstalar.

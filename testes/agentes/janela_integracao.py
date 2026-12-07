@@ -60,7 +60,7 @@ def montar_falso(a, pedido, cfg, sessao=None, continuar=False, seguro=False):
 
 
 M.montar_comando = montar_falso
-M.candidatos = lambda c, pular=(), verificar=True, seguro=False: [a for a in ["claude"] if a not in pular]
+M.candidatos = lambda c, pular=(), verificar=True, seguro=False, cascata=False: [a for a in ["claude"] if a not in pular]
 M.esgotado_ate = lambda a: None
 M.marcar_esgotado = lambda a, ate=None: None
 falhas = []

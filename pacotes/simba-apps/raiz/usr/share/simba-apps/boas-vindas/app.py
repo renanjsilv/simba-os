@@ -1174,6 +1174,9 @@ class Janela(Adw.ApplicationWindow):
         self.oc_conferindo = True
 
         def ler():
+            # 1º uso: o Claude Code já vai sendo instalado (só falta entrar na conta depois)
+            subprocess.Popen(["/usr/bin/agentes", "padrao"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
             r = subprocess.run(["/usr/bin/agentes", "versao", "opencode"], capture_output=True, text=True, timeout=60)
             return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
 

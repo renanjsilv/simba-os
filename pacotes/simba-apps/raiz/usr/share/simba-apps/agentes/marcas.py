@@ -106,7 +106,8 @@ def marca_modelo(modelo):
 
 def marca_agente(agente, modelo=None):
     """Marca do agente; para agentes sem logo próprio (Crush, Pi), a do modelo."""
-    return AGENTE_MARCA.get(agente) or marca_modelo(modelo)
+    return (AGENTE_MARCA.get(agente) or marca_modelo(modelo)
+            or ("ollama" if agente in ("local", "livre", "nuvem") else None))
 
 
 def icone_agente(agente, modelo=None):

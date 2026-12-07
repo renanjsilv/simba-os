@@ -3,7 +3,7 @@
 # bloqueio, sistema de idiomas (catálogos), atualização ("Atualizar tudo") e utilitários.
 pkgname=simba-apps
 pkgver=1.1.12
-pkgrel=123
+pkgrel=124
 pkgdesc="Simba OS: apps e ferramentas próprios (Configurações, Explorador, Gerenciador de Tarefas…)"
 arch=('x86_64')   # mini game do instalador (simba-jogo-telhados) é compilado aqui
 url="https://github.com/SIMBA_GH_USER/simba-os"
@@ -18,6 +18,8 @@ depends=('simba>=1.1.9-8' 'simba-remoto' 'quickshell' 'python' 'python-gobject' 
          'webkitgtk-6.0'
          # realce de código nas respostas e no painel de código do chat
          'gtksourceview5'
+         # tela de login de cada agente (terminal embutido no chat dos Agentes)
+         'vte4'
          # plugin de janelas (compilado por usuário contra o Hyprland instalado)
          'gcc' 'make' 'pkgconf')
 optdepends=('rclone: nuvens no Explorador e backup da Conta no Google Drive'
@@ -28,7 +30,8 @@ optdepends=('rclone: nuvens no Explorador e backup da Conta no Google Drive'
             'wine-staging: execução de programas Windows (.exe, .msi)'
             'umu-launcher: execução de jogos Windows com Proton e DXVK'
             'waydroid: apps Android (.apk) com dois cliques (simba-apk; instalado sob demanda)'
-            'android-tools: escala e tamanho das janelas dos apps Android (instalado sob demanda)')
+            'android-tools: escala e tamanho das janelas dos apps Android (instalado sob demanda)'
+            'ollama: IA local e sessão sem censura nos Agentes (instalado sob demanda)')
 install=simba-apps.install
 
 build() {

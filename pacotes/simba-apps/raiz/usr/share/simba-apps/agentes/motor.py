@@ -17,6 +17,10 @@ import time
 sys.path.insert(0, "/usr/share/simba-apps/idiomas")
 from simba_i18n import t as _t  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ia_local  # noqa: E402
+import ia_nuvem  # noqa: E402
+
 HOME = Path.home()
 CONFIG = HOME / ".config/agentes/config.json"
 ESTADO = HOME / ".local/state/agentes"
@@ -76,7 +80,7 @@ AGENTES = {
                  # sem --allow-all, o modo -p nega as ferramentas que pediriam aprovação
                  "cmdSeguro": ["copilot"],
                  "prompt": ["-p", "{p}"], "continue": ["--continue", "-p", "{p}"],
-                 "login": ["copilot"], "conta": [".copilot/config.json"]},
+                 "login": ["copilot", "login"], "conta": [".copilot/config.json"]},
     "cursor-agent": {"nome": "Cursor", "modelo": "Cursor",
                      "cmd": ["cursor-agent", "--yolo", "--trust"],
                      # sem --force/--yolo, comandos não são executados no modo print
@@ -86,7 +90,7 @@ AGENTES = {
     "grok":     {"nome": "Grok", "modelo": "xAI",
                  "cmd": ["grok", "--permission-mode", "bypassPermissions"],
                  "prompt": ["--", "{p}"], "continue": ["--", "{p}"],
-                 "login": ["grok"], "conta": [".grok/auth.json"],
+                 "login": ["grok", "login"], "conta": [".grok/auth.json"],
                  # `grok models` sempre sai com 0; o texto é que diz se entrou ("You are not authenticated.")
                  "verifica": ["grok", "models"], "verificaSaida": r"\byou are logged in\b",
                  "verificaSaidaNegada": r"\bnot (authenticated|logged in)\b|\bsign in\b"},
@@ -98,6 +102,25 @@ AGENTES = {
                  "cmd": ["pi"],
                  "prompt": ["--", "{p}"], "continue": ["--", "{p}"],
                  "login": ["pi"], "conta": []},
+    # IA local (Ollama + modelos do Hugging Face; ver ia_local.py). Só aparecem com o Ollama
+    # instalado e pelo menos um modelo baixado. Têm ferramentas (Bash/Read/Write/Edit, como os
+    # outros agentes), mas ficam fora da cascata automática ("manual"): um modelo pequeno local
+    # não deve assumir sozinho um trabalho que outro agente começou.
+    "local":    {"nome": "IA local", "modelo": "Neste computador",
+                 "cmd": ["simba-ia-local"], "cmdSeguro": ["simba-ia-local", "--seguro"],
+                 "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
+                 "login": [], "conta": [], "local": True, "manual": True},
+    "livre":    {"nome": "Sem censura", "modelo": "IA local",
+                 "cmd": ["simba-ia-local", "--livre"], "cmdSeguro": ["simba-ia-local", "--livre", "--seguro"],
+                 "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
+                 "login": [], "conta": [], "local": True, "manual": True},
+    # O mesmo, mas numa GPU grátis do Kaggle (ver ia_nuvem.py): modelos sem censura maiores e
+    # rápidos para máquinas fracas. As ferramentas continuam rodando neste computador.
+    "nuvem":    {"nome": "Sem censura (nuvem)", "modelo": "GPU grátis do Kaggle",
+                 "cmd": ["simba-ia-local", "--nuvem", "--livre"],
+                 "cmdSeguro": ["simba-ia-local", "--nuvem", "--livre", "--seguro"],
+                 "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
+                 "login": [], "conta": [], "nuvem": True, "manual": True},
 }
 
 
@@ -142,6 +165,9 @@ MODELO_FLAG = {
     "grok": ["-m", "{m}"],
     "crush": ["-m", "{m}"],
     "pi": ["--model", "{m}"],
+    "local": ["--model", "{m}"],
+    "livre": ["--model", "{m}"],
+    "nuvem": ["--model", "{m}"],
 }
 # No modo interativo (TUI), estes CLIs aceitam a flag de modelo. OpenCode e
 # Crush escolhem no próprio aplicativo; o chat gráfico usa o modo print deles.
@@ -300,6 +326,16 @@ def modelos_estaticos(a):
 def modelos(a, atualizar=False, forcar=False):
     """Opções de modelo do agente (cache em disco; consulta a CLI só se pedido).
     forcar: consulta mesmo com a lista guardada ainda dentro do prazo."""
+    if AGENTES.get(a, {}).get("nuvem"):
+        try:
+            return ia_nuvem.opcoes_modelo()
+        except Exception:  # noqa: BLE001
+            return []
+    if AGENTES.get(a, {}).get("local"):
+        try:
+            return ia_local.opcoes_modelo(livre=(a == "livre"))
+        except Exception:  # noqa: BLE001
+            return []
     cache = _ler_cache_modelos()
     item = cache.get(a) if isinstance(cache.get(a), dict) else None
     if forcar:
@@ -501,6 +537,12 @@ def usa_gratis(a, cfg=None):
 def modelo_efetivo(a, cfg):
     """O modelo que vai rodar: o escolhido (conferido com a lista guardada da ferramenta);
     na cascata grátis, o melhor grátis disponível."""
+    if AGENTES.get(a, {}).get("nuvem"):
+        return modelo_escolhido(a, cfg) or ""
+    if AGENTES.get(a, {}).get("local"):
+        # o escolhido, se ainda estiver baixado; senão a CLI usa o melhor instalado
+        m = modelo_escolhido(a, cfg)
+        return m if m and m in {o["valor"] for o in modelos(a)} else ""
     if not usa_gratis(a, cfg):
         return validar_modelo(a, cfg)
     m = modelo_escolhido(a, cfg)
@@ -603,6 +645,16 @@ class TerminalCleaner:
 def _achar(a):
     """O comando do agente, mesmo antes de o PATH desta sessão ter os atalhos novos."""
     cmd = AGENTES[a]["cmd"][0]
+    if AGENTES[a].get("nuvem"):
+        try:
+            return shutil.which(cmd) if ia_nuvem.configurado() else None
+        except Exception:  # noqa: BLE001
+            return None
+    if AGENTES[a].get("local"):
+        try:
+            return shutil.which(cmd) if ia_local.tem_modelo() else None
+        except Exception:  # noqa: BLE001
+            return None
     return shutil.which(cmd) or shutil.which(cmd, path=f"{HOME}/.local/share/mise/shims:{HOME}/.local/bin")
 
 
@@ -834,7 +886,7 @@ def _versao_recente_remota(a):
     return ""
 
 
-def verificar_atualizacao(a, forcar=False):
+def verificar_atualizacao(a, forcar=False, so_cache=False):
     """Verifica se há atualização pendente para o agente a.
 
     Devolve:
@@ -856,6 +908,10 @@ def verificar_atualizacao(a, forcar=False):
         cache = {}
 
     item = cache.get(a) if isinstance(cache.get(a), dict) else None
+    if so_cache:
+        # caminho rápido da interface: nunca roda --version nem consulta a internet
+        return (item or {}).get("dados") or {"instalado": True, "versao_atual": "", "versao_nova": "",
+                                              "pendente": False, "texto": ""}
     if item and not forcar:
         ttl = 7200  # 2 horas
         if time.time() - float(item.get("quando", 0)) < ttl:
@@ -973,10 +1029,41 @@ def marcar_esgotado(a, ate_iso=None):
     f.write_text(json.dumps(marcas))
 
 
-def candidatos(c, pular=(), verificar=True, seguro=False):
+def candidatos(c, pular=(), verificar=True, seguro=False, cascata=False):
+    """Agentes prontos na ordem da configuração. cascata=True: só os que o Automático
+    pode usar (a IA local fica de fora: é escolhida à mão)."""
     return [a for a in c["ordem"] if a in AGENTES and a not in c["inativos"] and a not in pular
             and _achar(a) and (not seguro or suporta_seguro(a))
+            and not (cascata and AGENTES[a].get("manual"))
             and (not verificar or AGENTES[a].get("gratis") or conectado(a) is not False)]
+
+
+def ativar_ia_local():
+    """Depois do 1º modelo baixado: a IA local e a sessão sem censura entram no seletor."""
+    c = ler_config(verificar=False)
+    for a in ("local", "livre"):
+        if a not in c["ordem"]:
+            c["ordem"].append(a)
+    c["inativos"] = [a for a in c["inativos"] if a not in ("local", "livre")]
+    gravar_config(c)
+
+
+def ativar_agente(a):
+    """Depois do login: o agente entra (ou volta) na cascata."""
+    c = ler_config(verificar=False)
+    if a not in c["ordem"]:
+        c["ordem"].append(a)
+    c["inativos"] = [x for x in c["inativos"] if x != a]
+    gravar_config(c)
+
+
+def ativar_ia_nuvem():
+    """Depois de ligar a conta do Kaggle: a sessão sem censura na nuvem entra no seletor."""
+    c = ler_config(verificar=False)
+    if "nuvem" not in c["ordem"]:
+        c["ordem"].append("nuvem")
+    c["inativos"] = [a for a in c["inativos"] if a != "nuvem"]
+    gravar_config(c)
 
 
 def hora(iso):

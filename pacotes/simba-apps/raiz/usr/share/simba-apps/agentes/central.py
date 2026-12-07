@@ -83,6 +83,26 @@ class CentralMixin:
         self.central_grupo_add.set_visible(False)
         page.add(self.central_grupo_add)
 
+        grupo_local = Adw.PreferencesGroup(
+            title=_t("IA local e sem censura"),
+            description=_t("Modelos do Hugging Face neste computador (offline) ou numa GPU grátis da nuvem."),
+        )
+        row_local = Adw.ActionRow(title=_t("Modelos locais"),
+                                  subtitle=_t("Recomendados para o seu hardware, busca no Hugging Face e downloads"))
+        row_local.add_prefix(Gtk.Image.new_from_icon_name("simba-ia-ollama-symbolic"))
+        row_local.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        row_local.set_activatable(True)
+        row_local.connect("activated", lambda _r: (self.central_dialog.close(), self._abrir_ia_local()))
+        grupo_local.add(row_local)
+        row_nuvem = Adw.ActionRow(title=_t("Sem censura na nuvem"),
+                                  subtitle=_t("GPU grátis do Kaggle: assistente de configuração, cota e pausa"))
+        row_nuvem.add_prefix(Gtk.Image.new_from_icon_name("weather-overcast-symbolic"))
+        row_nuvem.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        row_nuvem.set_activatable(True)
+        row_nuvem.connect("activated", lambda _r: (self.central_dialog.close(), self._abrir_nuvem()))
+        grupo_local.add(row_nuvem)
+        page.add(grupo_local)
+
         dica = Adw.PreferencesGroup()
         dica_row = Adw.ActionRow(
             title=_t("Dica"),
@@ -107,7 +127,15 @@ class CentralMixin:
         self.central_ids_inst = ()
         self.central_ids_disp = ()
         dialog.present(self)
-        self._carregar_estado_central(forcar=True)
+        # Mostra na hora o último estado conhecido (agentes instalados de cara), depois o
+        # estado rápido (sem rodar as CLIs) e só então o completo (login/versões).
+        try:
+            cache = json.loads((M.ESTADO / "estado.json").read_text())
+            self.central_estado = cache
+            self._preencher_central(cache)
+        except (OSError, ValueError):
+            pass
+        self._carregar_estado_central(rapido=True, depois_completo=True)
 
     def _central_fechou(self, *_args):
         for attr in ("central_poll_id", "central_refresh_id", "central_espera_id"):
@@ -127,11 +155,11 @@ class CentralMixin:
         if self.central_toast and texto:
             self.central_toast.add_toast(Adw.Toast.new(texto))
 
-    def _carregar_estado_central(self, forcar=False):
+    def _carregar_estado_central(self, forcar=False, rapido=False, depois_completo=False):
         if not self.central_dialog:
             return
         if self.central_carregando:
-            if forcar:
+            if forcar or depois_completo:
                 self.central_pendente = True
             return
         self.central_carregando = True
@@ -140,7 +168,7 @@ class CentralMixin:
             dados = None
             try:
                 r = subprocess.run(
-                    ["/usr/bin/agentes", "estado"],
+                    ["/usr/bin/agentes", "estado"] + (["--rapido"] if rapido else []),
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -150,11 +178,11 @@ class CentralMixin:
                     dados = json.loads(r.stdout)
             except Exception:
                 dados = None
-            GLib.idle_add(self._central_recebeu, dados)
+            GLib.idle_add(self._central_recebeu, dados, depois_completo)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _central_recebeu(self, dados):
+    def _central_recebeu(self, dados, depois_completo=False):
         self.central_carregando = False
         if not self.central_dialog:
             return False
@@ -163,7 +191,7 @@ class CentralMixin:
         else:
             self.central_estado = dados
             self._preencher_central(dados)
-        if self.central_pendente:
+        if depois_completo or self.central_pendente:
             self.central_pendente = False
             self._carregar_estado_central(forcar=True)
         return False
@@ -190,11 +218,13 @@ class CentralMixin:
             self._reconstruir_central(instalados, disponiveis)
         else:
             self._atualizar_linhas_central(instalados)
+            for a in disponiveis:
+                self._atualizar_linha_disponivel(a)
 
         # Enquanto houver instalação ou atualização em andamento, acompanha o progresso.
         if any(a.get("instalando") or a.get("atualizando") for a in agentes):
             if not self.central_poll_id:
-                self.central_poll_id = GLib.timeout_add(2000, self._poll_instalacao)
+                self.central_poll_id = GLib.timeout_add(1200, self._poll_instalacao)
         elif self.central_poll_id:
             GLib.source_remove(self.central_poll_id)
             self.central_poll_id = 0
@@ -203,7 +233,11 @@ class CentralMixin:
         self.central_poll_id = 0
         if not self.central_dialog:
             return False
-        self._carregar_estado_central(forcar=True)
+        self._carregar_estado_central(rapido=True)
+        # terminou: uma leitura completa para versão/login novos
+        agentes = (self.central_estado or {}).get("agentes") or []
+        if not any(a.get("instalando") or a.get("atualizando") for a in agentes):
+            self._agendar_refresh_central(1500)
         return False
 
     def _reconstruir_central(self, instalados, disponiveis):
@@ -326,7 +360,7 @@ class CentralMixin:
         if a.get("instalavel"):
             remover = Adw.ActionRow(
                 title=_t("Remover"),
-                subtitle=_t("Desinstala o agente deste computador"),
+                subtitle=_t("Desinstala o agente deste computador (fica disponível para instalar de novo)"),
             )
             btn_remover = Gtk.Button(icon_name="user-trash-symbolic")
             btn_remover.add_css_class("flat")
@@ -367,22 +401,42 @@ class CentralMixin:
         icone = self._icone_agente(a["id"])
         if icone:
             linha.add_prefix(icone)
-        instalando = bool(a.get("instalando"))
-        spinner = Gtk.Spinner()
-        spinner.set_valign(Gtk.Align.CENTER)
-        spinner.set_visible(instalando)
-        if instalando:
-            spinner.start()
-        linha.add_suffix(spinner)
-        btn = Gtk.Button(label=_t("Instalando…") if instalando else _t("Instalar"))
-        btn.set_valign(Gtk.Align.CENTER)
-        btn.add_css_class("suggested-action" if not instalando else "flat")
-        btn.set_sensitive(not instalando)
+        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        caixa.set_valign(Gtk.Align.CENTER)
+        btn = Gtk.Button(label=_t("Instalar"))
+        btn.add_css_class("suggested-action")
         btn.connect("clicked", lambda _b, aid=a["id"], nome=a["nome"]: self._instalar_agente(aid, nome))
-        linha.add_suffix(btn)
+        barra = Gtk.ProgressBar()
+        barra.add_css_class("osd")
+        barra.set_visible(False)
+        caixa.append(btn)
+        caixa.append(barra)
+        linha.add_suffix(caixa)
         self.central_grupo_add.add(linha)
         self.central_linhas_add.append(linha)
-        self.central_add_widgets[a["id"]] = {"linha": linha, "btn": btn, "spinner": spinner}
+        self.central_add_widgets[a["id"]] = {"linha": linha, "btn": btn, "barra": barra}
+        self._atualizar_linha_disponivel(a)
+
+    def _atualizar_linha_disponivel(self, a):
+        w = self.central_add_widgets.get(a["id"])
+        if not w:
+            return
+        instalando = bool(a.get("instalando")) or w.get("pedido")
+        prog = a.get("progresso") or {}
+        w["btn"].set_sensitive(not instalando)
+        w["btn"].set_label(_t("Instalando…") if instalando else _t("Instalar"))
+        (w["btn"].remove_css_class if instalando else w["btn"].add_css_class)("suggested-action")
+        w["barra"].set_visible(bool(instalando))
+        if instalando:
+            if prog.get("pct") is not None:
+                w["barra"].set_fraction(prog["pct"] / 100)
+            else:
+                w["barra"].pulse()
+            w["linha"].set_subtitle(prog.get("texto") or _t("Preparando a instalação…"))
+        else:
+            w["linha"].set_subtitle(a.get("sobre") or _t("Disponível para instalar"))
+        if a.get("instalando"):
+            w["pedido"] = False
 
     def _indice_modelo(self, opcoes, atual):
         for i, o in enumerate(opcoes):
@@ -417,6 +471,10 @@ class CentralMixin:
                 sp_up.start()
             else:
                 sp_up.stop()
+        prog = a.get("progresso") or {}
+        if atualizando and prog.get("texto"):
+            pct = f" {prog['pct']:.0f}%" if prog.get("pct") is not None else ""
+            w["versao"].set_subtitle(f"{self._texto_versao(a)} · {prog['texto']}{pct}")
 
     def _atualizar_widget_conta(self, w, a):
         if not w or not w.get("conta"):
@@ -453,7 +511,7 @@ class CentralMixin:
             self._atualizar_widget_versao(w, a)
             self._atualizar_widget_conta(w, a)
             if w.get("remover") is not None:
-                w["remover"].set_visible(bool(a.get("instalavel")))
+                w["remover"].set_visible(bool(a.get("removivel", a.get("instalavel"))))
 
     def _descrever_agente(self, a):
         partes = []
@@ -598,9 +656,6 @@ class CentralMixin:
             w["exp"].set_expanded(True)
         self._rodar_agentes(["ordem"] + ordem, _t("Ordem atualizada"))
 
-    def _entrar_agente(self, aid):
-        self._rodar_agentes(["entrar", aid], _t("Login aberto em um terminal"), timeout=30)
-
     def _atualizar_agente(self, aid, nome):
         self._toast_central(f"{_t('Atualizando')} {nome}…")
         w = self.central_widgets.get(aid)
@@ -618,13 +673,9 @@ class CentralMixin:
         self._toast_central(f"{_t('Instalando')} {nome}…")
         w = self.central_add_widgets.get(aid)
         if w:
-            w["btn"].set_label(_t("Instalando…"))
-            w["btn"].set_sensitive(False)
-            w["btn"].remove_css_class("suggested-action")
-            w["btn"].add_css_class("flat")
-            w["spinner"].set_visible(True)
-            w["spinner"].start()
-        self._rodar_agentes(["instalar", aid], _t("Instalação concluída"), timeout=3600)
+            w["pedido"] = True
+            self._atualizar_linha_disponivel({"id": aid, "instalando": True})
+        self._rodar_agentes(["instalar", aid], _t("%1 instalado. Falta só entrar na conta.", nome), timeout=3600)
         if not self.central_poll_id:
             self.central_poll_id = GLib.timeout_add(1500, self._poll_instalacao)
 
@@ -640,7 +691,9 @@ class CentralMixin:
 
         def resposta(_d, r):
             if r == "remover":
-                self._rodar_agentes(["remover", aid], _t("Agente removido"), timeout=120)
+                self._toast_central(_t("Removendo %1…", nome))
+                self._rodar_agentes(["remover", aid], _t("%1 removido. Ele continua em “Adicionar agentes”.", nome),
+                                    timeout=180)
 
         alerta.connect("response", resposta)
         alerta.present(self.central_dialog)

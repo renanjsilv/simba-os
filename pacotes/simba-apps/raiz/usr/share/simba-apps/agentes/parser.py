@@ -32,7 +32,7 @@ ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-_
 
 # Agentes cuja resposta chega só em JSON: qualquer linha de texto puro é log da
 # CLI (stderr misturado no pty) e não pode virar texto da conversa.
-SO_JSON = {"claude", "codex", "opencode"}
+SO_JSON = {"claude", "codex", "opencode", "local", "livre", "nuvem"}
 
 
 def _curto(texto, n):

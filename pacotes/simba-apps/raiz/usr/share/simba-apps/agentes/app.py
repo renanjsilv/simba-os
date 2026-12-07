@@ -36,6 +36,11 @@ from simba_i18n import t as _t  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import motor as M  # noqa: E402
 import anexos  # noqa: E402
+import ia_local  # noqa: E402
+import ia_nuvem  # noqa: E402
+from ia_local_ui import CSS as IA_LOCAL_CSS, IALocalMixin  # noqa: E402
+from login_ui import CSS as LOGIN_CSS, LoginMixin  # noqa: E402
+from nuvem_ui import CSS as NUVEM_CSS, NuvemMixin  # noqa: E402
 from busca import BuscaMixin  # noqa: E402
 from seletor import Seletor  # noqa: E402
 from central import CentralMixin  # noqa: E402
@@ -211,7 +216,7 @@ class AnelUso(Gtk.DrawingArea):
             cr.stroke()
 
 
-class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, PainelMixin, Adw.ApplicationWindow):
+class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, PainelMixin, Adw.ApplicationWindow):
     def __init__(self, app, pasta=None, prompt_inicial=None):
         super().__init__(application=app, title=_t("Agentes de IA"))
         self.set_default_size(1100, 780)
@@ -287,6 +292,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         self.perguntas = []          # perguntas do agente esperando resposta (simba-chat perguntar)
         self._construir_ui()
         self._carregar_agentes()
+        self._instalar_padrao()
         self.connect("close-request", self._ao_fechar)
         self.integracoes = integracoes.Servidor(self._tratar_integracao)
         try:
@@ -470,6 +476,9 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         box_inferior.set_margin_bottom(14)
         box_inferior.set_margin_top(4)
         self.box_inferior = box_inferior
+        clamp_nuvem = Adw.Clamp(maximum_size=920, tightening_threshold=760)
+        clamp_nuvem.set_child(self._criar_barra_nuvem())
+        box_inferior.append(clamp_nuvem)
         clamp_composer = Adw.Clamp(maximum_size=920, tightening_threshold=760)
         clamp_composer.set_child(self._criar_composer())
         box_inferior.append(clamp_composer)
@@ -606,11 +615,13 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         icone.set_halign(Gtk.Align.CENTER)
         icone.add_css_class("empty-icon-img")
         box.append(icone)
+        self.vazio_icone = icone
 
         titulo = Gtk.Label(label=_t("Como posso ajudar?"))
         titulo.add_css_class("empty-title")
         titulo.set_margin_top(8)
         box.append(titulo)
+        self.vazio_titulo = titulo
 
         descricao = Gtk.Label(
             label=_t("Converse com seus agentes em um só lugar. Quando o limite de um acaba, o próximo continua automaticamente.")
@@ -620,6 +631,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         descricao.set_max_width_chars(58)
         descricao.add_css_class("empty-desc")
         box.append(descricao)
+        self.vazio_desc = descricao
 
         sugestoes = Gtk.FlowBox()
         sugestoes.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -641,6 +653,30 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
             sugestoes.append(b)
         box.append(sugestoes)
         self.sugestoes_vazio = sugestoes
+
+        # IA local: atalhos para a sessão sem censura e para baixar modelos
+        locais = Gtk.Box(spacing=8)
+        locais.set_halign(Gtk.Align.CENTER)
+        locais.set_margin_top(6)
+        self.btn_vazio_livre = Gtk.Button(label=_t("Sessão sem censura"))
+        self.btn_vazio_livre.add_css_class("suggestion")
+        self.btn_vazio_livre.add_css_class("livre-atalho")
+        self.btn_vazio_livre.set_tooltip_text(_t("IA local, sem filtros, rodando neste computador"))
+        self.btn_vazio_livre.connect("clicked", lambda _b: self._abrir_sessao_livre())
+        locais.append(self.btn_vazio_livre)
+        self.btn_vazio_local = Gtk.Button(label=_t("IA local…"))
+        self.btn_vazio_local.add_css_class("flat")
+        self.btn_vazio_local.set_tooltip_text(_t("Baixar modelos do Hugging Face para rodar offline"))
+        self.btn_vazio_local.connect("clicked", lambda _b: self._abrir_ia_local())
+        locais.append(self.btn_vazio_local)
+        self.btn_vazio_nuvem = Gtk.Button(label=_t("Sem censura na nuvem…"))
+        self.btn_vazio_nuvem.add_css_class("flat")
+        self.btn_vazio_nuvem.set_tooltip_text(_t("Modelos grandes sem filtros numa GPU grátis do Kaggle (30 h por semana)"))
+        self.btn_vazio_nuvem.connect("clicked", lambda _b: self._abrir_sessao_nuvem() if ia_nuvem.configurado()
+                                     else self._abrir_nuvem())
+        locais.append(self.btn_vazio_nuvem)
+        box.append(locais)
+        self.box_vazio_local = locais
 
         # Primeiro uso (nenhum agente pronto): um clique e já dá para conversar,
         # com os modelos grátis do OpenCode, sem conta nem chave.
@@ -696,6 +732,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         self.box_gratis.set_visible(sem_agente)
         self.sugestoes_vazio.set_visible(not sem_agente)
         self.lbl_aviso_gratis.set_visible(bool(self.candidatos) and M.modo_gratis(self.candidatos[0]))
+        self._atualizar_modo_livre()
 
     def _comecar_gratis(self):
         self.btn_gratis.set_sensitive(False)
@@ -721,6 +758,22 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
             except Exception:
                 ok = False
             GLib.idle_add(self._gratis_pronto, ok)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _instalar_padrao(self):
+        """1º uso: o Claude Code é instalado em segundo plano (o OpenCode já vem no pacote).
+        Fica faltando só o login, que o aviso no topo do chat oferece."""
+        if (M.ESTADO / "padrao-instalado").exists():
+            return
+
+        def worker():
+            try:
+                subprocess.run(["/usr/bin/agentes", "padrao"], stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=1800)
+            except (OSError, subprocess.SubprocessError):
+                return
+            GLib.idle_add(lambda: (self._carregar_agentes(), self._verificar_alertas_ambiente(), False)[-1])
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1254,8 +1307,16 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
 
                 titulo, acao, btn = "", None, ""
 
+                gratis = M.usa_gratis(agente) if hasattr(M, "usa_gratis") else False
+                sem_login = (agente in M.AGENTES and M.AGENTES[agente].get("login") and not gratis
+                             and login_info.get("conectado") is False and not login_info.get("expirando"))
+                # Prioridade 0: instalado, mas falta entrar na conta (ex.: Claude Code do 1º uso)
+                if sem_login:
+                    titulo = _t("%1 está instalado. Falta só entrar na sua conta.", nome)
+                    acao = ("login", agente)
+                    btn = _t("Entrar")
                 # Prioridade 1: Login do agente atual expirando ou expirado
-                if login_info.get("expirando"):
+                elif login_info.get("expirando"):
                     dias = login_info.get("dias")
                     dias_int = max(1, round(dias)) if dias is not None else 1
                     if login_info.get("expirado"):
@@ -1736,6 +1797,13 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
             if M.usa_gratis(a, cfg):
                 it["sub"] = (modelo.split("/", 1)[-1] if modelo else _t("Grátis automático · troca sozinho entre os modelos grátis"))
                 it["selo"] = _t("Grátis")
+            elif M.AGENTES.get(a, {}).get("nuvem"):
+                it["sub"] = ia_local.rotulo(modelo) if modelo else _t("Melhor modelo sem censura que cabe na GPU")
+                it["selo"] = _t("Sem censura")
+            elif M.AGENTES.get(a, {}).get("local"):
+                it["sub"] = (ia_local.rotulo(modelo) if modelo else
+                             _t("Melhor modelo sem censura baixado") if a == "livre" else _t("Melhor modelo baixado"))
+                it["selo"] = _t("Sem censura") if a == "livre" else _t("Offline")
             if ate:
                 it["aviso"] = f"{_t('volta')} {M.hora(ate)}"
             if i == 0:
@@ -1786,6 +1854,8 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         self._atualizar_uso_ui()
         self._verificar_alertas_ambiente()
         self._atualizar_detalhes_ambiente()
+        self._atualizar_modo_livre()
+        self._atualizar_barra_nuvem()
 
     def _atualizar_modelo_dropdown(self):
         if not hasattr(self, "modelo_dropdown"):
@@ -1804,6 +1874,13 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
             opcoes = [{"id": "", "valor": "", "nome": _t("Grátis automático"), "curto": _t("Grátis automático"),
                        "sub": _t("Usa os modelos grátis e troca sozinho quando um esgota"),
                        "selo": _t("Grátis"), "icone": "starred-symbolic"}]
+        elif M.AGENTES.get(agente, {}).get("nuvem"):
+            opcoes = [{"id": "", "valor": "", "nome": _t("Automático"), "curto": _t("Automático"),
+                       "sub": _t("O melhor modelo sem censura que cabe na GPU grátis")}]
+        elif M.AGENTES.get(agente, {}).get("local"):
+            opcoes = [{"id": "", "valor": "", "nome": _t("Automático"), "curto": _t("Melhor baixado"),
+                       "sub": _t("O melhor modelo sem censura baixado") if agente == "livre"
+                       else _t("O modelo baixado mais recente")}]
         else:
             opcoes = [{"id": "", "valor": "", "nome": _t("Padrão do agente"), "curto": _t("Modelo padrão"),
                        "sub": _t("O que o %1 escolher", nome)}]
@@ -2150,10 +2227,10 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         if not agente:
             pular = self.usados - {a for a in self.usados
                                    if M.usa_gratis(a, cfg) and M.modelo_gratis()}
-            cands = [a for a in M.candidatos(cfg, pular=pular, verificar=False, seguro=seguro)
+            cands = [a for a in M.candidatos(cfg, pular=pular, verificar=False, seguro=seguro, cascata=True)
                      if not M.esgotado_ate(a)]
             if not cands:
-                cands = M.candidatos(cfg, verificar=False, seguro=seguro)
+                cands = M.candidatos(cfg, verificar=False, seguro=seguro, cascata=True)
                 nao_esgotados = [a for a in cands if not M.esgotado_ate(a)]
                 if nao_esgotados:
                     cands = nao_esgotados
@@ -2182,7 +2259,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
                 # agente novo nesta conversa (inclusive escolhido à mão): recebe o histórico inteiro
                 pedido = self._pedido_com_contexto(pedido)
         # sessão nova de um agente: ele fica sabendo do navegador embutido
-        if not sessao and not continuar:
+        if not sessao and not continuar and not info.get("semFerramentas"):
             extras = []
             if self.navegador and self.navegador.socket:
                 extras.append(navegador.INSTRUCAO_AGENTE)
@@ -2833,7 +2910,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         seguro = bool(cfg.get("seguro"))
         pular = self.usados - {a for a in self.usados
                                if M.usa_gratis(a, cfg) and M.modelo_gratis()}
-        seguintes = [a for a in M.candidatos(cfg, pular=pular, verificar=False, seguro=seguro)
+        seguintes = [a for a in M.candidatos(cfg, pular=pular, verificar=False, seguro=seguro, cascata=True)
                      if not M.esgotado_ate(a)]
         # Modo grátis: o mesmo agente segue com o próximo modelo grátis.
         if not seguintes and M.usa_gratis(agente_antigo, cfg) and not M.esgotado_ate(agente_antigo):
@@ -2842,7 +2919,7 @@ class MainWindow(CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, Painel
         # tenha modelo disponível (ex.: OpenCode com modelos -free restantes),
         # mesmo que já tenha sido usado nesta conversa.
         if not seguintes:
-            for a in M.candidatos(cfg, verificar=False, seguro=seguro):
+            for a in M.candidatos(cfg, verificar=False, seguro=seguro, cascata=True):
                 if M.usa_gratis(a, cfg) and M.modelo_gratis():
                     seguintes = [a]
                     break
@@ -3535,7 +3612,7 @@ class App(Adw.Application):
         except Exception:
             pass
         css_prov = Gtk.CssProvider()
-        css_prov.load_from_data(CSS.encode("utf-8"))
+        css_prov.load_from_data((CSS + IA_LOCAL_CSS + LOGIN_CSS + NUVEM_CSS).encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )

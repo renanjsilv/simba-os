@@ -62,12 +62,15 @@ class SyncTray:
         return True
 
     def aplicar_status(self, st):
-        if not st or not st.get("conectado"):
-            self.indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.PASSIVE)
-            return
-
-        self.dados_status = st
+        self.dados_status = st or {}
         self.indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+
+        if not st or not st.get("conectado"):
+            self.indicator.set_icon_full("simba-sync-offline-symbolic", "Sincronização do Simba")
+            self.item_conta.set_label("Sincronização · Não conectado")
+            self.item_status.set_label("● Desconectado")
+            self.item_pausar.set_label("Pausar sincronização")
+            return
 
         # Escolhe ícone pelo estado
         if st.get("conflito") or st.get("precisa_decidir"):
@@ -80,9 +83,9 @@ class SyncTray:
             icone = "simba-sync-syncing-symbolic"
             prog = st.get("progresso") or "Sincronizando…"
             txt_status = "● " + prog
-        elif st.get("resultado") == "erro":
-            icone = "simba-sync-offline-symbolic"
-            txt_status = "● " + (st.get("erro") or "Sem conexão")
+        elif st.get("drive_cheio") or st.get("resultado") == "erro":
+            icone = "/usr/share/icons/hicolor/scalable/status/simba-sync-error.svg"
+            txt_status = "● " + (st.get("erro") or "Erro na sincronização")
         else:
             icone = "simba-sync-ok-symbolic"
             txt_status = "● Tudo em dia"

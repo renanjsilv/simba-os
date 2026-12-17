@@ -1037,6 +1037,11 @@ def inicio(adb):
         t.soltar()
 
 
+_android_abertas = set()    # endereços (sem 0x) das janelas Android, mantidos pelos eventos do Hyprland
+_acordar = threading.Event()
+_conferir = {"t": 0.0}
+
+
 def guardar_tamanho():
     """Laço do vigia: devolve o tamanho-alvo às janelas Android que alguém redimensionou/pôs em
     tela cheia (Super+↑, arrastar a borda...) — sem isso a próxima troca de app derruba o
@@ -1044,7 +1049,13 @@ def guardar_tamanho():
     import threading
 
     def volta(adb):
-        android = janelas_android()
+        if _android_abertas or time.monotonic() >= _conferir["t"]:
+            android = janelas_android()
+            _android_abertas.clear()
+            _android_abertas.update(str(c.get("address", "")).removeprefix("0x") for c in android)
+            _conferir["t"] = time.monotonic() + 60   # confere de vez em quando (evento perdido)
+        else:
+            android = []
         try:
             vigiar_tela_unica(adb, android)
         except Exception as e:  # noqa: BLE001
@@ -1073,12 +1084,15 @@ def guardar_tamanho():
     def laco():
         adb = Adb()
         while True:
+            _acordar.clear()
             try:
                 android = volta(adb)
             except Exception as e:  # noqa: BLE001 — nada mata o vigia
                 log(f"vigia: {e}")
                 android = []
-            time.sleep(0.4 if android else 3)
+            # sem janela Android: dorme até uma abrir (evento do Hyprland, ver servico) — antes
+            # perguntava ao hyprctl a cada 3 s; os 3 s ficam para a faxina e os atalhos
+            _acordar.wait(0.4 if android else 3)
 
     threading.Thread(target=laco, daemon=True).start()
 
@@ -1149,6 +1163,11 @@ def servico():
     adb = Adb()
     tela_ok = False
     for ev in eventos():
+        if ev.startswith("closewindow>>"):
+            if ev[13:] in _android_abertas:
+                _android_abertas.discard(ev[13:])
+                _acordar.set()
+            continue
         # só janela nova (openwindow>>endereço,ws,classe,título): depois a pessoa redimensiona à vontade
         if not ev.startswith("openwindow>>"):
             continue
@@ -1159,6 +1178,8 @@ def servico():
         if classe != "Waydroid" and not classe.startswith("waydroid."):
             continue
         pkg = classe[9:] if classe.startswith("waydroid.") else "Waydroid"
+        _android_abertas.add(partes[0].removeprefix("0x"))
+        _acordar.set()
         if pkg in ("com.google.android.gms", "com.android.systemui"):
             continue
         try:

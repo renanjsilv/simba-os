@@ -3,14 +3,14 @@
 # bloqueio, sistema de idiomas (catálogos), atualização ("Atualizar tudo") e utilitários.
 pkgname=simba-apps
 pkgver=1.1.12
-pkgrel=128
+pkgrel=129
 pkgdesc="Simba OS: apps e ferramentas próprios (Configurações, Explorador, Gerenciador de Tarefas…)"
 arch=('x86_64')   # mini game do instalador (simba-jogo-telhados) é compilado aqui
 url="https://github.com/SIMBA_GH_USER/simba-os"
 license=('MIT')
 makedepends=('gcc' 'glib2' 'pkgconf' 'rust')
 options=('!debug' '!strip')
-depends=('simba>=1.1.9-8' 'simba-remoto' 'quickshell' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'libayatana-appindicator' 'jq' 'curl' 'yay' 'bazaar' 'mise'
+depends=('simba>=1.1.9-8' 'libpulse' 'simba-remoto' 'quickshell' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'libayatana-appindicator' 'jq' 'curl' 'yay' 'bazaar' 'mise'
          # Agentes de IA: OpenCode vem instalado (modo grátis, sem conta); versão nova pelo mise
          'opencode'
          'pacman-contrib' 'wl-clipboard' 'libnotify'

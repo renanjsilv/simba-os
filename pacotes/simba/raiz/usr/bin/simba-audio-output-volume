@@ -11,6 +11,14 @@ if [[ -z $action ]]; then
   exit 1
 fi
 
+# Caminho rápido (simba-residente, libpulse + OSD por socket: ~5 ms em vez de ~110 ms) para a
+# saída comum; com DSP/EasyEffects ou sem o binário ele sai 3 e o resto deste script faz.
+if [[ -x /usr/lib/simba-residente/simba-residente ]]; then
+  /usr/lib/simba-residente/simba-residente volume "$action"
+  status=$?
+  ((status == 3)) || exit "$status"
+fi
+
 # Resolve through any DSP sink to the physical one, so the keys always move real
 # loudness and the processing always sees full-scale input. Shared with the audio
 # panel and the output switcher.

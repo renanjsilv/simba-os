@@ -223,7 +223,8 @@ Item {
   // ── leitura do estado ────────────────────────────────────────────────────
   Process {
     id: ler
-    command: [root.ajudante, "estado"]
+    // direto no binário nativo (o simba-central estado só faria exec dele, depois de abrir um bash)
+    command: ["/usr/lib/simba-residente/simba-residente", "central-estado"]
     stdout: StdioCollector {
       onStreamFinished: { try { var v = JSON.parse(text); if (!root.arrastando) root.aplicarLido(v); else root.stPendente = v } catch (e) {} }
     }

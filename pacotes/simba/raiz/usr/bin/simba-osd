@@ -24,6 +24,12 @@ while (($#)); do
   esac
 done
 
+# Caminho rápido: o shell ouve o OSD num socket próprio (simba-residente escreve nele direto,
+# sem bash+jq+qs ipc). Sem o socket ou sem o binário, segue pelo IPC do Quickshell.
+if [[ -z ${SIMBA_OSD_LENTO:-} && -S ${XDG_RUNTIME_DIR:-/tmp}/simba-osd.sock && -x /usr/lib/simba-residente/simba-residente ]]; then
+  exec /usr/lib/simba-residente/simba-residente osd -i "$icon" -m "$message" -p "$progress" -d "$duration"
+fi
+
 if [[ -n $progress ]]; then
   progress_text="${progress}%"
 fi

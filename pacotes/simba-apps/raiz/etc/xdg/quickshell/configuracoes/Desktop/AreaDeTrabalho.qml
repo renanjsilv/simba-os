@@ -71,7 +71,8 @@ Scope {
   property string renomearPendente: ""
   function listar() {
     if (!pasta) return
-    Sistema.json([Sistema.bin + "/area", "listar", pasta].concat(ocultos ? ["--ocultos"] : []).concat(lixeira ? ["--lixeira"] : []), function(v) {
+    // simba-residente area-listar: a mesma lista do "area listar", do cache quando nada mudou (~3 ms × ~75 ms)
+    Sistema.json(["/usr/lib/simba-residente/simba-residente", "area-listar", Sistema.bin + "/area", pasta].concat(ocultos ? ["--ocultos"] : []).concat(lixeira ? ["--lixeira"] : []), function(v) {
       if (!Array.isArray(v)) return
       a.itens = a.ordenados(v)
       var vivos = a.itens.map(function(x) { return x.caminho })

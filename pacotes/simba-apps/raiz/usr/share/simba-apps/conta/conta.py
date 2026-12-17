@@ -2388,6 +2388,19 @@ def cmd_fundo(a):
         return 0 if not _fundo_ativo(c) or fundo_enviar(c) else 0
     if a.acao == "puxar":
         return 0 if not _fundo_ativo(c) or fundo_puxar(c) else 0
+    # trocou/inicio: chamados pelo vigia nativo (simba-residente fundo-vigiar), que só lê o link
+    # e o fundo.json da nuvem e chama o Python quando há o que fazer.
+    if a.acao == "trocou":
+        salvar_estado(fundo_mudou_em=time.time(), fundo_mudou_link=_link_fundo())
+        if _fundo_ativo(c):
+            fundo_enviar(c)
+        return 0
+    if a.acao == "inicio":
+        if not _fundo_ativo(c):
+            return 3                       # sem conexão ainda: o vigia tenta de novo
+        fundo_puxar(c)
+        fundo_enviar(c, inicio=True)
+        return 0
     # vigiar: serviço do usuário (conta-fundo.service), leve: lê o link a cada 2 s e o
     # fundo.json da nuvem a cada FUNDO_INTERVALO s; não faz nada sem conta ou com a opção desligada.
     visto = _link_fundo()
@@ -3078,7 +3091,7 @@ def main():
     p.add_argument("--fundo", choices=["liga", "desliga"])
     p.set_defaults(f=cmd_escolher)
     p = sub.add_parser("fundo", help="papel de parede imediato entre máquinas")
-    p.add_argument("acao", choices=["vigiar", "enviar", "puxar", "liga", "desliga"])
+    p.add_argument("acao", choices=["vigiar", "enviar", "puxar", "trocou", "inicio", "liga", "desliga"])
     p.set_defaults(f=cmd_fundo)
     sub.add_parser("foto", help="baixa a foto de perfil da conta Google").set_defaults(f=cmd_foto)
     p = sub.add_parser("pausar", help="pausa a sincronização por X horas (Modo Viagem)")

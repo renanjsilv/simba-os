@@ -2,7 +2,8 @@
 //! bateria, tema…), que a barra lê a cada 6 s (1,5 s com a Central aberta). A versão em bash
 //! abria ~25 processos por leitura (nmcli, bluetoothctl, pactl ×4, jq ×3, awk…): ~0,22 s de CPU.
 //! Aqui: D-Bus direto (NetworkManager, BlueZ, power-profiles), /sys (brilho, bateria), arquivos
-//! (tema, não perturbe) e só `pactl -f json` (2×) + `hyprctl hyprsunset` como processos.
+//! (tema, não perturbe), libpulse (som) e o socket do hyprsunset: nenhum processo filho
+//! (sem o servidor de som, cai no `pactl -f json`).
 //! A saída tem os mesmos campos e a mesma ordem do bash (`simba-central estado` usa este
 //! binário quando ele existe).
 
@@ -98,12 +99,19 @@ fn tema_claro() -> bool {
     false
 }
 
-/// hyprsunset abaixo de 6000 K = luz noturna ligada
+/// hyprsunset abaixo de 6000 K = luz noturna ligada. Fala direto com o socket dele (o mesmo
+/// que o `hyprctl hyprsunset temperature` usa): manda "temperature", recebe "4500".
 fn luz_noturna() -> bool {
-    saida(&["hyprctl", "hyprsunset", "temperature"])
-        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty()).and_then(|n| n.parse::<u32>().ok()))
-        .map(|t| t < 6000)
-        .unwrap_or(false)
+    use std::io::{Read, Write};
+    let Some(sig) = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE") else { return false };
+    let caminho = crate::runtime_dir().join("hypr").join(sig).join(".hyprsunset.sock");
+    let Ok(mut s) = std::os::unix::net::UnixStream::connect(caminho) else { return false }; // desligado
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let mut r = String::new();
+    if s.write_all(b"temperature").is_err() || s.read_to_string(&mut r).is_err() {
+        return false;
+    }
+    r.trim().parse::<u32>().is_ok_and(|t| t < 6000)
 }
 
 /// Brilho em % do 1º dispositivo de /sys/class/backlight (como `brightnessctl -m | head -1`)
@@ -204,20 +212,21 @@ fn json_cmd(cmd: &[&str]) -> Value {
 pub fn estado() -> Resultado {
     let sis = Connection::system().ok();
     // os dois pactl rodam em paralelo com as consultas ao D-Bus
-    let sinks = std::thread::spawn(|| json_cmd(&["pactl", "-f", "json", "list", "sinks"]));
-    let sources = std::thread::spawn(|| json_cmd(&["pactl", "-f", "json", "list", "sources"]));
-    let info = std::thread::spawn(|| json_cmd(&["pactl", "-f", "json", "info"]));
-    let luz = std::thread::spawn(luz_noturna);
+    // áudio pela libpulse numa thread, em paralelo com as consultas ao D-Bus (sem processos)
+    let som = std::thread::spawn(|| match crate::pulse::ler() {
+        Some(a) => (a.padrao_sink, a.padrao_source, Value::Array(a.sinks), Value::Array(a.sources)),
+        None => {
+            let info = json_cmd(&["pactl", "-f", "json", "info"]);
+            let t = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            (t("default_sink_name"), t("default_source_name"), json_cmd(&["pactl", "-f", "json", "list", "sinks"]), json_cmd(&["pactl", "-f", "json", "list", "sources"]))
+        }
+    });
 
     let (wifi, ssid, conectando) = rede(sis.as_ref());
     let bt = bluetooth(sis.as_ref());
     let perfil = perfil(sis.as_ref());
     let (bat, carregando) = bateria();
-    let info = info.join().unwrap_or(Value::Null);
-    let padrao_sink = info.get("default_sink_name").and_then(Value::as_str).unwrap_or("").to_string();
-    let padrao_source = info.get("default_source_name").and_then(Value::as_str).unwrap_or("").to_string();
-    let sinks = sinks.join().unwrap_or(Value::Null);
-    let sources = sources.join().unwrap_or(Value::Null);
+    let (padrao_sink, padrao_source, sinks, sources) = som.join().unwrap_or_default();
     let (vol, mudo) = volume(&sinks, &padrao_sink);
 
     // mesma ordem de campos do jq do bash (serde_json com preserve_order)
@@ -228,7 +237,7 @@ pub fn estado() -> Resultado {
     m.insert("bluetooth".into(), json!(bt));
     m.insert("naoperturbe".into(), json!(nao_perturbe()));
     m.insert("claro".into(), json!(tema_claro()));
-    m.insert("luznoturna".into(), json!(luz.join().unwrap_or(false)));
+    m.insert("luznoturna".into(), json!(luz_noturna()));
     m.insert("economia".into(), json!(perfil == "power-saver"));
     m.insert("perfil".into(), json!(perfil));
     m.insert("volume".into(), json!(vol));

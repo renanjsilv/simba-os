@@ -4,7 +4,8 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/conta fundo vigiar
+# Vigia nativo (simba-residente): lê o link e o fundo.json e só chama o conta quando há o que fazer
+ExecStart=/usr/lib/simba-residente/simba-residente fundo-vigiar
 Restart=always
 RestartSec=30
 Nice=10

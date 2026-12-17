@@ -9,7 +9,11 @@
 //! Consultas rápidas (no lugar de scripts lentos): `simba-residente sync-status` (barra, ícone
 //! da Conta) e `simba-residente central-estado` (Central de controle).
 
+mod area;
+mod atalhos;
 mod central;
+mod pulse;
+mod fundo;
 mod portal;
 mod remoto;
 mod sync;
@@ -33,6 +37,12 @@ fn main() {
         "portal-wallpaper" => portal::main(),
         "sync-status" => sync::imprimir(), // estado da sincronização (ícone e barra)
         "central-estado" => central::estado(), // simba-central estado (barra › Central)
+        "fundo-vigiar" => fundo::vigiar(),     // papel de parede da Conta (conta-fundo.service)
+        "area-listar" => area::listar(),       // ícones da Área de trabalho (cache do bin/area listar)
+        "osd" => atalhos::osd(),               // simba-osd pelo socket do shell
+        "volume" => atalhos::volume(),         // teclas de volume (simba-audio-output-volume)
+        "brilho" => atalhos::brilho(),         // teclas de brilho (simba-brightness-display)
+        "janela" => atalhos::janela(),         // alternar/trazer janela (simba-agentes --toggle)
         _ => {
             eprintln!("uso: simba-residente sync-tray|remoto-bandeja|portal-wallpaper");
             std::process::exit(2)

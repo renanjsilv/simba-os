@@ -32,7 +32,7 @@ fn txt(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn sim(v: &Value, k: &str) -> bool {
+pub(crate) fn sim(v: &Value, k: &str) -> bool {
     match v.get(k) {
         Some(Value::Bool(b)) => *b,
         Some(Value::Null) | None => false,
@@ -187,7 +187,7 @@ fn status_nativo() -> Option<Value> {
 
 /// Mesmo critério do conta.conectado(): remoto conta-gdrive com token gravado (o rclone grava
 /// o remoto assim que o login começa, antes de o Google autorizar).
-fn conectado_rclone() -> Option<bool> {
+pub(crate) fn conectado_rclone() -> Option<bool> {
     if !std::path::Path::new("/usr/bin/rclone").exists() {
         return Some(false);
     }
@@ -216,6 +216,11 @@ fn conectado_rclone() -> Option<bool> {
     Some(false)
 }
 
+/// flock exclusivo sem esperar; a trava vale enquanto o arquivo estiver aberto.
+pub(crate) fn travar(f: &std::fs::File) -> bool {
+    unsafe { flock(f.as_raw_fd(), LOCK_EX | LOCK_NB) == 0 }
+}
+
 /// A sincronização segura conta.lock (flock) enquanto roda.
 fn trava_ocupada(p: &std::path::Path) -> bool {
     let Ok(f) = std::fs::File::open(p) else { return false };
@@ -227,12 +232,12 @@ fn trava_ocupada(p: &std::path::Path) -> bool {
     false
 }
 
-fn agora_unix() -> i64 {
+pub(crate) fn agora_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 /// "2026-12-18T14:05:00+00:00" (isoformat do Python) → segundos Unix
-fn iso_para_unix(s: &str) -> Option<i64> {
+pub(crate) fn iso_para_unix(s: &str) -> Option<i64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     let (ano, mes, dia) = (n(0, 4)?, n(5, 7)?, n(8, 10)?);
     let (h, mi) = (n(11, 13)?, n(14, 16)?);

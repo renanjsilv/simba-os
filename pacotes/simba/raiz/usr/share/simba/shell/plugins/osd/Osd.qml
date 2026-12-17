@@ -113,6 +113,16 @@ Item {
     text: OsdModel.widestIcon
   }
 
+  // Canal rápido para atalhos (volume, brilho): `simba-residente osd` escreve o JSON numa linha
+  // aqui, sem o cliente `qs ipc` (~36 ms só para iniciar o Qt). O IpcHandler abaixo continua.
+  SocketServer {
+    active: true
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/simba-osd.sock"
+    handler: Socket {
+      parser: SplitParser { onRead: data => root.open(data) }
+    }
+  }
+
   IpcHandler {
     target: "osd"
     function show(payloadJson: string): string {

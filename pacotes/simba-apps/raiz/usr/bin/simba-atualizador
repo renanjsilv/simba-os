@@ -1,0 +1,9 @@
+#!/bin/bash
+# simba-atualizador — janela "Atualizações" do Simba OS (o "Atualizar tudo" sem terminal e sem senha).
+# Código em /usr/share/simba-apps/atualizador. Se o Python/GTK estiver quebrado (justamente o
+# que uma atualização conserta), cai no terminal de sempre.
+APP=/usr/share/simba-apps/atualizador/app.py
+if python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Adw' >/dev/null 2>&1; then
+  exec python3 "$APP" "$@"
+fi
+exec /usr/bin/simba-atualizar aplicar --terminal

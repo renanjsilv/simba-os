@@ -19,6 +19,14 @@ avisar() {
     notify-send -a "Simba" -i preferences-system "$@" 2>/dev/null || true
 }
 
+# dependências de compilação (cli11, qt6-shadertools…) somem na limpeza de órfãos: instala
+# antes, como dependência, para o makepkg (que roda sem sudo) não parar em "Dependências faltando"
+mapfile -t deps < <(runuser -u "$DONO" -- bash -c "cd '$DIR' && makepkg --printsrcinfo" |
+  sed -n 's/^\s*\(make\)\?depends = //p' | sed 's/[<>=].*//' | sort -u)
+faltam=()
+for d in "${deps[@]}"; do pacman -T "$d" >/dev/null || faltam+=("$d"); done
+((${#faltam[@]} == 0)) || SIMBA_UPDATE_PACMAN=1 pacman -S --needed --asdeps --noconfirm "${faltam[@]}"
+
 rel=$(sed -n 's/^pkgrel=//p' "$DIR/PKGBUILD")
 sed -i "s/^pkgrel=.*/pkgrel=$((rel + 1))/" "$DIR/PKGBUILD"
 if ! runuser -u "$DONO" -- bash -c "cd '$DIR' && makepkg -f --noconfirm >makepkg.log 2>&1"; then

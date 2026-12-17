@@ -1,6 +1,6 @@
 notify_update() {
   simba-notification-send -u normal -t 20000 -g  "Update System" "Click to update the system." \
-    --exec simba-launch-floating-terminal-with-presentation simba-update
+    --exec simba-atualizar aplicar
 }
 
 notify_wifi() {

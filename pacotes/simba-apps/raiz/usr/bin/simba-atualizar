@@ -5,7 +5,8 @@
 #   simba-atualizar verificar   JSON {"sistema":n,"aur":n,"loja":n,"craft":n,"firmware":n,"total":n,"quando":epoch}
 #                               (também grava em ~/.cache/simba/atualizacoes.json para a barra)
 #   simba-atualizar estado      o último resultado gravado (sem consultar a internet)
-#   simba-atualizar aplicar     abre o terminal e atualiza tudo, em ordem, mostrando o progresso
+#   simba-atualizar aplicar     abre a janela Atualizações (sem senha; simba-atualizador)
+#   simba-atualizar aplicar --terminal   o jeito antigo: terminal, pedindo a senha
 #   simba-atualizar avisar      verifica e, se houver novidade, mostra uma notificação
 set -uo pipefail
 CACHE="$HOME/.cache/simba/atualizacoes.json"
@@ -37,6 +38,10 @@ verificar() {
 }
 
 aplicar() {
+  # janela própria (simba-atualizador): sem terminal e sem senha. --terminal = o jeito antigo
+  if [[ -z ${1:-} ]]; then
+    exec setsid uwsm-app -- /usr/bin/simba-atualizador
+  fi
   # roda dentro do terminal flutuante, com o gato Simba no topo (no lugar do logo do Simba)
   if [[ ${1:-} != --dentro ]]; then
     source simba-restart-gum 2>/dev/null

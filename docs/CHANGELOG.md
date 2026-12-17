@@ -5,6 +5,14 @@ Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado receb
 
 ## Atualização — 17 de dezembro de 2026
 
+- **Atualizações** tem janela própria: mostra o que vai ser atualizado (sistema, AUR, Loja,
+  Escritório e firmware) e atualiza num clique, **sem pedir senha** a quem administra o
+  computador e está usando ele. Barra de progresso por etapa, download medido de verdade e
+  detalhes para quem quiser ver. Fechar a janela não interrompe a atualização; abrir de novo
+  retoma de onde está. No fim, oferece reiniciar quando o kernel mudou.
+- Internet instável não derruba mais a atualização: os pacotes são baixados antes, com novas
+  tentativas, e só depois instalados. Se o sistema não atualizar, os programas do AUR esperam
+  (evita atualização parcial).
 - A tela de agradecimento e doação do Hyprland não aparece mais depois das atualizações.
 - Arquivos de backup de configurações (`.bak`) não entram mais nos pacotes nem na ISO.
 - A barra se recompila sozinha também quando partes do Qt além da base são atualizadas.

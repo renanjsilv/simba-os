@@ -73,7 +73,7 @@ Pagina {
       Botao {
         visible: !!(pg.s && pg.s.atualizacoes)
         texto: I18n.t("Atualizar tudo"); tipo: "primario"
-        onClicado: Sistema.solto(["simba-atualizar"])
+        onClicado: Sistema.solto(["simba-atualizar", "aplicar"])
       }
     }
   }

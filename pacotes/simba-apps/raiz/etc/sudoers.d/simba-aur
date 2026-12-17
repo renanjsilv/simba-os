@@ -1,0 +1,5 @@
+# Usuário de sistema que compila as atualizações do AUR no "Atualizar tudo" (janela
+# simba-atualizador). Não tem senha nem shell: só o root chega nele (runuser). O yay
+# instala o que compilou com "sudo pacman", sem ninguém para digitar senha.
+simba-aur ALL=(root) NOPASSWD: /usr/bin/pacman
+Defaults:simba-aur !requiretty, !lecture

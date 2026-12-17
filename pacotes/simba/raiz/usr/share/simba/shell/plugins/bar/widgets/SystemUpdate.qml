@@ -17,7 +17,7 @@ BarWidget {
   function clear() { updateAvailable = false }
 
   function runUpdate() {
-    if (root.bar) root.bar.run("simba-launch-floating-terminal-with-presentation simba-update")
+    if (root.bar) root.bar.run("simba-atualizar aplicar")
   }
 
   visible: updateAvailable

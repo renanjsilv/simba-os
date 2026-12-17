@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Updates
+Name[pt_BR]=Atualizações
+GenericName=Software Updates
+GenericName[pt_BR]=Atualizações de software
+Comment=Update the system, apps and firmware in one click
+Comment[pt_BR]=Atualize o sistema, os apps e o firmware num clique
+Exec=simba-atualizador
+Icon=system-software-update
+Terminal=false
+Categories=System;Settings;PackageManager;
+Keywords=update;upgrade;pacman;aur;flatpak;firmware;
+Keywords[pt_BR]=atualizar;atualização;atualizações;sistema;pacotes;firmware;
+StartupNotify=true
+StartupWMClass=com.simba.Atualizador

@@ -3,6 +3,12 @@
 Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado recebe tudo pelo
 **Atualizar tudo**, sem reinstalar.
 
+## Atualização — 17 de dezembro de 2026
+
+- A tela de agradecimento e doação do Hyprland não aparece mais depois das atualizações.
+- Arquivos de backup de configurações (`.bak`) não entram mais nos pacotes nem na ISO.
+- A barra se recompila sozinha também quando partes do Qt além da base são atualizadas.
+
 ## 1.0.1 — 7 de dezembro de 2026
 
 Nova ISO. Quem já tem o Simba OS recebe tudo pelo **Atualizar tudo**, sem reinstalar.

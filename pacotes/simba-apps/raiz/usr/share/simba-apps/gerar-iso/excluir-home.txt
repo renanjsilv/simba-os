@@ -39,12 +39,14 @@
 .npm/_logs
 # Modelo Whisper em inglês do voxtype (o Draco usa o "small", em português)
 .local/share/voxtype/models/ggml-base.en.bin
-# Backups de edições feitas à mão (*.bak-*) nas configurações
-.config/*/*.bak-*
-.config/*/*/*.bak-*
-.config/*/*/*/*.bak-*
-.local/share/*/*.bak-*
-.local/share/*/*/*.bak-*
-.local/bin/*.bak-*
+# Backups de edições feitas à mão (*.bak, *.bak-*, *.bak.<data>) nas configurações
+.config/*.bak*
+.config/*/*.bak*
+.config/*/*/*.bak*
+.config/*/*/*/*.bak*
+.local/share/*.bak*
+.local/share/*/*.bak*
+.local/share/*/*/*.bak*
+.local/bin/*.bak*
 # Temporários do Steam Runtime (umu)
 .local/share/umu/steamrt3/var/tmp-*

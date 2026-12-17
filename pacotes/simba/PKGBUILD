@@ -3,7 +3,7 @@
 # Derivado do Omarchy (MIT, ver /usr/share/licenses/simba/omarchy-MIT.txt).
 pkgname=simba
 pkgver=1.1.9
-pkgrel=66
+pkgrel=67
 pkgdesc="Simba OS: área de trabalho, ferramentas e configurações do sistema"
 arch=('any')
 url="https://github.com/SIMBA_GH_USER/simba-os"
@@ -21,6 +21,7 @@ install=simba.install
 
 package() {
   cp -a "$startdir/raiz/." "$pkgdir/"
+  find "$pkgdir" -name "*.bak*" -delete  # backups locais (ignorados no git) não entram no pacote
   chmod 750 "$pkgdir/etc/sudoers.d"; chmod 440 "$pkgdir"/etc/sudoers.d/*
   # plugins do Neovim para novos usuários, com as pastas .git (o lazy.nvim atualiza por elas)
   install -d "$pkgdir/etc/skel/.local/share/nvim"

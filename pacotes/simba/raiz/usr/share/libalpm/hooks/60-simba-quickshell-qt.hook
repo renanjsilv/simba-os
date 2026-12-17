@@ -2,6 +2,8 @@
 Type = Package
 Operation = Upgrade
 Target = qt6-base
+Target = qt6-declarative
+Target = qt6-wayland
 
 [Action]
 Description = Agendando recompilação do Quickshell próprio contra o Qt novo...

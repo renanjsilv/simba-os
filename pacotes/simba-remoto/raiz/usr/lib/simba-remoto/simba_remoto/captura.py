@@ -22,6 +22,18 @@ LARGURA_MAX = 1280   # 720p: texto legível e bem mais leve em Wi-Fi 2.4GHz
 Gst.init(None)
 
 
+def codificador_va():
+    """Nome do codificador H.264 da placa de vídeo (VA-API), ou None (sem placa/plugin, ou
+    SIMBA_REMOTO_SEM_VA=1). Com ele a tela é convertida, reduzida e codificada na GPU: a CPU
+    só empacota os bytes (antes: videoconvert + x264 por software, ~40% de um i5)."""
+    if os.environ.get("SIMBA_REMOTO_SEM_VA"):
+        return None
+    for nome in ("vah264enc", "vah264lpenc"):
+        if Gst.ElementFactory.find(nome) and Gst.ElementFactory.find("vapostproc"):
+            return nome
+    return None
+
+
 class Cancelado(Exception):
     pass
 
@@ -41,9 +53,14 @@ def reiniciar_portal():
 
 
 class Captura:
-    def __init__(self, ao_quadro):
-        """ao_quadro(bytes_i420, largura, altura) é chamado na thread do GStreamer."""
+    def __init__(self, ao_quadro, ao_h264=None):
+        """ao_quadro(bytes_i420, largura, altura) é chamado na thread do GStreamer.
+        ao_h264(bytes_annexb, chave) idem, com o H.264 já codificado pela GPU (só se houver
+        VA-API; aí ao_quadro só recebe quadros enquanto bruto(True), para clientes VP8)."""
         self.ao_quadro = ao_quadro
+        self.ao_h264 = ao_h264
+        self.va = codificador_va() if ao_h264 else None
+        self.kbps = 4000
         self.pipeline = None
         self.loop = None
         self.thread = None
@@ -144,14 +161,11 @@ class Captura:
             larg -= larg % 2
             alt = int(round(h_px * larg / w_px / 4)) * 4      # I420 sem padding precisa de altura múltipla de 4
             self.largura, self.altura = larg, alt
-            desc = (f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=250 always-copy=true ! "
-                    f"videorate ! video/x-raw,framerate=30/1 ! "
-                    f"videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420,width={larg},height={alt} ! "
-                    f"appsink name=saida emit-signals=true max-buffers=1 drop=true sync=false")
-            self.pipeline = Gst.parse_launch(desc)
-            self.pipeline.get_by_name("saida").connect("new-sample", self._amostra)
-            self.pipeline.set_state(Gst.State.PLAYING)
-            log.info("capturando %sx%s (monitor %s em %s)", larg, alt, self.tamanho, self.posicao)
+            fonte = (f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=250 always-copy=true ! "
+                     f"videorate ! video/x-raw,framerate=30/1 ! ")
+            self._montar(fonte, larg, alt)
+            log.info("capturando %sx%s (monitor %s em %s, %s)", larg, alt, self.tamanho, self.posicao,
+                     self.va or "codificação por software")
         except Exception as e:
             self.erro = e
             self.pronto.set()
@@ -166,6 +180,67 @@ class Captura:
                                Gio.DBusCallFlags.NONE, 2000, None)
         except Exception:
             pass
+
+    def _montar(self, fonte, larg, alt):
+        bruto = (f"videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420,width={larg},height={alt} ! "
+                 "appsink name=saida emit-signals=true max-buffers=1 drop=true sync=false")
+        if self.va:
+            # GPU: converte/reduz (NV12 na memória da placa) e codifica o H.264. O ramo bruto
+            # (I420 pela CPU, para clientes VP8) fica fechado na válvula até alguém precisar;
+            # async=false: com a válvula fechada esse appsink nunca recebe nada e travaria o resto.
+            # VBR: tela parada gasta quase nada; o teto (bitrate) segue a estimativa da rede.
+            fila = "queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
+            desc = (fonte + "tee name=t "
+                    f"t. ! {fila} ! vapostproc ! video/x-raw(memory:VAMemory),format=NV12,width={larg},height={alt} ! "
+                    f"{self.va} name=enc rate-control=vbr bitrate={self.kbps} cpb-size={max(200, self.kbps // 3)} "
+                    f"key-int-max=60 b-frames=0 ref-frames=1 target-usage=7 ! "
+                    f"video/x-h264,profile=constrained-baseline ! h264parse config-interval=-1 ! "
+                    f"video/x-h264,stream-format=byte-stream,alignment=au ! "
+                    f"appsink name=h264 emit-signals=true max-buffers=4 drop=false sync=false "
+                    f"t. ! {fila} ! valve name=valvula drop=true ! " + bruto + " async=false")
+        else:
+            desc = fonte + bruto
+        self.pipeline = Gst.parse_launch(desc)
+        self.pipeline.get_by_name("saida").connect("new-sample", self._amostra)
+        if self.va:
+            self.enc = self.pipeline.get_by_name("enc")
+            self.valvula = self.pipeline.get_by_name("valvula")
+            self.saida_h264 = self.pipeline.get_by_name("h264")
+            self.saida_h264.connect("new-sample", self._amostra_h264)
+        self.pipeline.set_state(Gst.State.PLAYING)
+
+    def _amostra_h264(self, sink):
+        amostra = sink.emit("pull-sample")
+        buf = amostra.get_buffer()
+        ok, info = buf.map(Gst.MapFlags.READ)
+        if ok:
+            try:
+                self.ao_h264(bytes(info.data), not buf.has_flags(Gst.BufferFlags.DELTA_UNIT))
+            finally:
+                buf.unmap(info)
+        return Gst.FlowReturn.OK
+
+    # ---------- controle do codificador da GPU (qualquer thread) ----------
+    def bruto(self, ligado):
+        """Liga/desliga os quadros I420 (clientes VP8) quando a GPU codifica o H.264."""
+        if self.va and getattr(self, "valvula", None):
+            self.valvula.set_property("drop", not ligado)
+
+    def pedir_chave(self):
+        """Próximo quadro H.264 será um quadro-chave (cliente novo, PLI/FIR, perda)."""
+        sink = getattr(self, "saida_h264", None)
+        if sink:
+            ev = GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0)
+            sink.send_event(ev)
+
+    def banda(self, bps):
+        """Teto de banda do H.264 (estimativa REMB do cliente); só muda se variar mais de 25%."""
+        kbps = max(500, min(8000, int(bps) // 1000))
+        enc = getattr(self, "enc", None)
+        if enc and abs(kbps - self.kbps) > self.kbps / 4:
+            self.kbps = kbps
+            enc.set_property("bitrate", kbps)
+            enc.set_property("cpb-size", max(200, kbps // 3))
 
     def _amostra(self, sink):
         amostra = sink.emit("pull-sample")
@@ -204,11 +279,8 @@ class Captura:
     def _teste(self):
         self.posicao, self.tamanho = (0, 0), (1280, 720)
         self.largura, self.altura = 1280, 720
-        self.pipeline = Gst.parse_launch(
-            "videotestsrc is-live=true pattern=smpte ! video/x-raw,format=I420,width=1280,height=720,framerate=30/1 ! "
-            "appsink name=saida emit-signals=true max-buffers=1 drop=true sync=false")
-        self.pipeline.get_by_name("saida").connect("new-sample", self._amostra)
-        self.pipeline.set_state(Gst.State.PLAYING)
+        self._montar("videotestsrc is-live=true pattern=ball ! video/x-raw,width=1280,height=720,framerate=30/1 ! ",
+                     1280, 720)
 
     def parar(self):
         if self.pipeline and not self.loop:

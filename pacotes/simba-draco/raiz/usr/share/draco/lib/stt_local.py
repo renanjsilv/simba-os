@@ -47,6 +47,15 @@ def parakeet_ok():
 def transcribe_parakeet(path):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import stt_server
+    # the server may be loading right now (F10 started it after an idle exit): wait for it
+    # instead of loading a second copy of the model
+    import subprocess
+    import time
+    if not os.path.exists(stt_server.SOCK) and subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", "draco-stt.service"]).returncode == 0:
+        fim = time.monotonic() + 15
+        while not os.path.exists(stt_server.SOCK) and time.monotonic() < fim:
+            time.sleep(0.1)
     r = stt_server.request("arquivo " + os.path.abspath(path), 30.0)
     if r and r.get("ok"):
         return r["texto"]

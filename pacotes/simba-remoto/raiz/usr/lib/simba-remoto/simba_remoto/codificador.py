@@ -111,7 +111,32 @@ def _vpx_encode(self, frame, force_keyframe: bool = False):
     return payloads, timestamp
 
 
+_pack_original = h264.H264Encoder.pack
+
+
+def _pack(self, packet):
+    """H.264 já codificado pela GPU (host.TrackTela): só empacota, e passa a estimativa de
+    banda do cliente (REMB → target_bitrate) para o codificador da captura."""
+    trilha = getattr(packet, "opaque", None)
+    captura = getattr(trilha, "captura", None)
+    if captura is not None:
+        captura.banda(self.target_bitrate)
+    return _pack_original(self, packet)
+
+
 def instalar():
+    from aiortc.rtcrtpsender import RTCRtpSender
+    enviar_chave = RTCRtpSender._send_keyframe
+
+    def _send_keyframe(self):
+        # PLI/FIR: com pacotes prontos o aiortc não tem codificador para pedir o quadro-chave
+        enviar_chave(self)
+        pedir = getattr(self.track, "pedir_chave", None)
+        if pedir:
+            pedir()
+
+    RTCRtpSender._send_keyframe = _send_keyframe
+    h264.H264Encoder.pack = _pack
     h264.H264Encoder._encode_frame = _encode_frame
     h264.MIN_BITRATE = 500_000
     h264.DEFAULT_BITRATE = 4_000_000

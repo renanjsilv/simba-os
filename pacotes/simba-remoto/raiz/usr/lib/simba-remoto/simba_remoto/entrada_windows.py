@@ -19,6 +19,7 @@ VK = {
     "Enter": 0x0D, "Backspace": 0x08, "Tab": 0x09, "Escape": 0x1B, "Delete": 0x2E, "Insert": 0x2D,
     "Home": 0x24, "End": 0x23, "PageUp": 0x21, "PageDown": 0x22,
     "Left": 0x25, "Up": 0x26, "Right": 0x27, "Down": 0x28, "Space": 0x20, "Print": 0x2C, "Menu": 0x5D, "Super": 0x5B,
+    "CapsLock": 0x14, "Pause": 0x13, "NumLock": 0x90, "ScrollLock": 0x91,
     **{f"F{i}": 0x6F + i for i in range(1, 13)},
 }
 ESTENDIDAS = {0x5B, 0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28}
@@ -90,6 +91,13 @@ class Entrada:
         if dx:
             _enviar(_mouse(MOUSEEVENTF_HWHEEL, int(dx) * 120))
 
+    def rolar_fino(self, hx, hy):
+        # o Windows aceita frações do dente (120) direto
+        if hy:
+            _enviar(_mouse(MOUSEEVENTF_WHEEL, int(hy)))
+        if hx:
+            _enviar(_mouse(MOUSEEVENTF_HWHEEL, int(hx)))
+
     def texto(self, s):
         evs = []
         for ch in s:
@@ -127,7 +135,10 @@ class Entrada:
                 self.mover(msg["x"], msg["y"])
             self.botao(msg.get("b", "esq"), msg.get("acao", "clique"))
         elif t == "rolar":
-            self.rolar(msg.get("dx", 0), msg.get("dy", 0))
+            if "hy" in msg or "hx" in msg:
+                self.rolar_fino(msg.get("hx", 0), msg.get("hy", 0))
+            else:
+                self.rolar(msg.get("dx", 0), msg.get("dy", 0))
         elif t == "texto":
             self.texto(str(msg.get("s", ""))[:2000])
         elif t == "tecla":

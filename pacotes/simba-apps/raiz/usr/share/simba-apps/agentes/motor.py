@@ -886,6 +886,16 @@ def _versao_recente_remota(a):
     return ""
 
 
+def _versao_maior(a, b):
+    """True se a versão a é mais nova que b ('2.1.351' > '2.1.348'); sem número, compara texto."""
+    def partes(v):
+        return [int(x) for x in re.findall(r"\d+", v)]
+    pa, pb = partes(a), partes(b)
+    if pa and pb:
+        return pa > pb
+    return a != b
+
+
 def verificar_atualizacao(a, forcar=False, so_cache=False):
     """Verifica se há atualização pendente para o agente a.
 
@@ -919,7 +929,10 @@ def verificar_atualizacao(a, forcar=False, so_cache=False):
 
     v_atual = versao_instalada(a)
     v_nova = _versao_recente_remota(a) or v_atual
-    pendente = bool(v_atual and v_nova and v_atual != v_nova)
+    pendente = bool(v_atual and v_nova and _versao_maior(v_nova, v_atual))
+    if not pendente:
+        # o agente pode se atualizar sozinho (Claude Code) e ficar à frente do registro do mise
+        v_nova = v_atual
 
     if pendente:
         texto = _t("Atualização disponível (%1 → %2)", v_atual, v_nova)

@@ -42,6 +42,10 @@ MIN_PHRASE = 0.8    # s; shorter phrases wait for the next pause (less context, 
 CHECK = 0.2         # s of new audio between looks for a pause while recording
 MAX_WINDOW = 15.0   # s without any pause: cut at the quietest point anyway
 TAIL = 0.25         # s of silence appended to the end (the last word is decoded better)
+# The model holds ~800 MB: after this many minutes without F10 the server exits (draco
+# starts it again on the next F10; that first request is transcribed without it, ~7 s
+# slower). 0 = stay resident.
+IDLE_MIN = float(os.environ.get("DRACO_STT_OCIOSO", "20"))
 
 
 def log(*a):
@@ -337,10 +341,25 @@ def serve():
     srv.bind(SOCK)
     os.chmod(SOCK, 0o600)
     srv.listen(8)
-    state = {"session": None}
+    state = {"session": None, "last": time.monotonic()}
     slock = threading.Lock()
 
+    def idle_watch():
+        while True:
+            time.sleep(30)
+            if state["session"] is None and time.monotonic() - state["last"] > IDLE_MIN * 60:
+                log(f"sem uso há {IDLE_MIN:g} min: liberando a memória do modelo")
+                try:
+                    os.unlink(SOCK)
+                except OSError:
+                    pass
+                os._exit(0)  # exit 0: Restart=on-failure does not bring it back
+
+    if IDLE_MIN > 0:
+        threading.Thread(target=idle_watch, daemon=True).start()
+
     def handle(conn):
+        state["last"] = time.monotonic()
         with conn:
             f = conn.makefile("rwb")
             line = f.readline().decode(errors="replace").strip()

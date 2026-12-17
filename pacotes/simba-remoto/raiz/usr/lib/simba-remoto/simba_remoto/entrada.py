@@ -18,7 +18,14 @@ TECLAS_WTYPE = {
     "Delete": "Delete", "Home": "Home", "End": "End", "PageUp": "Prior", "PageDown": "Next",
     "Up": "Up", "Down": "Down", "Left": "Left", "Right": "Right", "Insert": "Insert",
     "Space": "space", "Print": "Print", "Menu": "Menu", "Super": "Super_L",
+    "CapsLock": "Caps_Lock", "Pause": "Pause", "NumLock": "Num_Lock", "ScrollLock": "Scroll_Lock",
     **{f"F{i}": f"F{i}" for i in range(1, 13)},
+}
+# pontuação do teclado de PC do celular (com Ctrl/Alt vai como tecla, não como texto)
+SIMBOLOS_WTYPE = {
+    "-": "minus", "=": "equal", "[": "bracketleft", "]": "bracketright", "\\": "backslash",
+    ";": "semicolon", "'": "apostrophe", "`": "grave", ",": "comma", ".": "period", "/": "slash",
+    " ": "space", "+": "plus", "*": "asterisk",
 }
 MODS = {"ctrl": "ctrl", "alt": "alt", "shift": "shift", "super": "logo", "altgr": "altgr"}
 
@@ -37,6 +44,7 @@ class Entrada:
         self._fila_teclado = queue.Queue()
         threading.Thread(target=self._laco_teclado, daemon=True, name="teclado").start()
         self._hypr_sock = None
+        self._roda = [0.0, 0.0]              # resto da rolagem fina (alta resolução) até 1 "dente"
         try:
             from evdev import UInput, ecodes as e
             self.e = e
@@ -103,6 +111,26 @@ class Entrada:
             self.ui.write(e.EV_KEY, b, 0)
             self.ui.syn()
 
+    def rolar_fino(self, hx, hy):
+        """Rolagem suave (celular com 2 dedos): unidades de 1/120 de "dente" da roda. Os apps
+        com roda de alta resolução rolam pixel a pixel; os outros recebem o dente inteiro quando
+        a soma passa de 120."""
+        if not self.ui:
+            return
+        e = self.e
+        for i, (v, fino, dente) in enumerate(((hy, e.REL_WHEEL_HI_RES, e.REL_WHEEL),
+                                              (hx, e.REL_HWHEEL_HI_RES, e.REL_HWHEEL))):
+            v = int(v)
+            if not v:
+                continue
+            self.ui.write(e.EV_REL, fino, v)
+            self._roda[i] += v
+            n = int(self._roda[i] / 120)
+            if n:
+                self.ui.write(e.EV_REL, dente, n)
+                self._roda[i] -= n * 120
+        self.ui.syn()
+
     def rolar(self, dx, dy):
         if not self.ui:
             return
@@ -120,7 +148,7 @@ class Entrada:
             self._fila_teclado.put(["wtype", "--", s])
 
     def tecla(self, k, mods=()):
-        nome = TECLAS_WTYPE.get(k, k if len(k) == 1 else None)
+        nome = TECLAS_WTYPE.get(k) or SIMBOLOS_WTYPE.get(k) or (k if len(k) == 1 else None)
         if not nome:
             return
         args = ["wtype"]
@@ -141,7 +169,10 @@ class Entrada:
                 self.mover(msg["x"], msg["y"])
             self.botao(msg.get("b", "esq"), msg.get("acao", "clique"))
         elif t == "rolar":
-            self.rolar(msg.get("dx", 0), msg.get("dy", 0))
+            if "hy" in msg or "hx" in msg:
+                self.rolar_fino(msg.get("hx", 0), msg.get("hy", 0))
+            else:
+                self.rolar(msg.get("dx", 0), msg.get("dy", 0))
         elif t == "texto":
             self.texto(str(msg.get("s", ""))[:2000])
         elif t == "tecla":

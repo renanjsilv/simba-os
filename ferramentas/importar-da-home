@@ -55,7 +55,7 @@ MAPA = [
 SCRIPTS_HOME = ["agentes", "atalho-area", "barra-tarefas", "boas-vindas", "brave-nativo", "configuracoes", "conta",
                 "conta-boas-vindas", "explorador", "gerenciador-tarefas", "simba-atualizar", "simba-central",
                 "simba-limpar", "simba-mostrar-gato", "simba-novidades", "simba-papeis", "simba-saude", "simba-t",
-                "tema-boot", "transcrever", "xdg-desktop-portal-simba-wallpaper"]
+                "tema-boot", "transcrever"]  # xdg-desktop-portal-simba-wallpaper: agora é o simba-residente (Rust)
 SCRIPTS_LOCAL = ["simba-craft-atualizar", "simba-idioma", "simba-loja", "simba-marca", "simba-sistema"]
 MAPA += [(f"{H}/.local/bin/{s}", APPS, f"usr/bin/{s}") for s in SCRIPTS_HOME]
 MAPA += [(f"/usr/local/bin/{s}", APPS, f"usr/bin/{s}") for s in SCRIPTS_LOCAL]

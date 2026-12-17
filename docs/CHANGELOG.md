@@ -17,6 +17,20 @@ Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado receb
 - Arquivos de backup de configurações (`.bak`) não entram mais nos pacotes nem na ISO.
 - A barra se recompila sozinha também quando partes do Qt além da base são atualizadas.
 
+**Simba Remoto 1.12 (celular e Windows)**
+- **Rolar com dois dedos ficou fácil:** a página acompanha os dedos de forma suave, continua
+  andando quando você solta rápido (como no celular) e também rola para os lados. Rolar e dar
+  zoom não se confundem mais.
+- **Teclado de computador completo** no celular: Esc, F1 a F12, PrtSc, Ins, Del, Home, End,
+  PgUp, PgDn, números, letras, pontuação e setas.
+- **Várias teclas ao mesmo tempo:** toque uma vez em Ctrl, Alt, Shift ou Super para a próxima
+  tecla, ou duas vezes para travar. Dá para juntar, como Ctrl+Shift+Esc.
+- **Atalhos prontos:** copiar, colar, desfazer, salvar, procurar, trocar e fechar janelas, Área
+  de trabalho, bloquear, captura de tela, Gerenciador de tarefas e Ctrl+Alt+Del.
+- **Girar a tela:** botão para deixar o celular deitado, em pé ou na rotação automática.
+- Imagem mais leve no computador que está sendo acessado. Quem tem a versão 1.11 no celular
+  recebe o aviso no próprio app.
+
 ## 1.0.1 — 7 de dezembro de 2026
 
 Nova ISO. Quem já tem o Simba OS recebe tudo pelo **Atualizar tudo**, sem reinstalar.

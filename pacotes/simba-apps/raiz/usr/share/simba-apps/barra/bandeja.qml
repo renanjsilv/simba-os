@@ -116,10 +116,23 @@ Item {
 
   // Painel aberto: status completo (arquivos recentes, cota). Fechado: o leve, só para o
   // ícone e o estado (sem varrer as pastas a cada poucos segundos).
+  // Fechado: só o estado do ícone, lido direto dos arquivos pelo simba-residente (~1 ms; o
+  // `conta status --rapido` custava ~0,6 s de CPU a cada 15 s e a cada mudança do estado.json).
+  // O resultado é somado ao último completo, para o painel não abrir vazio.
+  readonly property string leitorNativo: "/usr/lib/simba-residente/simba-residente"
+  property bool consultaNativa: false
   function atualizarSync() {
     if (procSyncStatus.running) return
-    procSyncStatus.command = painelSync.visible ? ["conta", "status"] : ["conta", "status", "--rapido"]
+    consultaNativa = !painelSync.visible && nativoOk
+    procSyncStatus.command = painelSync.visible ? ["conta", "status"]
+                           : (consultaNativa ? [leitorNativo, "sync-status"] : ["conta", "status", "--rapido"])
     procSyncStatus.running = true
+  }
+  property bool nativoOk: false
+  Process {
+    running: true
+    command: ["test", "-x", "/usr/lib/simba-residente/simba-residente"]
+    onExited: function(code) { root.nativoOk = code === 0 }
   }
 
   Process {
@@ -131,7 +144,8 @@ Item {
     onExited: function(code) {
       if (code === 0 && syncCollector.text) {
         try {
-          root.syncData = JSON.parse(syncCollector.text)
+          var novo = JSON.parse(syncCollector.text)
+          root.syncData = root.consultaNativa && root.syncData ? Object.assign({}, root.syncData, novo) : novo
         } catch (e) {}
       }
     }

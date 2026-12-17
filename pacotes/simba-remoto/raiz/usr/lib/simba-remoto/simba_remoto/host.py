@@ -1,5 +1,7 @@
 """Servidor do Simba Remoto: espera conexões (LAN + DHT), pede aprovação e transmite a tela por WebRTC."""
 import asyncio
+import collections
+import fractions
 import hmac
 import json
 import logging
@@ -43,12 +45,56 @@ class TrackTela(VideoStreamTrack):
         self.loop = asyncio.get_running_loop()
         self.novo = asyncio.Event()
         self.ultimo = None
+        # GPU (captura.va): a trilha entrega o H.264 já pronto (av.Packet) em vez de quadros
+        self.captura = None
+        self.aus = collections.deque()
+        self.esperando_chave = True
+        self.ultima_chave = 0.0
+        self.t0 = time.monotonic()
+
+    @property
+    def h264(self):
+        return self.captura is not None
+
+    def usar_h264(self, captura):
+        self.captura = captura
+        self.esperando_chave = True
+        captura.pedir_chave()
+
+    def pedir_chave(self):                  # PLI/FIR do cliente (codificador.instalar)
+        agora = time.monotonic()
+        if self.captura and agora - self.ultima_chave > 0.5:
+            self.ultima_chave = agora
+            self.captura.pedir_chave()
+
+    def au(self, dados, chave):             # thread do GStreamer
+        self.loop.call_soon_threadsafe(self._au, dados, chave)
+
+    def _au(self, dados, chave):
+        if self.esperando_chave and not chave:
+            return                          # sem o quadro-chave o resto não decodifica
+        self.esperando_chave = False
+        self.aus.append(dados)
+        if len(self.aus) > 15:              # rede não está dando conta: recomeça de um quadro-chave
+            self.aus.clear()
+            self.esperando_chave = True
+            self.captura.pedir_chave()
+        self.novo.set()
 
     def quadro(self, dados, w, h):          # thread do GStreamer
         self.ultimo = (dados, w, h)
         self.loop.call_soon_threadsafe(self.novo.set)
 
     async def recv(self):
+        if self.h264:
+            while not self.aus:
+                self.novo.clear()
+                await self.novo.wait()
+            pacote = av.Packet(self.aus.popleft())
+            pacote.pts = int((time.monotonic() - self.t0) * 90000)
+            pacote.time_base = fractions.Fraction(1, 90000)
+            pacote.opaque = self            # codificador.instalar: repassa a banda à captura
+            return pacote
         pts, base = await self.next_timestamp()
         if self.ultimo is None or not self.novo.is_set():
             try:
@@ -67,6 +113,18 @@ class TrackTela(VideoStreamTrack):
         quadro.pts = pts
         quadro.time_base = base
         return quadro
+
+
+def codec_video(sdp: str) -> str:
+    """Codec escolhido na resposta SDP (o 1º do m=video), em minúsculas: "h264", "vp8"…"""
+    pt = None
+    for l in sdp.replace("\r\n", "\n").split("\n"):
+        if l.startswith("m=video"):
+            p = l.split()
+            pt = p[3] if len(p) > 3 else None
+        elif pt and l.startswith(f"a=rtpmap:{pt} "):
+            return l.split(" ", 1)[1].split("/")[0].lower()
+    return ""
 
 
 def consertar_oferta(sdp: str) -> str:
@@ -93,7 +151,17 @@ def consertar_oferta(sdp: str) -> str:
             h264 = [p for p in pts if p in h264_pts]
             outros = [p for p in pts if p not in h264_pts]
             saida.append(" ".join(cab + h264 + outros))
-            i += 1
+            # o aiortc escolhe pela ordem das linhas a=rtpmap (não pela do m=video): sem isto
+            # a resposta saía sempre em VP8. Os rtpmap de H264 vão para as primeiras posições.
+            fim = i + 1
+            while fim < len(linhas) and not linhas[fim].startswith("m="):
+                fim += 1
+            secao = linhas[i + 1:fim]
+            mapas = [x for x in secao if x.startswith("a=rtpmap:")]
+            mapas = ([x for x in mapas if x[9:].split(" ", 1)[0] in h264_pts]
+                     + [x for x in mapas if x[9:].split(" ", 1)[0] not in h264_pts])
+            saida += [mapas.pop(0) if x.startswith("a=rtpmap:") else x for x in secao if x]
+            i = fim
             continue
         if l.startswith("m=audio"):
             fim = i + 1
@@ -188,6 +256,12 @@ class Sessao:
             await pc.close()
             s.evento("erro", texto="Não foi possível compartilhar a tela para um acesso remoto. Tente novamente.")
             return
+
+        log.info("codec de vídeo: %s", codec_video(sdp) or "?")
+        if getattr(captura, "va", None) and codec_video(sdp) == "h264":
+            track.usar_h264(captura)
+            log.info("vídeo H.264 codificado pela GPU (%s)", captura.va)
+        s.atualizar_bruto()
 
         if os.environ.get("SIMBA_REMOTO_TELA_TESTE"):
             self.entrada = _EntradaTeste()       # testes: não mexe no mouse/teclado de verdade
@@ -399,6 +473,17 @@ class Servidor:
         if getattr(self, "lan", None):
             self.lan.fechar()
 
+    def _ao_h264_captura(self, dados, chave):
+        for s in list(self.sessoes.values()):
+            if s.track and s.track.h264 and not s.encerrada:
+                s.track.au(dados, chave)
+
+    def atualizar_bruto(self):
+        """Com a GPU codificando, os quadros I420 só são gerados se alguma sessão usa VP8."""
+        if self.captura and hasattr(self.captura, "bruto"):
+            self.captura.bruto(any(s.track and not s.track.h264 and not s.encerrada
+                                   for s in self.sessoes.values()))
+
     def _ao_quadro_captura(self, dados, w, h):
         self.ultimo_quadro = (dados, w, h)
         for s in list(self.sessoes.values()):
@@ -421,7 +506,10 @@ class Servidor:
                 from .captura_windows import Captura
             else:
                 from .captura import Captura
-            cap = Captura(self._ao_quadro_captura)
+            if sys.platform == "win32":
+                cap = Captura(self._ao_quadro_captura)
+            else:
+                cap = Captura(self._ao_quadro_captura, self._ao_h264_captura)
             await loop.run_in_executor(None, cap.iniciar)
             self.captura = cap
             fut.set_result(cap)
@@ -452,6 +540,7 @@ class Servidor:
             threading.Thread(target=self.upnp.liberar, daemon=True).start()
             self.evento("desconectado")
         else:
+            self.atualizar_bruto()
             conectados = [s for s in self.sessoes.values() if s.conectado]
             nomes = [s.cab.get("nome", "?") for s in conectados]
             self.evento("sessao_encerrada", nome=sessao.cab.get("nome", "?"),

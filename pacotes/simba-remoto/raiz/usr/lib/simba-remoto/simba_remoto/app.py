@@ -592,7 +592,10 @@ class App(Adw.Application):
         from . import inicio
         inicio.padrao()
         try:
-            self.bandeja = subprocess.Popen([sys.executable, "-m", "simba_remoto", "--bandeja"],
+            # simba-remoto-bandeja: versão nativa do simba-apps (~1 MB contra ~30 MB do GTK 3)
+            import shutil
+            nativa = shutil.which("simba-remoto-bandeja")
+            self.bandeja = subprocess.Popen([nativa] if nativa else [sys.executable, "-m", "simba_remoto", "--bandeja"],
                                             stdin=subprocess.DEVNULL)
         except OSError:
             log.exception("bandeja")

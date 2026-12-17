@@ -24,7 +24,7 @@ dnd_on()   {
   [[ -f $f ]] && [[ $(jq -r '.dnd // false' "$f" 2>/dev/null) == true ]]
 }
 tema()     { cat "$HOME/.local/state/simba/current/theme.name" 2>/dev/null; }
-luz_on()   { local t; t=$(hyprctl hyprsunset temperature 2>/dev/null | grep -oE '[0-9]+' | head -1); [[ -n $t ]] && ((t < 6000)); }
+luz_on()   { local t; t=$(hyprctl hyprsunset temperature 2>/dev/null) || return 1; t=$(grep -oE '^[0-9]+' <<<"$t" | head -1); [[ -n $t ]] && ((t < 6000)); }
 # powerprofilesctl é Python+GObject (~0,6 s e, às vezes, aborta ao sair); a propriedade do
 # D-Bus responde em milissegundos.
 perfil()   {
@@ -252,8 +252,11 @@ print(json.dumps(saida, ensure_ascii=False))
 '
 }
 
+# estado: versão nativa (simba-residente, Rust) — mesmo JSON, ~8× mais rápida; o bash acima
+# fica de reserva (sem o binário, ou SIMBA_CENTRAL_BASH=1 para comparar).
+NATIVO=/usr/lib/simba-residente/simba-residente
 case "${1:-}" in
-  estado) estado ;;
+  estado) [[ -x $NATIVO && -z ${SIMBA_CENTRAL_BASH:-} ]] && exec "$NATIVO" central-estado; estado ;;
   saidas-audio) saidas_audio ;;
   saida-audio)
     id=${2:-}

@@ -5,6 +5,21 @@ Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado receb
 
 ## Atualização — 19 de dezembro de 2026
 
+**Simba Remoto 1.13 (celular, Windows e Linux)**
+- **Pedido de acesso com foto e nome de quem está conectando:** o computador mostra a foto da conta
+  (Windows ou Simba OS) ou a escolhida no celular, o nome da pessoa e o aparelho. Dá para aceitar
+  só para ver a tela, sem liberar mouse e teclado, e marcar "Sempre aceitar deste aparelho".
+- **Quem conecta vê o dono:** enquanto espera, aparece "Aguardando *nome* aceitar" com a foto da
+  conta do computador. O código de segurança de 6 dígitos saiu.
+- **Desconectar quem está conectado:** uma janela no canto mostra cada pessoa conectada, há quanto
+  tempo e um botão Desconectar (ou Desconectar todos).
+- **O dono do computador tem prioridade:** ao mexer no mouse, o controle remoto pausa na hora e
+  volta sozinho quando o mouse para. Quem está conectando vê o aviso.
+- **Conexão mais rápida, também de outra rede:** o celular manda o pedido direto para o endereço do
+  computador e para os pontos da rede que o computador vigia. O pedido chega em menos de 1 segundo
+  (antes, 7 a 8 segundos fora de casa).
+- **No celular:** toque na sua foto no topo para escolher nome e foto do seu perfil.
+
 **Simba Remoto 1.12.1 (celular, Windows e Linux)**
 - **Zoom com o celular deitado não deixa mais a tela cinza.** O cálculo da posição da imagem
   falhava quando o vídeo ampliado ainda era mais estreito que a tela deitada.

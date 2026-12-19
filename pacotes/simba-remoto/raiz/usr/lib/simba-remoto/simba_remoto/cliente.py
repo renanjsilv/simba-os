@@ -109,7 +109,7 @@ class ConexaoCliente:
         self.sid = ""
         self.sdp_local = ""
         self.selado = b""
-        self.sas = ""
+        self.aguardando_aceite = False      # v2: conexão aberta, esperando o dono aceitar
         self.nome_remoto = ""
         self.caminho = ""
         self.largura_tela = 0
@@ -141,6 +141,11 @@ class ConexaoCliente:
             @self.canal.on("open")
             def _aberto():
                 log.info("Canal de controle WebRTC aberto")
+                try:                    # nome e foto de quem conecta (aparecem no pedido do PC)
+                    from .perfil import meu_perfil
+                    self.canal.send(json.dumps({"t": "ola", "perfil": meu_perfil()}))
+                except Exception as ex:
+                    log.debug("perfil: %s", ex)
 
             @self.canal.on("message")
             def _msg(m):
@@ -148,10 +153,31 @@ class ConexaoCliente:
                     d = json.loads(m)
                     t = d.get("t")
                     if t == "tela":
+                        self.aguardando_aceite = False
                         self.largura_tela = d.get("w", 0)
                         self.altura_tela = d.get("h", 0)
                         self.nome_remoto = d.get("nome", self.nome_remoto)
-                        self.evento("tela", w=self.largura_tela, h=self.altura_tela, nome=self.nome_remoto)
+                        self.evento("tela", w=self.largura_tela, h=self.altura_tela, nome=self.nome_remoto,
+                                    controle=d.get("controle", True))
+                    elif t == "dono":
+                        from .perfil import ler_foto
+                        self.evento("dono", nome=str(d.get("nome", ""))[:60], pc=str(d.get("pc", ""))[:60],
+                                    foto=ler_foto(d), so=str(d.get("so", "")))
+                    elif t == "recusa":
+                        self._fim_avisado = True
+                        self.evento("recusado", motivo=d.get("motivo") or "A conexão foi recusada no computador remoto.")
+                        asyncio.ensure_future(self.fechar())
+                    elif t == "fim":
+                        self._fim_avisado = True
+                        self.evento("desconectado", texto=d.get("motivo") or "O computador remoto encerrou a conexão.",
+                                    caiu=False, ficha=False)
+                        asyncio.ensure_future(self.fechar())
+                    elif t == "pausado":
+                        self.evento("pausado", v=bool(d.get("v")))
+                    elif t == "aparelho":
+                        from .config import salvar_aparelho_remoto
+                        if d.get("id") and d.get("k"):
+                            salvar_aparelho_remoto(self.codigo, str(d["id"]), str(d["k"]))
                     elif t == "ficha":
                         fid = d.get("id")
                         k = d.get("k")
@@ -183,7 +209,7 @@ class ConexaoCliente:
                 if st == "connected":
                     self.caminho = _par_escolhido(self.pc)
                     self.evento("conectado", nome=self.nome_remoto or self.codigo,
-                                caminho=self.caminho, sas=self.sas)
+                                caminho=self.caminho, aguardando=self.aguardando_aceite)
                 elif st in ("failed", "closed"):
                     if not self.encerrado:
                         self._avisar_fim("A conexão com o computador remoto caiu." if st == "failed"
@@ -227,7 +253,22 @@ class ConexaoCliente:
             "sid": self.sid,
             "ts": int(time.time()),
             "nome": self.meu_nome,
+            "v2": 1,                  # aceite dentro da conexão (com nome e foto); PCs antigos ignoram
         }
+        try:
+            from .perfil import sistema, nome_aparelho, nome_pessoa
+            cab.update({"so": sistema(), "ap": nome_aparelho()})
+            cab["nome"] = nome_pessoa() or self.meu_nome
+        except Exception:
+            pass
+        try:                          # "sempre aceitar deste aparelho": entra sem aceite
+            from .config import obter_aparelho_remoto
+            ap = obter_aparelho_remoto(self.codigo)
+            if ap and not self.ficha:
+                cab["aparelho_id"] = ap["id"]
+                cab["prova_aparelho"] = prova_senha(bytes.fromhex(ap["k"]), self.sid, self.sdp_local)
+        except Exception:
+            pass
         if self.preparo:
             import base64
             nos = self.preparo.canal.nos_compactos(self.preparo.canal.deles[0])
@@ -366,14 +407,16 @@ class ConexaoCliente:
                 return
 
             self.nome_remoto = cab.get("nome", self.nome_remoto)
-            self.sas = codigo_verificacao(self.sdp_local, sdp_resposta)
-            self.evento("conectando", texto="Iniciando transmissão segura…",
-                        sas=self.sas, nome=self.nome_remoto)
+            self.aguardando_aceite = bool(cab.get("aguardar"))
+            if self.aguardando_aceite:
+                self.evento("aguardando_aceite", nome=self.nome_remoto, senha=bool(cab.get("senha")))
+            else:
+                self.evento("conectando", texto="Iniciando transmissão segura…", nome=self.nome_remoto)
 
             await self.pc.setRemoteDescription(RTCSessionDescription(sdp_resposta, "answer"))
             # Limpa sinalização para economizar recursos
             self._limpar_sinal()
-            for _ in range(225):              # 45 s para o ICE achar um caminho
+            for _ in range(225 if not self.aguardando_aceite else 400):  # ICE (+ tempo do aceite)
                 if self.encerrado or (self.pc and self.pc.connectionState in ("connected", "failed", "closed")):
                     break
                 await asyncio.sleep(0.2)

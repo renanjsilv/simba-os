@@ -10,6 +10,7 @@ import queue
 import socket
 import subprocess
 import threading
+import time
 
 log = logging.getLogger("simba-remoto.entrada")
 
@@ -44,6 +45,9 @@ class Entrada:
         self._fila_teclado = queue.Queue()
         threading.Thread(target=self._laco_teclado, daemon=True, name="teclado").start()
         self._hypr_sock = None
+        self._posto = None                   # último lugar onde o remoto pôs o cursor
+        self._posto_em = 0.0
+        self._vigia = None
         self._roda = [0.0, 0.0]              # resto da rolagem fina (alta resolução) até 1 "dente"
         try:
             from evdev import UInput, ecodes as e
@@ -55,7 +59,55 @@ class Entrada:
         except Exception as ex:
             log.warning("uinput indisponível (%s): cliques desativados", ex)
 
+    # ------------------------------------------------ dono mexendo no mouse (igual ao AnyDesk)
+    def vigiar_local(self, ao_mudar, folga=1.0):
+        """Se o cursor sair de onde o controle remoto o deixou, foi o dono do computador: pausa o
+        remoto e libera de novo `folga` segundos depois que ele parar. ao_mudar(bool) numa thread."""
+        if self._vigia:
+            return
+        self._vigia_ativa = True
+
+        def laco():
+            pausado = False
+            ultimo_local = 0.0
+            anterior = None
+            while self._vigia_ativa:
+                time.sleep(0.08)
+                pos = self._cursor()
+                if pos is None:
+                    continue
+                agora = time.monotonic()
+                mexeu = anterior is not None and (abs(pos[0] - anterior[0]) + abs(pos[1] - anterior[1])) > 2
+                anterior = pos
+                # mexeu e não foi o remoto (o remoto acabou de pôr o cursor exatamente ali)
+                if mexeu and not (self._posto and abs(pos[0] - self._posto[0]) <= 2
+                                  and abs(pos[1] - self._posto[1]) <= 2 and agora - self._posto_em < 0.5):
+                    ultimo_local = agora
+                    if not pausado:
+                        pausado = True
+                        ao_mudar(True)
+                elif pausado and agora - ultimo_local > folga:
+                    pausado = False
+                    ao_mudar(False)
+        self._vigia = threading.Thread(target=laco, daemon=True, name="mouse-local")
+        self._vigia.start()
+
+    def _cursor(self):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(0.5)
+            s.connect(_socket_hypr())
+            s.sendall(b"j/cursorpos")
+            r = s.recv(256)
+            s.close()
+            import json
+            d = json.loads(r)
+            return int(d["x"]), int(d["y"])
+        except (OSError, ValueError, KeyError):
+            return None
+
     def fechar(self):
+        self._vigia_ativa = False
         self._fila_teclado.put(None)
         if self.ui:
             self.ui.close()
@@ -95,6 +147,8 @@ class Entrada:
         ny = min(max(float(ny), 0.0), 1.0)
         x = round(self.x0 + nx * (self.w - 1))
         y = round(self.y0 + ny * (self.h - 1))
+        self._posto = (x, y)
+        self._posto_em = time.monotonic()
         self._hypr(f"eval hl.dispatch(hl.dsp.cursor.move({{x={x},y={y}}}))")
 
     def botao(self, qual, acao):

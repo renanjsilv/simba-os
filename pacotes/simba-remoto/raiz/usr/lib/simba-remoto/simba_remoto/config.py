@@ -112,3 +112,16 @@ def remover_senha_remota(codigo):
         del senhas[c]
         cfg["senhas_salvas"] = senhas
         salvar_config(cfg)
+
+
+def salvar_aparelho_remoto(codigo, aid, chave_hex):
+    """Chave de "sempre aceitar deste aparelho" que o PC `codigo` mandou depois do aceite."""
+    cfg = carregar_config()
+    c = "".join(x for x in codigo if x.isdigit())
+    cfg.setdefault("aparelhos_remotos", {})[c] = {"id": aid, "k": chave_hex}
+    salvar_config(cfg)
+
+
+def obter_aparelho_remoto(codigo):
+    c = "".join(x for x in codigo if x.isdigit())
+    return carregar_config().get("aparelhos_remotos", {}).get(c)

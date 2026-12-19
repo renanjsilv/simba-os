@@ -80,13 +80,6 @@ class JanelaVisualizador(Adw.Window):
         tit_box.append(self.lbl_subtitulo)
         self.barra.set_title_widget(tit_box)
 
-        # Selo de verificação SAS
-        self.pill_sas = Gtk.Box(spacing=4, css_classes=["pill", "card"], margin_start=6, margin_end=6,
-                                visible=False)
-        self.pill_sas.append(Gtk.Image(icon_name="security-high-symbolic", pixel_size=14))
-        self.lbl_sas = Gtk.Label(label="", css_classes=["caption"])
-        self.pill_sas.append(self.lbl_sas)
-        self.barra.pack_start(self.pill_sas)
 
         # Menu de teclas especiais
         menu_teclas = Gio.Menu()
@@ -115,6 +108,10 @@ class JanelaVisualizador(Adw.Window):
         self.barra.pack_end(btn_desc)
 
         vbox.append(self.barra)
+        # o dono do computador mexeu no mouse: o controle daqui pausa até ele parar
+        self.aviso_pausa = Adw.Banner(title="O dono do computador está usando o mouse. "
+                                            "Seu controle volta quando ele parar.", revealed=False)
+        vbox.append(self.aviso_pausa)
 
         # Pilha de telas (Carregando / Senha / Remoto / Erro)
         self.pilha = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
@@ -123,10 +120,18 @@ class JanelaVisualizador(Adw.Window):
         self.pag_carregando = Adw.StatusPage(title="Conectando…",
                                              description="Procurando o computador remoto na rede…")
         caixa_carregando = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, halign=Gtk.Align.CENTER)
+        # foto e nome do dono do computador enquanto ele decide (v2)
+        self.avatar_dono = Adw.Avatar(size=112, show_initials=True, text="", visible=False,
+                                      halign=Gtk.Align.CENTER)
+        caixa_carregando.append(self.avatar_dono)
+        self.btn_usar_senha = Gtk.Button(label="Entrar com a senha de acesso", css_classes=["pill"],
+                                         halign=Gtk.Align.CENTER, visible=False)
+        self.btn_usar_senha.connect("clicked", lambda *_: self._mostrar_senha())
         self.spinner = Gtk.Spinner(spinning=True, width_request=36, height_request=36)
         caixa_carregando.append(self.spinner)
         btn_cancelar = Gtk.Button(label="Cancelar", css_classes=["pill"], halign=Gtk.Align.CENTER)
         btn_cancelar.connect("clicked", lambda *_: self.close())
+        caixa_carregando.append(self.btn_usar_senha)
         caixa_carregando.append(btn_cancelar)
         self.pag_carregando.set_child(caixa_carregando)
         self.pilha.add_named(self.pag_carregando, "carregando")
@@ -243,7 +248,12 @@ class JanelaVisualizador(Adw.Window):
         pronto.wait()
         self._conectar()
 
-    def _conectar(self, ficha=None):
+    def _mostrar_senha(self):
+        self.lbl_erro_senha.set_visible(False)
+        self.pilha.set_visible_child_name("senha")
+        self.entrada_senha.grab_focus()
+
+    def _conectar(self, ficha=None, chave=None):
         senha_salva = obter_senha_remota(self.codigo)
         self._conectado = False
         self.largura_frame = self.altura_frame = 0
@@ -270,7 +280,9 @@ class JanelaVisualizador(Adw.Window):
             c = ConexaoCliente(codigo=self.codigo, meu_nome=self.meu_nome, ficha=ficha,
                                on_evento=evento, on_quadro=self.conversor.novo_quadro, loop=self.loop,
                                preparo=preparo, ip_vizinho=ip)
-            if senha_salva:
+            if chave:
+                c.chave_senha = chave
+            elif senha_salva:
                 try:
                     c.chave_senha = bytes.fromhex(senha_salva)
                 except ValueError:
@@ -349,23 +361,34 @@ class JanelaVisualizador(Adw.Window):
         elif tipo == "conectando":
             self.lbl_subtitulo.set_label("Conectando…")
             self.pag_carregando.set_description(d.get("texto", "Iniciando transmissão segura…"))
-            if d.get("sas"):
-                self.lbl_sas.set_label(f"Verificação: {d['sas']}")
-                self.pill_sas.set_visible(True)
             if d.get("nome"):
                 self.lbl_titulo.set_label(d["nome"])
+        elif tipo == "aguardando_aceite":
+            self.lbl_subtitulo.set_label("Aguardando aceite…")
+            self._aguardando = True
+            self.btn_usar_senha.set_visible(bool(d.get("senha")))
+            self._texto_aguardando()
+        elif tipo == "dono":
+            self._dono = d
+            self.avatar_dono.set_text(d.get("nome") or d.get("pc") or "")
+            if d.get("foto"):
+                try:
+                    self.avatar_dono.set_custom_image(Gdk.Texture.new_from_bytes(GLib.Bytes.new(d["foto"])))
+                except GLib.Error:
+                    pass
+            self.avatar_dono.set_visible(True)
+            if getattr(self, "_aguardando", False):
+                self._texto_aguardando()
+        elif tipo == "pausado":
+            self.aviso_pausa.set_revealed(bool(d.get("v")))
         elif tipo == "conectado":
             self._conectado = True
             self._reconexoes = 0
             nome = d.get("nome") or formatar_codigo(self.codigo)
             self.lbl_titulo.set_label(nome)
-            self.lbl_subtitulo.set_label("Conectado • Criptografia de ponta a ponta")
-            if d.get("sas"):
-                self.lbl_sas.set_label(f"Verificação: {d['sas']}")
-                self.pill_sas.set_visible(True)
-            salvar_recente(self.codigo, nome)
-            self.pilha.set_visible_child_name("remoto")
-            self.picture.grab_focus()
+            if d.get("aguardando"):
+                return False              # conexão aberta, mas a tela só vem depois do aceite
+            self._mostrar_remoto(nome)
         elif tipo == "recusado":
             self.pag_erro.set_title("Conexão recusada")
             self._conectado = False
@@ -385,18 +408,45 @@ class JanelaVisualizador(Adw.Window):
             self.pag_erro.set_description(d.get("texto", "A conexão foi finalizada."))
             self.pilha.set_visible_child_name("erro")
         elif tipo == "tela":
+            self._aguardando = False
+            self._so_ver = not d.get("controle", True)
             if d.get("nome"):
                 self.lbl_titulo.set_label(d["nome"])
                 salvar_recente(self.codigo, d["nome"])
+            if self._conectado:
+                self._mostrar_remoto(d.get("nome") or self.lbl_titulo.get_label())
         return False
+
+    def _texto_aguardando(self):
+        dono = getattr(self, "_dono", None) or {}
+        quem = dono.get("nome") or "o dono do computador"
+        self.pag_carregando.set_title(f"Aguardando {quem} aceitar")
+        pc = dono.get("pc")
+        self.pag_carregando.set_description((f"No computador {pc}. " if pc else "") +
+                                            "A pessoa vê seu nome e sua foto e clica em Aceitar.")
+
+    def _mostrar_remoto(self, nome):
+        self.lbl_subtitulo.set_label("Só visualização • Criptografia de ponta a ponta"
+                                     if getattr(self, "_so_ver", False)
+                                     else "Conectado • Criptografia de ponta a ponta")
+        salvar_recente(self.codigo, nome)
+        self.pilha.set_visible_child_name("remoto")
+        self.picture.grab_focus()
 
     def _enviar_senha(self):
         senha = self.entrada_senha.get_text()
         if not senha or not self.cliente:
             return
+        from .sinal import chave_senha
+        chave = chave_senha(senha, self.codigo)
         if self.chk_salvar_senha.get_active():
-            from .sinal import chave_senha
-            salvar_senha_remota(self.codigo, chave_senha(senha, self.codigo).hex())
+            salvar_senha_remota(self.codigo, chave.hex())
+        if self.cliente.aguardando_aceite:
+            # a conexão já está aberta esperando o aceite: refaz o pedido com a senha
+            self._encerrar_cliente()
+            self._conectar(chave=chave)
+            self.pag_carregando.set_description("Acessando com senha…")
+            return
         self.pilha.set_visible_child_name("carregando")
         self.pag_carregando.set_description("Acessando com senha…")
         asyncio.run_coroutine_threadsafe(self.cliente.entrar_com_senha(senha), self.loop)

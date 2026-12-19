@@ -60,6 +60,9 @@ class JanelaVisualizadorTk(tk.Toplevel):
         self._tam_orig = (0, 0)
         self._ultimo_mov = 0.0
         self._nome_remoto = _fmt(self.codigo)
+        self._dono = None                   # {nome, pc, foto, so} de quem é o computador
+        self._aguardando = False
+        self._so_ver = False
         self.conversor = ConversorQuadros(self._quadro_convertido)
 
         self._montar()
@@ -86,8 +89,6 @@ class JanelaVisualizadorTk(tk.Toplevel):
         self.lbl_nome.pack(anchor="w")
         self.lbl_estado = tk.Label(txt, text="Conectando…", bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(8))
         self.lbl_estado.pack(anchor="w")
-        self.lbl_sas = tk.Label(self.barra, text="", bg=E.CAMPO, fg=E.TEXTO, font=E.fonte(9, "bold"),
-                                padx=E.px(10), pady=E.px(3))
 
         dir_ = tk.Frame(self.barra, bg=E.CARTAO)
         dir_.pack(side="right", padx=E.px(10))
@@ -107,6 +108,9 @@ class JanelaVisualizadorTk(tk.Toplevel):
                              ("Print Screen", "Print", [])):
             self.menu.add_command(label=rot, command=lambda k=k, m=mods: self._enviar_tecla(k, m))
 
+        self.aviso_pausa = tk.Label(self, text="Controle pausado: o dono do computador está usando o mouse. "
+                                               "Volta sozinho quando ele parar.",
+                                    bg="#5A4A1E", fg="#F2E3B8", font=E.fonte(9), pady=E.px(5))
         self.corpo = tk.Frame(self, bg=E.FUNDO)
         self.corpo.pack(fill="both", expand=True)
 
@@ -114,6 +118,7 @@ class JanelaVisualizadorTk(tk.Toplevel):
         self.painel = tk.Frame(self.corpo, bg=E.FUNDO)
         caixa = E.Cartao(self.painel, padding=28)
         caixa.place(relx=0.5, rely=0.45, anchor="center")
+        self.caixa_foto = tk.Frame(caixa, bg=E.CARTAO)
         self.spinner = E.Carregando(caixa)
         self.spinner.pack(pady=(0, E.px(14)))
         self.lbl_titulo = tk.Label(caixa, text="Conectando…", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(14, "bold"))
@@ -121,11 +126,10 @@ class JanelaVisualizadorTk(tk.Toplevel):
         self.lbl_desc = tk.Label(caixa, text="", bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9),
                                  wraplength=E.px(380), justify="center")
         self.lbl_desc.pack(pady=(E.px(6), 0))
-        self.lbl_sas_grande = tk.Label(caixa, text="", bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(22, "bold"))
 
         self.caixa_senha = tk.Frame(caixa, bg=E.CARTAO)
         tk.Frame(self.caixa_senha, bg=E.BORDA, height=1).pack(fill="x", pady=(E.px(16), E.px(14)))
-        tk.Label(self.caixa_senha, text="Ou entre com a senha de acesso deste computador",
+        tk.Label(self.caixa_senha, text="Ou entre direto com a senha de acesso deste computador",
                  bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(9, "bold")).pack(anchor="w")
         linha = tk.Frame(self.caixa_senha, bg=E.CARTAO)
         linha.pack(fill="x", pady=(E.px(8), 0))
@@ -165,20 +169,19 @@ class JanelaVisualizadorTk(tk.Toplevel):
                                         font=E.fonte(11))
         self.bind("<F11>", lambda e: self._alternar_tela_cheia())
 
-    def _painel(self, titulo, desc="", ocupado=True, senha=False, erro=False, sas=None):
+    def _painel(self, titulo, desc="", ocupado=True, senha=False, erro=False, foto=False):
         self.lbl_titulo.config(text=titulo)
         self.lbl_desc.config(text=desc)
-        if ocupado:
+        if foto and self._dono:
+            self.caixa_foto.pack(pady=(0, E.px(14)), before=self.lbl_titulo)
+        else:
+            self.caixa_foto.pack_forget()
+        if ocupado and not (foto and self._dono):
             self.spinner.pack(pady=(0, E.px(14)), before=self.lbl_titulo)
             self.spinner.iniciar()
         else:
             self.spinner.parar()
             self.spinner.pack_forget()
-        if sas:
-            self.lbl_sas_grande.config(text=sas)
-            self.lbl_sas_grande.pack(pady=(E.px(10), 0), after=self.lbl_desc)
-        else:
-            self.lbl_sas_grande.pack_forget()
         if senha:
             self.caixa_senha.pack(fill="x", before=self.botoes_painel)
         else:
@@ -240,13 +243,16 @@ class JanelaVisualizadorTk(tk.Toplevel):
         threading.Thread(target=rodar, daemon=True, name="cliente-remoto").start()
         pronto.wait()
 
-    def _conectar(self, ficha=None):
+    def _conectar(self, ficha=None, chave=None):
         from .cliente import ConexaoCliente
         from .config import obter_senha_remota
         senha_salva = obter_senha_remota(self.codigo)
         self._conectado = False
         self._tem_imagem = False
-        if ficha:
+        self._aguardando = False
+        if chave:
+            self._painel("Acessando com senha…", "")
+        elif ficha:
             self._painel("Reconectando…", "A conexão caiu; retomando automaticamente.")
         else:
             self._painel("Procurando o computador…",
@@ -268,7 +274,9 @@ class JanelaVisualizadorTk(tk.Toplevel):
             c = ConexaoCliente(codigo=self.codigo, meu_nome=self.meu_nome, ficha=ficha,
                                on_evento=evento, on_quadro=self.conversor.novo_quadro, loop=self.loop,
                                preparo=preparo, ip_vizinho=ip)
-            if senha_salva:
+            if chave:
+                c.chave_senha = chave
+            elif senha_salva:
                 try:
                     c.chave_senha = bytes.fromhex(senha_salva)
                 except ValueError:
@@ -310,10 +318,16 @@ class JanelaVisualizadorTk(tk.Toplevel):
         if not s or not self.cliente:
             return
         from .sinal import chave_senha
+        chave = chave_senha(s, self.codigo)
         if self.var_salvar.get():
             from .config import salvar_senha_remota
-            salvar_senha_remota(self.codigo, chave_senha(s, self.codigo).hex())
+            salvar_senha_remota(self.codigo, chave.hex())
         self.campo_senha.limpar()
+        if self.cliente.aguardando_aceite:
+            # a conexão já está aberta esperando o aceite: refaz o pedido com a senha
+            self._encerrar_cliente()
+            self._conectar(chave=chave)
+            return
         self._painel("Conferindo a senha…", "")
         asyncio.run_coroutine_threadsafe(self.cliente.entrar_com_senha(s), self.loop)
 
@@ -401,27 +415,43 @@ class JanelaVisualizadorTk(tk.Toplevel):
             if d.get("nome"):
                 self._nome_remoto = d["nome"]
                 self.lbl_nome.config(text=d["nome"])
-            self._painel("Conectando…", "Iniciando transmissão segura. "
-                                        "Confirme se o código abaixo é igual ao exibido no computador.",
-                         sas=d.get("sas"))
+            self._painel("Conectando…", "Iniciando transmissão segura.")
+        elif tipo == "aguardando_aceite":
+            self._aguardando = True
+            self._senha_ok = bool(d.get("senha"))
+            self._texto_aguardando()
+        elif tipo == "dono":
+            self._dono = d
+            for w in self.caixa_foto.winfo_children():
+                w.destroy()
+            from .telas_tk import foto_redonda
+            foto_redonda(self.caixa_foto, d.get("nome") or d.get("pc"), d.get("foto"), 88, E.CARTAO).pack()
+            if self._aguardando:
+                self._texto_aguardando()
+        elif tipo == "pausado":
+            if d.get("v") and self._conectado:
+                self.aviso_pausa.pack(fill="x", side="top", before=self.corpo)
+            else:
+                self.aviso_pausa.pack_forget()
         elif tipo == "conectado":
             from .config import salvar_recente
             self._conectado = True
             self._reconexoes = 0
-            self.ponto.cor(E.OK)
-            self.lbl_estado.config(text="Conectado • Criptografia de ponta a ponta")
-            if d.get("sas"):
-                self.lbl_sas.config(text=f"Verificação  {d['sas']}")
-                self.lbl_sas.pack(side="left", padx=E.px(6))
             salvar_recente(self.codigo, d.get("nome") or self._nome_remoto)
-            self._mostrar_tela()
+            if d.get("aguardando") or self._aguardando:
+                return                      # conexão aberta, mas a tela só vem depois do aceite
+            self._mostrar_conectado()
         elif tipo == "tela":
+            self._aguardando = False
+            self._so_ver = not d.get("controle", True)
             if d.get("nome"):
                 from .config import salvar_recente
                 self._nome_remoto = d["nome"]
                 self.lbl_nome.config(text=d["nome"])
                 self.title(f"{d['nome']} — Simba Remoto")
                 salvar_recente(self.codigo, d["nome"])
+            if self._conectado:
+                self._mostrar_conectado()
         elif tipo == "recusado":
             self._fim("Conexão recusada", d.get("motivo") or "O outro computador recusou o pedido.", "Recusado")
         elif tipo == "erro":
@@ -438,12 +468,26 @@ class JanelaVisualizadorTk(tk.Toplevel):
                 return
             self._fim("Conexão encerrada", d.get("texto", ""), "Desconectado")
 
+    def _texto_aguardando(self):
+        self.lbl_estado.config(text="Aguardando aceite…")
+        dono = (self._dono or {}).get("nome") or (self._dono or {}).get("pc") or "o dono do computador"
+        self._painel(f"Aguardando {dono} aceitar",
+                     "O pedido apareceu na tela do outro computador.", foto=True,
+                     senha=getattr(self, "_senha_ok", False))
+
+    def _mostrar_conectado(self):
+        self.ponto.cor(E.OK)
+        self.lbl_estado.config(text="Só visualização • Criptografado" if self._so_ver
+                               else "Conectado • Criptografia de ponta a ponta")
+        self._mostrar_tela()
+
     def _fim(self, titulo, texto, estado):
         self._conectado = False
         self._tam_orig = (0, 0)
         self.ponto.cor(E.PERIGO if estado != "Desconectado" else E.APAGADO)
         self.lbl_estado.config(text=estado)
-        self.lbl_sas.pack_forget()
+        self.aviso_pausa.pack_forget()
+        self._aguardando = False
         if self._tela_cheia:
             self._alternar_tela_cheia()
         self._painel(titulo, texto, ocupado=False, erro=True)
@@ -461,7 +505,7 @@ class JanelaVisualizadorTk(tk.Toplevel):
                 self._mostrar_barra()
             elif self.barra.winfo_ismapped() and e.y > E.px(60):
                 self._esconder_barra()
-        if not (self.cliente and self._conectado):
+        if not (self.cliente and self._conectado) or self._so_ver:
             return
         agora = time.monotonic()
         if agora - self._ultimo_mov < 0.012:
@@ -473,7 +517,7 @@ class JanelaVisualizadorTk(tk.Toplevel):
 
     def _botao(self, e, qual, acao):
         self.canvas.focus_set()
-        if not (self.cliente and self._conectado):
+        if not (self.cliente and self._conectado) or self._so_ver:
             return
         nx, ny = self._norm(e.x, e.y)
         self.cliente.botao(qual, acao, nx, ny)
@@ -483,19 +527,19 @@ class JanelaVisualizadorTk(tk.Toplevel):
         self._rolar(passos if horizontal else 0, 0 if horizontal else passos)
 
     def _rolar(self, dx, dy):
-        if self.cliente and self._conectado:
+        if self.cliente and self._conectado and not self._so_ver:
             self.cliente.rolar(dx, dy)
 
     def _enviar_tecla(self, k, mods):
-        if self.cliente and self._conectado:
+        if self.cliente and self._conectado and not self._so_ver:
             self.cliente.tecla(k, mods=mods)
         self.canvas.focus_set()
 
     def _tecla(self, e):
-        if not (self.cliente and self._conectado):
-            return "break"
         if e.keysym == "F11":
             self._alternar_tela_cheia()
+            return "break"
+        if not (self.cliente and self._conectado) or self._so_ver:
             return "break"
         if e.keysym in SO_MODIFICADORES:
             return "break"

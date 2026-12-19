@@ -20,7 +20,7 @@ from .sinal import formatar_codigo  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
-VERSAO = "1.12.1"
+VERSAO = "1.13.0"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 # Mesmas cores do app do celular
@@ -41,7 +41,6 @@ headerbar { box-shadow: none; }
 .entrada-codigo { font-size: 28px; letter-spacing: 3px; font-feature-settings: "tnum";
                   background: rgba(0,0,0,0.26); border-radius: 12px; min-height: 60px; }
 .codigo { font-size: 34px; font-weight: 800; letter-spacing: 3px; font-feature-settings: "tnum"; }
-.verificacao { font-size: 30px; font-weight: 800; letter-spacing: 3px; }
 .botao-grande { padding: 12px; font-size: 15px; border-radius: 12px; }
 .ponto { min-width: 8px; min-height: 8px; border-radius: 99px; background: #2EC27E; }
 .ponto.espera { background: #E0A060; }
@@ -78,6 +77,7 @@ class Janela(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append("Nome deste computador", "app.nome")
         menu.append("Gerar novo endereço", "app.novo-codigo")
+        menu.append("Esquecer aparelhos confiáveis", "app.esquecer-aparelhos")
         menu.append("Sobre o Simba Remoto", "app.sobre")
         barra.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
@@ -359,63 +359,63 @@ class Janela(Adw.ApplicationWindow):
         return True
 
     # chamado na thread do asyncio
-    async def _aprovar(self, nome, sas):
+    async def _aprovar(self, info):
         fut = self.loop.create_future()
+        loop = self.loop
 
-        def responder(ok):
-            self.loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(ok))
-        GLib.idle_add(self._dialogo_pedido, nome, sas, responder)
+        def responder(r):
+            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(r))
+        GLib.idle_add(self._dialogo_pedido, info, responder)
         try:
-            return await asyncio.wait_for(fut, 60)
+            return await asyncio.wait_for(fut, 62)
         except asyncio.TimeoutError:
-            GLib.idle_add(self._fechar_dialogo)
+            GLib.idle_add(self._fechar_dialogo, info.get("sid"))
             return False
         except asyncio.CancelledError:
-            GLib.idle_add(self._fechar_dialogo)
+            GLib.idle_add(self._fechar_dialogo, info.get("sid"))
             raise
 
     def _evento(self, tipo, dados):
         GLib.idle_add(self._tratar_evento, tipo, dados)
 
     # ------------------------------------------------------------- interface
-    def _dialogo_pedido(self, nome, sas, responder):
-        self.present()
-        _notificar("Pedido de acesso remoto", f"{nome} quer acessar este computador. Código de segurança: {sas}")
-        d = Adw.AlertDialog(heading=f"{nome} quer acessar este computador",
-                            body="Só aceite se foi você ou alguém de confiança. "
-                                 "Confirme se o código abaixo é igual ao exibido no outro aparelho.")
-        lbl = Gtk.Label(label=sas, css_classes=["verificacao"])
-        d.set_extra_child(lbl)
-        d.add_response("recusar", "Recusar")
-        d.add_response("aceitar", "Aceitar")
-        d.set_response_appearance("aceitar", Adw.ResponseAppearance.SUGGESTED)
-        d.set_response_appearance("recusar", Adw.ResponseAppearance.DESTRUCTIVE)
-        d.set_default_response("recusar")
-        d.set_close_response("recusar")
+    def _dialogo_pedido(self, info, responder):
+        from .telas_gtk import DialogoPedido
+        _notificar("Pedido de acesso remoto", f"{info.get('nome') or 'Alguém'} quer acessar este computador.")
         if not hasattr(self, "_dialogos"):
-            self._dialogos = set()
-        self._dialogos.add(d)
-
-        def resposta(_d, r):
-            self._dialogos.discard(d)
-            responder(r == "aceitar")
-
-        d.connect("response", resposta)
-        d.present(self)
+            self._dialogos = {}
+        d = DialogoPedido(self.get_application(), info, responder)
+        self._dialogos[info.get("sid")] = d
+        d.connect("destroy", lambda *_: self._dialogos.pop(info.get("sid"), None))
+        d.present()
         return False
 
-    def _fechar_dialogo(self):
-        if hasattr(self, "_dialogos"):
-            for d in list(self._dialogos):
-                try:
-                    d.force_close()
-                except Exception:
-                    pass
-            self._dialogos.clear()
-        if getattr(self, "_dialogo", None):
-            self._dialogo.force_close()
-            self._dialogo = None
+    def _fechar_dialogo(self, sid=None):
+        for k, d in list(getattr(self, "_dialogos", {}).items()):
+            if sid is None or k == sid:
+                d.cancelar()
         return False
+
+    def _painel(self, lista):
+        if not hasattr(self, "_painel_sessoes"):
+            if not lista:
+                return
+            from .telas_gtk import PainelSessoes
+            self._painel_sessoes = PainelSessoes(
+                self.get_application(), lambda sid: self.servidor and self._no_loop(self.servidor.desconectar, sid))
+        self._painel_sessoes.atualizar(lista)
+        if lista:
+            self._painel_sessoes.present()
+
+    def esquecer_aparelhos(self):
+        if self.servidor:
+            self._no_loop(self.servidor.esquecer_aparelhos)
+        else:
+            cfg = carregar_config()
+            cfg["aparelhos"] = {}
+            salvar_config(cfg)
+        self.toasts.add_toast(Adw.Toast(title="Aparelhos confiáveis esquecidos: todos vão precisar de aceite de novo",
+                                        timeout=4))
 
     def _estado(self, titulo, sub, pronto=True, conectado=False):
         self.lbl_estado.set_label(titulo)
@@ -435,14 +435,23 @@ class Janela(Adw.ApplicationWindow):
                 self._preaquecer(r.get("codigo", ""))
             self._estado("Pronto para receber conexões", "Aguardando um pedido pelo endereço acima")
         elif tipo == "pedido":
-            self._estado(f"Pedido de {d['nome']}", f"Código de segurança {d['verificacao']}", False)
+            self._estado(f"Pedido de {d['nome']}", "Aguardando você aceitar ou recusar", False)
+        elif tipo == "pedido_cancelado":
+            self._fechar_dialogo(d.get("sid"))
+            self._estado("Pronto para receber conexões", "O pedido foi cancelado")
+        elif tipo == "sessoes":
+            self._painel(d.get("lista", []))
+        elif tipo == "aparelho_confiavel":
+            self._estado(f"{d['nome']} entrou (aparelho confiável)", seguro, True, True)
+            _notificar("Simba Remoto", f"{d['nome']} entrou neste computador por um aparelho confiável.")
         elif tipo == "conectando":
             self._estado(f"Conectando com {d['nome']}…", "Iniciando transmissão segura…", False)
         elif tipo == "conectado":
             total = d.get("total", 1)
             titulo = f"{total} conexões ativas" if total > 1 else f"{d['nome']} está conectado"
             self._estado(titulo, seguro, True, True)
-            _notificar("Simba Remoto", f"{d['nome']} está vendo e controlando esta tela.")
+            _notificar("Simba Remoto", f"{d['nome']} está " + ("vendo e controlando esta tela." if d.get("controle", True)
+                                                              else "vendo esta tela."))
         elif tipo == "sessao_encerrada":
             restantes = d.get("restantes", 0)
             _notificar("Simba Remoto", f"{d.get('nome', 'Dispositivo')} desconectou.")
@@ -710,6 +719,9 @@ class App(Adw.Application):
             n = Gio.SimpleAction.new("nome", None)
             n.connect("activate", lambda *_: self.janela.dialogo_nome())
             self.add_action(n)
+            e = Gio.SimpleAction.new("esquecer-aparelhos", None)
+            e.connect("activate", lambda *_: self.janela.esquecer_aparelhos())
+            self.add_action(e)
             s = Gio.SimpleAction.new("sobre", None)
             s.connect("activate", self._sobre)
             self.add_action(s)

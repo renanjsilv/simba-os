@@ -15,7 +15,7 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.12.1"
+VERSAO = "1.13.0"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 
@@ -60,7 +60,8 @@ class App:
         self.eventos = queue.Queue()
         self.loop = None
         self.servidor = None
-        self.dialogo = None
+        self.dialogos = {}
+        self.painel = None
         self.cfg = carregar_config()
         self.bandeja = None
         self.avisou_bandeja = False
@@ -122,6 +123,7 @@ class App:
                             activeforeground=E.TEXTO, bd=0, font=E.fonte(9))
         self.menu.add_command(label="Nome deste computador", command=self._dialogo_nome)
         self.menu.add_command(label="Gerar novo endereço", command=self._novo_codigo)
+        self.menu.add_command(label="Esquecer aparelhos confiáveis", command=self._esquecer_aparelhos)
         self.menu.add_command(label="Sobre o Simba Remoto", command=self._sobre)
         self.menu.add_separator()
         self.menu.add_command(label="Sair", command=self._sair)
@@ -480,20 +482,21 @@ class App:
             self.loop.call_soon_threadsafe(self.loop.stop)
         self.loop = self.servidor = None
 
-    async def _aprovar(self, nome, sas):
+    async def _aprovar(self, info):
         fut = self.loop.create_future()
         loop = self.loop
+        sid = info.get("sid")
 
-        def responder(ok):
-            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(ok))
-        self.eventos.put(("pedido", nome, sas, responder))
+        def responder(r):
+            loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(r))
+        self.eventos.put(("pedido", info, responder))
         try:
-            return await asyncio.wait_for(fut, 60)
+            return await asyncio.wait_for(fut, 62)
         except asyncio.TimeoutError:
-            self.eventos.put(("fechar_pedido",))
+            self.eventos.put(("fechar_pedido", sid))
             return False
         except asyncio.CancelledError:
-            self.eventos.put(("fechar_pedido",))
+            self.eventos.put(("fechar_pedido", sid))
             raise
 
     def _processar_eventos(self):
@@ -506,9 +509,7 @@ class App:
                     elif ev[0] == "bandeja":
                         self._comando_bandeja(ev[1])
                     elif ev[0] == "fechar_pedido":
-                        if self.dialogo:
-                            self.dialogo.destroy()
-                            self.dialogo = None
+                        self._fechar_dialogo(ev[1])
                     else:
                         self._evento(ev[1], ev[2])
                 except Exception:
@@ -517,41 +518,39 @@ class App:
             pass
         self.root.after(100, self._processar_eventos)
 
-    def _dialogo_pedido(self, nome, sas, responder):
-        d = self._dialogo_base("Pedido de acesso")
-        d.transient(None)
-        d.attributes("-topmost", True)
-        cx = d.caixa
-        tk.Label(cx, text=f"{nome} quer acessar este computador", bg=E.CARTAO, fg=E.TEXTO,
-                 font=E.fonte(13, "bold"), wraplength=E.px(380)).pack()
-        tk.Label(cx, text="Só aceite se foi você ou alguém de confiança.\n"
-                          "Confirme se o código abaixo é igual ao exibido no outro aparelho.",
-                 bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(9)).pack(pady=(E.px(6), E.px(10)))
-        tk.Label(cx, text=sas, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(28, "bold")).pack(pady=(0, E.px(16)))
-        bt = tk.Frame(cx, bg=E.CARTAO)
-        bt.pack()
+    def _dialogo_pedido(self, info, responder):
+        from .telas_tk import DialogoPedido
+        sid = info.get("sid")
+        self._fechar_dialogo(sid)
 
-        def r(ok):
-            responder(ok)
-            d.destroy()
-            self.dialogo = None
-        E.Botao(bt, "Recusar", lambda: r(False), padx=22).pack(side="left", padx=E.px(6))
-        E.Botao(bt, "Aceitar", lambda: r(True), estilo="principal", peso="bold", padx=22).pack(side="left",
-                                                                                              padx=E.px(6))
-        d.protocol("WM_DELETE_WINDOW", lambda: r(False))
-        self.dialogo = d
-        if self.root.state() in ("iconic", "withdrawn"):
-            self.root.deiconify()
-        _centralizar(d)
+        def r(res):
+            self.dialogos.pop(sid, None)
+            responder(res)
+        self.dialogos[sid] = DialogoPedido(self.root, info, r)
         self.root.bell()
-        d.lift()
-        d.focus_force()
-        if sys.platform == "win32":
-            try:
-                import ctypes
-                ctypes.windll.user32.FlashWindow(ctypes.windll.user32.GetParent(d.winfo_id()), True)
-            except Exception:
-                pass
+        if self.bandeja:
+            self.bandeja.avisar("Pedido de acesso remoto",
+                                f"{info.get('nome') or 'Alguém'} quer acessar este computador.")
+
+    def _fechar_dialogo(self, sid):
+        d = self.dialogos.pop(sid, None)
+        if d:
+            d.cancelar()
+
+    def _painel_sessoes(self, lista):
+        if self.painel is None:
+            from .telas_tk import PainelSessoes
+            self.painel = PainelSessoes(self.root, self._desconectar)
+        self.painel.atualizar(lista)
+
+    def _esquecer_aparelhos(self):
+        if self.loop and self.servidor:
+            self.loop.call_soon_threadsafe(self.servidor.esquecer_aparelhos)
+        else:
+            cfg = carregar_config()
+            cfg["aparelhos"] = {}
+            salvar_config(cfg)
+        self.lbl_sub_estado.config(text="Aparelhos confiáveis esquecidos: todos vão pedir aceite de novo")
 
     def _evento(self, tipo, d):
         seguro = "Criptografia de ponta a ponta"
@@ -562,7 +561,13 @@ class App:
                 self._preaquecer(r.get("codigo", ""))
             self._estado("Pronto para receber conexões", "Aguardando um pedido pelo endereço acima")
         elif tipo == "pedido":
-            self._estado(f"Pedido de {d['nome']}", f"Código de segurança {d['verificacao']}", E.AVISO)
+            self._estado(f"Pedido de {d.get('nome') or 'alguém'}", "Aceite ou recuse na janela do pedido", E.AVISO)
+        elif tipo == "pedido_cancelado":
+            self._fechar_dialogo(d.get("sid"))
+        elif tipo == "sessoes":
+            self._painel_sessoes(d.get("lista", []))
+        elif tipo == "aparelho_confiavel":
+            self.lbl_sub_estado.config(text=f"{d.get('nome') or 'Aparelho confiável'} entrou sem pedir aceite")
         elif tipo == "conectando":
             self._estado(f"Conectando com {d['nome']}…", "Iniciando transmissão segura…", E.AVISO)
         elif tipo == "conectado":
@@ -587,9 +592,9 @@ class App:
         elif tipo == "erro":
             self.lbl_sub_estado.config(text=d.get("texto", "Algo deu errado"))
 
-    def _desconectar(self):
+    def _desconectar(self, sid=None):
         if self.loop and self.servidor:
-            self.loop.call_soon_threadsafe(self.servidor.desconectar)
+            self.loop.call_soon_threadsafe(self.servidor.desconectar, sid)
 
     def _dialogo_nome(self):
         d = self._dialogo_base("Nome deste computador")

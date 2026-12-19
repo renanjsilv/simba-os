@@ -22,7 +22,7 @@ from aiortc.codecs import vpx
 from . import nat
 from .dht import DHT
 from .sinal import (PORTA_LAN, SAL_ENDERECOS, CanalDHT, CanalLAN, Chaves, chave_senha,
-                    codigo_verificacao, enderecos_locais, prova_senha)
+                    enderecos_locais, prova_senha)
 
 log = logging.getLogger("simba-remoto")
 STUN = "stun:stun.l.google.com:19302"
@@ -191,38 +191,165 @@ class _EntradaTeste:
 class Sessao:
     def __init__(self, servidor, cab, sdp_oferta, responder, autorizado=False):
         self.s = servidor
-        self.autorizado = autorizado        # senha do acesso não supervisionado conferida
+        self.autorizado = autorizado        # senha, ficha de reconexão ou aparelho confiável conferidos
         self.aprovacao = None               # tarefa esperando o clique no PC
         self.ficha = None
         self.encerrada = False
         self.conectado = False
+        self.aceita = False                 # só depois do aceite a tela e o mouse/teclado passam
+        self.controle = True                # False = só ver a tela
+        self.pausado = False                # o dono está mexendo no mouse
+        self.inicio = None
         self.cab = cab
         self.sdp_oferta = sdp_oferta
         self.responder = responder          # async fn(selado)
         self.pc = None
         self.track = None
         self.entrada = None
+        self.canal = None
+        self.captura = None
         self.fim = asyncio.Event()
+        self.ola = asyncio.Event()
+        # v2: a resposta vai na hora e o aceite acontece dentro da conexão (com nome e foto)
+        self.v2 = bool(cab.get("v2"))
+        self.perfil = {"nome": str(cab.get("nome", "?"))[:60] or "?",
+                       "so": str(cab.get("so", ""))[:12], "ap": str(cab.get("ap", ""))[:40]}
+        self.foto = None
+        self.chave_aparelho = None          # aparelho confiável: chave enviada depois do aceite
 
+    @property
+    def nome(self):
+        return self.perfil["nome"]
+
+    def info(self):
+        return {"sid": self.cab.get("sid", ""), "nome": self.nome, "so": self.perfil.get("so", ""),
+                "ap": self.perfil.get("ap", ""), "foto": self.foto, "inicio": self.inicio,
+                "controle": self.controle, "pausado": self.pausado, "conectado": self.conectado}
+
+    def enviar(self, msg):
+        c = self.canal
+        if c is not None and c.readyState == "open":
+            try:
+                c.send(json.dumps(msg))
+            except Exception as e:
+                log.debug("canal: %s", e)
+
+    # ------------------------------------------------------------ canal de dados
+    def _ao_canal(self, canal):
+        self.canal = canal
+        s = self.s
+
+        @canal.on("message")
+        def _msg(m):
+            try:
+                d = json.loads(m)
+            except Exception:
+                return
+            t = d.get("t")
+            if t == "ola":
+                p = d.get("perfil") if isinstance(d.get("perfil"), dict) else d
+                from . import perfil as P
+                self.perfil.update({k: str(p.get(k, self.perfil.get(k, "")))[:60 if k == "nome" else 40]
+                                    for k in ("nome", "so", "ap") if p.get(k)})
+                self.foto = P.ler_foto(p)
+                self.ola.set()
+                return
+            if not self.aceita or not self.entrada:
+                return                       # nada de mouse/teclado antes do aceite
+            if not self.controle or (self.pausado and t != "botao"):
+                return
+            if self.pausado and t == "botao" and d.get("acao") != "sobe":
+                return                       # só deixa soltar um botão que já estava apertado
+            try:
+                self.entrada.tratar(d)
+            except Exception as e:
+                log.debug("mensagem ruim: %s", e)
+
+        # quem espera o aceite vê o nome e a foto do dono deste computador
+        try:
+            from .perfil import meu_perfil
+            canal.send(json.dumps({"t": "dono", **meu_perfil(s.cfg.get("dono") or None),
+                                   "pc": s.cfg["nome"]}))
+        except Exception as e:
+            log.debug("perfil do dono: %s", e)
+        if self.aceita:
+            self._comecar_canal()
+
+    def _comecar_canal(self):
+        """Depois do aceite: tamanho da tela, ficha de reconexão e (se pedido) chave do aparelho."""
+        cap = self.captura
+        if cap is None or self.canal is None:
+            return
+        self.enviar({"t": "tela", "w": cap.largura, "h": cap.altura, "nome": self.s.cfg["nome"],
+                     "controle": self.controle})
+        # ficha de reconexão: só trafega aqui dentro (DTLS). Se a conexão cair (celular
+        # minimizado, troca de rede), o cliente volta sem precisar de aceite/senha.
+        fid, chave = os.urandom(8).hex(), os.urandom(32)
+        self.s.fichas[fid] = {"chave": chave, "nome": self.nome, "expira": None}
+        self.ficha = fid
+        self.enviar({"t": "ficha", "id": fid, "k": chave.hex()})
+        if self.chave_aparelho:
+            self.enviar({"t": "aparelho", "id": self.chave_aparelho[0], "k": self.chave_aparelho[1]})
+        if self.pausado:
+            self.enviar({"t": "pausado", "v": True})
+
+    def _pausa(self, pausado):              # chamado pelo vigia de mouse local (no loop)
+        if self.pausado == pausado or self.encerrada:
+            return
+        self.pausado = pausado
+        self.enviar({"t": "pausado", "v": pausado})
+        self.s.evento("sessoes", lista=self.s.lista_sessoes(), pausa=pausado, nome=self.nome)
+
+    # ------------------------------------------------------------ principal
     async def rodar(self):
         s = self.s
-        nome = str(self.cab.get("nome", "?"))[:60]
         self.pc = pc = RTCPeerConnection(RTCConfiguration(iceServers=[RTCIceServer(STUN)]))
         track = TrackTela()
         self.track = track
-        if s.ultimo_quadro:
-            track.quadro(*s.ultimo_quadro)
         await pc.setRemoteDescription(RTCSessionDescription(consertar_oferta(self.sdp_oferta), "offer"))
         pc.addTrack(track)
         await pc.setLocalDescription(await pc.createAnswer())
         sdp = pc.localDescription.sdp
-        sas = codigo_verificacao(self.sdp_oferta, sdp)
+        pc.on("datachannel", self._ao_canal)
+
+        @pc.on("connectionstatechange")
+        async def _estado():
+            st = pc.connectionState
+            log.info("conexão: %s", st)
+            if st == "connected":
+                self.conectado = True
+                if self.aceita:
+                    self._avisar_conectado()
+            elif st in ("failed", "closed"):
+                if self.aprovacao is not None and not self.aprovacao.done():
+                    self.aprovacao.cancel()      # quem pediu desistiu: fecha o pedido no PC
+                self.fim.set()
+
+        respondido = False
+
+        async def responder_sdp(**extra):
+            nonlocal sdp
+            sdp = await asyncio.get_running_loop().run_in_executor(None, nat.acrescentar_upnp, sdp, s.upnp)
+            await self.responder(s.chaves.selar(self._cab("resposta", **extra), sdp))
+
+        opcoes = {"controle": True, "sempre": False}
         if self.autorizado:
-            aceito = True
-            s.evento("reconectado" if getattr(self, "reconexao", False) else "autonomo", nome=nome)
+            s.evento("reconectado" if getattr(self, "reconexao", False) else
+                     ("aparelho_confiavel" if getattr(self, "confiavel", False) else "autonomo"), nome=self.nome)
         else:
-            s.evento("pedido", nome=nome, verificacao=sas)
-            if s.cfg.get("autonomo") and s.cfg.get("senha_chave"):
+            if self.v2:
+                # resposta já: a conexão abre enquanto a pessoa decide; nada da tela passa antes do aceite
+                await responder_sdp(aguardar=1, **({"senha": 1} if s.cfg.get("autonomo")
+                                                    and s.cfg.get("senha_chave") else {}))
+                respondido = True
+                try:                         # nome e foto chegam pelo canal; sem eles, usa o cabeçalho
+                    await asyncio.wait_for(self.ola.wait(), 6)
+                except asyncio.TimeoutError:
+                    pass
+                if self.fim.is_set():
+                    await self.encerrar()
+                    return
+            elif s.cfg.get("autonomo") and s.cfg.get("senha_chave"):
                 # avisa quem conecta que dá para entrar com a senha (sem esperar alguém no PC).
                 # Só se o pedido continuar esperando: o aviso e a resposta vão para o mesmo item da
                 # DHT, e um aviso gravado depois apagaria a resposta.
@@ -231,37 +358,59 @@ class Sessao:
                     if self.aprovacao is not None and not self.aprovacao.done():
                         await self.responder(s.chaves.selar(self._cab("senha"), ""))
                 asyncio.ensure_future(avisar_senha())
-            self.aprovacao = asyncio.ensure_future(s.aprovar(nome, sas))
+            s.evento("pedido", **self.info())
+            self.aprovacao = asyncio.ensure_future(s.aprovar(self))
             try:
-                aceito = await self.aprovacao
+                r = await self.aprovacao
             except asyncio.CancelledError:
-                # outro pedido do mesmo cliente chegou com a senha certa
-                await pc.close()
-                self.fim.set()
+                # outro pedido com a senha certa chegou, ou quem pediu desistiu
+                s.evento("pedido_cancelado", sid=self.cab.get("sid", ""))
+                await self.encerrar()
                 return
             finally:
                 self.aprovacao = None
-        if not aceito:
-            await self.responder(s.chaves.selar(self._cab("recusa"), ""))
-            await pc.close()
-            s.evento("recusado", nome=nome)
-            return
+            if isinstance(r, dict):
+                opcoes.update(r)
+                aceito = bool(r.get("aceito"))
+            else:
+                aceito = bool(r)
+            if not aceito:
+                if respondido:
+                    self.enviar({"t": "recusa", "motivo": "A conexão foi recusada no computador remoto."})
+                    await asyncio.sleep(0.3)
+                else:
+                    await self.responder(s.chaves.selar(self._cab("recusa"), ""))
+                s.evento("recusado", nome=self.nome)
+                await self.encerrar()
+                return
+            self.controle = bool(opcoes.get("controle", True))
+            if opcoes.get("sempre") and self.v2:
+                aid, chave = os.urandom(8).hex(), os.urandom(32).hex()
+                s.lembrar_aparelho(aid, chave, self.perfil)
+                self.chave_aparelho = (aid, chave)
 
         # captura compartilhada da tela
         try:
             captura = await s.obter_captura()
         except Exception as e:
             log.error("captura falhou: %s", e)
-            await self.responder(s.chaves.selar(self._cab("recusa", motivo="não foi possível compartilhar a tela do computador. Tente novamente em instantes."), ""))
-            await pc.close()
+            motivo = "não foi possível compartilhar a tela do computador. Tente novamente em instantes."
+            if respondido:
+                self.enviar({"t": "recusa", "motivo": motivo})
+                await asyncio.sleep(0.3)
+            else:
+                await self.responder(s.chaves.selar(self._cab("recusa", motivo=motivo), ""))
             s.evento("erro", texto="Não foi possível compartilhar a tela para um acesso remoto. Tente novamente.")
+            await self.encerrar()
             return
+        self.captura = captura
 
         log.info("codec de vídeo: %s", codec_video(sdp) or "?")
         if getattr(captura, "va", None) and codec_video(sdp) == "h264":
             track.usar_h264(captura)
             log.info("vídeo H.264 codificado pela GPU (%s)", captura.va)
-        s.atualizar_bruto()
+        if s.ultimo_quadro:
+            track.quadro(*s.ultimo_quadro)
 
         if os.environ.get("SIMBA_REMOTO_TELA_TESTE"):
             self.entrada = _EntradaTeste()       # testes: não mexe no mouse/teclado de verdade
@@ -271,46 +420,37 @@ class Sessao:
             else:
                 from .entrada import Entrada
             self.entrada = Entrada(captura.posicao, captura.tamanho)
+        loop = asyncio.get_running_loop()
+        if hasattr(self.entrada, "vigiar_local"):
+            self.entrada.vigiar_local(lambda p: loop.call_soon_threadsafe(self._pausa, p))
+        self.aceita = True
+        self.inicio = time.time()
+        s.atualizar_bruto()
+        if self.canal is not None:
+            self._comecar_canal()
 
-        @pc.on("datachannel")
-        def _canal(canal):
-            @canal.on("message")
-            def _msg(m):
-                try:
-                    self.entrada.tratar(json.loads(m))
-                except Exception as e:
-                    log.debug("mensagem ruim: %s", e)
-            canal.send(json.dumps({"t": "tela", "w": captura.largura, "h": captura.altura,
-                                   "nome": s.cfg["nome"]}))
-            # ficha de reconexão: só trafega aqui dentro (DTLS). Se a conexão cair (celular
-            # minimizado, troca de rede), o cliente volta sem precisar de aceite/senha.
-            fid, chave = os.urandom(8).hex(), os.urandom(32)
-            s.fichas[fid] = {"chave": chave, "nome": nome, "expira": None}
-            self.ficha = fid
-            canal.send(json.dumps({"t": "ficha", "id": fid, "k": chave.hex()}))
-
-        @pc.on("connectionstatechange")
-        async def _estado():
-            st = pc.connectionState
-            log.info("conexão: %s", st)
-            if st == "connected":
-                self.conectado = True
-                par = _par_escolhido(pc)
-                conectados = len([x for x in s.sessoes.values() if x.conectado])
-                s.evento("conectado", nome=nome, caminho=par, total=conectados)
-            elif st in ("failed", "closed"):
-                self.fim.set()
-
-        sdp = await asyncio.get_running_loop().run_in_executor(None, nat.acrescentar_upnp, sdp, s.upnp)
-        await self.responder(s.chaves.selar(self._cab("resposta"), sdp))
-        s.evento("conectando", nome=nome)
+        if not respondido:
+            await responder_sdp()
+            s.evento("conectando", nome=self.nome)
+        elif self.conectado:
+            self._avisar_conectado()
         try:
             await asyncio.wait_for(self._esperar_conectar(), 45)
         except asyncio.TimeoutError:
-            s.evento("erro", texto=f"{nome} não conseguiu alcançar este PC (tempo esgotado).")
+            s.evento("erro", texto=f"{self.nome} não conseguiu alcançar este PC (tempo esgotado).")
             self.fim.set()
         await self.fim.wait()
         await self.encerrar()
+
+    def _avisar_conectado(self):
+        if getattr(self, "_avisado", False):
+            return
+        self._avisado = True
+        s = self.s
+        par = _par_escolhido(self.pc)
+        conectados = len([x for x in s.sessoes.values() if x.conectado and x.aceita])
+        s.evento("conectado", nome=self.nome, caminho=par, total=conectados, controle=self.controle)
+        s.evento("sessoes", lista=s.lista_sessoes())
 
     async def _esperar_conectar(self):
         while self.pc.connectionState not in ("connected", "failed", "closed"):
@@ -320,10 +460,13 @@ class Sessao:
         return {"v": 1, "t": t, "sid": self.cab.get("sid", ""), "ts": int(time.time()),
                 "nome": self.s.cfg["nome"], **extra}
 
-    async def encerrar(self):
+    async def encerrar(self, motivo=None):
         if self.encerrada:
             return
         self.encerrada = True
+        if motivo:
+            self.enviar({"t": "fim", "motivo": motivo})
+            await asyncio.sleep(0.2)
         self.s.remover_sessao(self)
         if self.ficha and self.ficha in self.s.fichas:
             self.s.fichas[self.ficha]["expira"] = time.time() + 600
@@ -388,7 +531,8 @@ class Preparo:
 
 
 class Servidor:
-    """Roda num loop asyncio. `aprovar(nome, sas)` -> bool (async) e `evento(tipo, **dados)` vêm da interface."""
+    """Roda num loop asyncio. `aprovar(info)` -> dict {aceito, controle, sempre} ou bool (async) e
+    `evento(tipo, dados)` vêm da interface. `info` = Sessao.info() (nome, so, ap, foto em bytes)."""
 
     def __init__(self, aprovar=None, evento=None):
         self.cfg = carregar_config()
@@ -420,13 +564,34 @@ class Servidor:
         if self._evento:
             self._evento(tipo, dados)
 
-    async def aprovar(self, nome, sas):
+    async def aprovar(self, sessao):
         if self._aprovar is None:
             return False
-        r = self._aprovar(nome, sas)
+        r = self._aprovar(sessao.info())
         if asyncio.iscoroutine(r) or isinstance(r, asyncio.Future):
-            return await r
-        return bool(r)
+            r = await r
+        return r
+
+    def lista_sessoes(self):
+        return [x.info() for x in self.sessoes.values() if x.aceita and not x.encerrada]
+
+    # ------------------------------------------------ aparelhos confiáveis ("sempre aceitar")
+    def lembrar_aparelho(self, aid, chave, perfil):
+        cfg = carregar_config()
+        aps = dict(cfg.get("aparelhos") or {})
+        aps[aid] = {"chave": chave, "nome": perfil.get("nome", ""), "so": perfil.get("so", ""),
+                    "ap": perfil.get("ap", ""), "desde": int(time.time())}
+        cfg["aparelhos"] = aps
+        salvar_config(cfg)
+        self.cfg = cfg
+        self.evento("aparelhos", total=len(aps))
+
+    def esquecer_aparelhos(self):
+        cfg = carregar_config()
+        cfg["aparelhos"] = {}
+        salvar_config(cfg)
+        self.cfg = cfg
+        self.evento("aparelhos", total=0)
 
     async def iniciar(self):
         loop = asyncio.get_running_loop()
@@ -480,19 +645,19 @@ class Servidor:
 
     def _ao_h264_captura(self, dados, chave):
         for s in list(self.sessoes.values()):
-            if s.track and s.track.h264 and not s.encerrada:
+            if s.track and s.track.h264 and s.aceita and not s.encerrada:
                 s.track.au(dados, chave)
 
     def atualizar_bruto(self):
         """Com a GPU codificando, os quadros I420 só são gerados se alguma sessão usa VP8."""
         if self.captura and hasattr(self.captura, "bruto"):
-            self.captura.bruto(any(s.track and not s.track.h264 and not s.encerrada
+            self.captura.bruto(any(s.track and not s.track.h264 and s.aceita and not s.encerrada
                                    for s in self.sessoes.values()))
 
     def _ao_quadro_captura(self, dados, w, h):
         self.ultimo_quadro = (dados, w, h)
         for s in list(self.sessoes.values()):
-            if s.track and not s.encerrada:
+            if s.track and s.aceita and not s.encerrada:
                 s.track.quadro(dados, w, h)
 
     async def obter_captura(self):
@@ -534,7 +699,8 @@ class Servidor:
                 if v is sessao:
                     del self.sessoes[k]
                     break
-        if not self.sessoes:
+        self.evento("sessoes", lista=self.lista_sessoes())
+        if not any(x.aceita for x in self.sessoes.values()):
             if self.captura:
                 try:
                     self.captura.parar()
@@ -543,12 +709,13 @@ class Servidor:
                 self.captura = None
             self.ultimo_quadro = None
             threading.Thread(target=self.upnp.liberar, daemon=True).start()
-            self.evento("desconectado")
+            if sessao.aceita:
+                self.evento("desconectado", nome=sessao.nome)
         else:
             self.atualizar_bruto()
             conectados = [s for s in self.sessoes.values() if s.conectado]
-            nomes = [s.cab.get("nome", "?") for s in conectados]
-            self.evento("sessao_encerrada", nome=sessao.cab.get("nome", "?"),
+            nomes = [s.nome for s in conectados]
+            self.evento("sessao_encerrada", nome=sessao.nome,
                         restantes=len(conectados), nomes=nomes)
 
     # ------------------------------------------------ presença na rede local
@@ -658,7 +825,7 @@ class Servidor:
             if time.monotonic() - ultimo_aquecer > 30:
                 ultimo_aquecer = time.monotonic()
                 asyncio.ensure_future(self.canal.aquecer())
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.5)          # sondagem mais frequente = pedido achado mais cedo
 
     async def _ofertas_da_vigia(self):
         """Pedidos que o simba-remoto-vigia (Rust, residente leve) recebeu e que fizeram este
@@ -735,6 +902,13 @@ class Servidor:
                         if s.aprovacao:
                             s.aprovacao.cancel()
                         await s.encerrar()
+        confiavel = False
+        ap = (self.cfg.get("aparelhos") or {}).get(str(cab.get("aparelho_id", "")))
+        if not autorizado and ap and cab.get("prova_aparelho"):
+            esperado = prova_senha(bytes.fromhex(ap["chave"]), sid, sdp)
+            if hmac.compare_digest(esperado, str(cab["prova_aparelho"])):
+                autorizado = confiavel = True
+                log.info("aparelho confiável: %s", ap.get("nome"))
         if not autorizado and cab.get("prova"):
             agora = time.time()
             self.falhas = [t for t in self.falhas if agora - t < 300]
@@ -775,14 +949,21 @@ class Servidor:
             resp_original = responder
 
             async def responder(dados, _r=resp_original, _t=tokens_cliente):
+                # grava já nos nós conhecidos; quando os tokens dos nós que o cliente sonda
+                # chegarem, grava de novo lá (antes esperava até 1,5 s para gravar uma vez só)
+                if _t.done():
+                    await _r(dados)
+                    return
+                await _r(dados)
                 try:
-                    await asyncio.wait_for(asyncio.shield(_t), 1.5)
+                    await asyncio.wait_for(asyncio.shield(_t), 2.0)
+                    await _r(dados)
                 except Exception:
                     pass
-                await _r(dados)
         responder = self._responder_tambem_direto(responder, cab, sdp, origem)
         sessao = Sessao(self, cab, sdp, responder, autorizado)
         sessao.reconexao = reconexao
+        sessao.confiavel = confiavel
         self.sessoes[sid] = sessao
         asyncio.ensure_future(self._rodar_sessao(sessao))
 
@@ -836,6 +1017,8 @@ class Servidor:
     def recarregar_config(self):
         self.cfg = carregar_config()
 
-    def desconectar(self):
+    def desconectar(self, sid=None):
+        """Encerra uma conexão (sid) ou todas; quem estava conectado vê o aviso."""
         for s in list(self.sessoes.values()):
-            asyncio.ensure_future(s.encerrar())
+            if sid is None or s.cab.get("sid") == sid:
+                asyncio.ensure_future(s.encerrar("O dono do computador encerrou a conexão."))

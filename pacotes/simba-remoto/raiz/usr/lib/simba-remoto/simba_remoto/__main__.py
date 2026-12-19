@@ -1,6 +1,7 @@
 """simba-remoto [--segundo-plano] [--servidor] [--aceitar-tudo] [--sem-lan] [-v] [CODIGO]
 
 --segundo-plano: liga só o servidor e o ícone da bandeja (início junto com o sistema)."""
+import os
 import sys
 
 
@@ -43,8 +44,14 @@ def main():
         from .host import Servidor
         configurar_log(logging.DEBUG if "-v" in args else logging.INFO)
 
-        async def aprovar(nome, sas):
-            return "--aceitar-tudo" in args
+        async def aprovar(info):
+            log = __import__("logging").getLogger("simba-remoto")
+            log.info("pedido de %s (%s, foto %s)", info.get("nome"), info.get("so"),
+                     f"{len(info['foto'])} bytes" if info.get("foto") else "não")
+            if os.environ.get("SIMBA_REMOTO_TESTE_SO_VER"):
+                return {"aceito": True, "controle": False, "sempre": False}
+            return {"aceito": "--aceitar-tudo" in args, "controle": True,
+                    "sempre": bool(os.environ.get("SIMBA_REMOTO_TESTE_SEMPRE"))}
 
         async def rodar():
             s = Servidor(aprovar=aprovar)
@@ -52,6 +59,7 @@ def main():
             await s.iniciar()
             if "--sem-lan" in args and getattr(s, "lan", None):
                 s.lan.fechar()
+                s.lan = None
             await asyncio.Event().wait()
         asyncio.run(rodar())
     else:

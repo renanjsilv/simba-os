@@ -1,6 +1,8 @@
 """Mouse e teclado no Windows via SendInput (texto em Unicode: acentos funcionam em qualquer layout)."""
 import ctypes
 import logging
+import threading
+import time
 from ctypes import wintypes
 
 log = logging.getLogger("simba-remoto.entrada")
@@ -70,13 +72,46 @@ class Entrada:
         self.x0, self.y0 = posicao
         self.w, self.h = tamanho
 
+    def vigiar_local(self, ao_mudar, folga=1.0):
+        """Dono do PC mexeu no mouse (o cursor saiu de onde o remoto o pôs): pausa o remoto até
+        ele parar por `folga` s. ao_mudar(bool) é chamado nesta thread."""
+        if getattr(self, "_vigia", None):
+            return
+        self._vigia_ativa = True
+
+        def laco():
+            pausado, ultimo_local, anterior = False, 0.0, None
+            pt = wintypes.POINT()
+            while self._vigia_ativa:
+                time.sleep(0.08)
+                if not u32.GetCursorPos(ctypes.byref(pt)):
+                    continue
+                pos, agora = (pt.x, pt.y), time.monotonic()
+                mexeu = anterior is not None and abs(pos[0] - anterior[0]) + abs(pos[1] - anterior[1]) > 2
+                anterior = pos
+                posto = getattr(self, "_posto", None)
+                if mexeu and not (posto and abs(pos[0] - posto[0]) <= 2 and abs(pos[1] - posto[1]) <= 2
+                                  and agora - self._posto_em < 0.5):
+                    ultimo_local = agora
+                    if not pausado:
+                        pausado = True
+                        ao_mudar(True)
+                elif pausado and agora - ultimo_local > folga:
+                    pausado = False
+                    ao_mudar(False)
+        self._vigia = threading.Thread(target=laco, daemon=True, name="mouse-local")
+        self._vigia.start()
+
     def fechar(self):
+        self._vigia_ativa = False
         pass
 
     def mover(self, nx, ny):
         nx = min(max(float(nx), 0.0), 1.0)
         ny = min(max(float(ny), 0.0), 1.0)
-        u32.SetCursorPos(round(self.x0 + nx * (self.w - 1)), round(self.y0 + ny * (self.h - 1)))
+        x, y = round(self.x0 + nx * (self.w - 1)), round(self.y0 + ny * (self.h - 1))
+        self._posto, self._posto_em = (x, y), time.monotonic()
+        u32.SetCursorPos(x, y)
 
     def botao(self, qual, acao):
         if acao == "clique":

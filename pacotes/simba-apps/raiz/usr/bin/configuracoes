@@ -29,6 +29,25 @@ pid_vivo() {
 
 pronto() { qs -c configuracoes ipc call configuracoes estado >/dev/null 2>&1; }
 
+# A janela roda num processo próprio, sob demanda (janela.qml): sobe quando é pedida e
+# encerra sozinha alguns minutos depois de fechada.
+JQML=/etc/xdg/quickshell/configuracoes/janela.qml
+[[ -f $HOME/.config/quickshell/configuracoes/janela.qml ]] && JQML=$HOME/.config/quickshell/configuracoes/janela.qml
+JCMD="$RUN/cmd-janela"
+janela_viva() {
+  local pid
+  pid=$(cat "$RUN/pid-janela" 2>/dev/null)
+  [[ -n $pid && $(cat "/proc/$pid/comm" 2>/dev/null) =~ ^(qs|quickshell)$ ]] && grep -q 'janela.qml' "/proc/$pid/cmdline" 2>/dev/null
+}
+# escreve o comando ANTES de subir: o processo novo executa os comandos recentes (<15 s)
+enviar_janela() {
+  [[ $(stat -c %s "$JCMD" 2>/dev/null || echo 0) -gt 100000 ]] && : >"$JCMD"
+  jq -cn --arg s "$(date +%s%N)" --arg c "$1" '{s: $s, c: $c, a: $ARGS.positional}' --args -- "${@:2}" >>"$JCMD"
+  janela_viva && return 0
+  [[ $1 == fechar ]] && return 0
+  QT_WAYLAND_DISABLE_WINDOWDECORATION=1 qs -p "$JQML" -n -d --no-detailed-logs >/dev/null 2>&1
+}
+
 iniciar() {
   pid_vivo && return 0
   # a janela tem botões próprios (Janela.qml): sem a moldura padrão do Qt por cima
@@ -59,12 +78,16 @@ case "${1:-}" in
   reiniciar)
     pid=$(cat "$RUN/pid" 2>/dev/null)
     pid_vivo && kill "$pid" && sleep 0.5
+    janela_viva && kill "$(cat "$RUN/pid-janela")"
     iniciar
     ;;
   projetar) iniciar && enviar projetar ;;
   menu) iniciar && enviar menu "" -1 -1 ;;
   menu-iniciar) iniciar && enviar menu-iniciar "${2:-alternar}" ;;
-  fechar) pid_vivo && enviar fechar ;;
+  fechar) janela_viva && enviar_janela fechar ;;
+  alternar) enviar_janela alternar "${2:-}" ;;
+  buscar) enviar_janela buscar "${2:-}" ;;
+  abrir) shift; enviar_janela abrir "${1:-}" "${2:-}" ;;
   -h | --help | ajuda) sed -n '2,16p' "$0" ;;
-  *) iniciar && enviar abrir "${1:-}" "${2:-}" ;;
+  *) enviar_janela abrir "${1:-}" "${2:-}" ;;
 esac

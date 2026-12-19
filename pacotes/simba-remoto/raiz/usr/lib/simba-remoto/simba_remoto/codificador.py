@@ -140,7 +140,7 @@ def instalar():
     h264.H264Encoder._encode_frame = _encode_frame
     h264.MIN_BITRATE = 500_000
     h264.DEFAULT_BITRATE = 4_000_000
-    h264.MAX_BITRATE = 8_000_000
+    h264.MAX_BITRATE = 12_000_000     # 1080p nativo pela GPU (captura.kbps_max)
 
     vpx.Vp8Encoder.encode = _vpx_encode
     vpx.MIN_BITRATE = 500_000

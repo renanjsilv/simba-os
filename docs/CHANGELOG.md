@@ -3,6 +3,36 @@
 Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado recebe tudo pelo
 **Atualizar tudo**, sem reinstalar.
 
+## Atualização — 19 de dezembro de 2026
+
+**Simba Remoto 1.12.1 (celular, Windows e Linux)**
+- **Zoom com o celular deitado não deixa mais a tela cinza.** O cálculo da posição da imagem
+  falhava quando o vídeo ampliado ainda era mais estreito que a tela deitada.
+- **Imagem nítida com o celular deitado e no zoom:** o computador com Simba OS envia a tela na
+  resolução real (até 1080p, codificada pela placa de vídeo) em vez de reduzir para 720p, e o
+  celular amplia a imagem com suavização. O limite de banda subiu para acompanhar.
+- **Pronto para acesso gastando quase nada (Simba OS):** com o app fechado, o Simba Remoto fica esperando
+  pedidos com cerca de 8 MB de memória (antes ~200 MB). O app abre sozinho quando alguém
+  conecta e fecha quando a conexão termina.
+
+**Várias contas no mesmo computador**
+- Em **Configurações › Outros usuários** dá para criar e apagar contas, com foto (também para
+  contas locais) e opção de administrador.
+- Com mais de uma conta, a tela de bloqueio e a tela de entrada mostram as pessoas no canto,
+  como no Windows 11, e a tela ao ligar o computador tem o mesmo visual da tela de bloqueio.
+- **Opções de entrada:** trocar a senha, e reconhecimento facial ou impressão digital quando o
+  computador tem o hardware. Opcional: voltar para a própria sessão sem senha.
+- O instalador pergunta se mais pessoas vão usar o computador.
+
+**Mais leve e mais rápido**
+- A janela de Configurações abre num processo próprio e devolve a memória ao fechar.
+- O Explorador e a voz do Draco saem sozinhos quando ficam sem uso e voltam na hora quando
+  precisam.
+- A imagem de inicialização ficou bem menor em computadores com placa NVIDIA sem saída de vídeo
+  (o driver nouveau não é mais carregado no início), e o computador lê menos dados ao ligar.
+- Índices de arquivos e manuais não rodam mais logo depois de ligar: esperam 15 minutos e
+  usam só o tempo ocioso.
+
 ## Atualização — 17 de dezembro de 2026
 
 - **Atualizações** tem janela própria: mostra o que vai ser atualizado (sistema, AUR, Loja,

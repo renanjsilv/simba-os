@@ -26,9 +26,10 @@ ShellRoot {
   // ── commands ─────────────────────────────────────────────────────────────
   function executar(c, a) {
     switch (c) {
+    // a janela mora em janela.qml (outro processo, sob demanda): só repassa
     case "abrir": Navegacao.abrir(a[0] || "", a[1] || ""); break
-    case "fechar": janela.fechar(); break
-    case "alternar": if (janela.aberta) janela.fechar(); else Navegacao.abrir(a[0] || ""); break
+    case "fechar": Quickshell.execDetached(["configuracoes", "fechar"]); break
+    case "alternar": Quickshell.execDetached(["configuracoes", "alternar", a[0] || ""]); break
     case "projetar": projetar.alternar(); break
     case "tema": Tema.recarregar(); break
     case "menu": desktop.abrirMenuEm(a[0] || "", Number(a[1] || 0), Number(a[2] || 0)); break
@@ -73,10 +74,9 @@ ShellRoot {
     function abrir(pagina: string): void { Navegacao.abrir(pagina) }
     function buscar(chave: string): void {
       // Opens the page that holds a setting and highlights it (tests, links).
-      var r = janela.paginaDaChave(chave)
-      Navegacao.abrir(r, chave)
+      Quickshell.execDetached(["configuracoes", "buscar", chave])
     }
-    function fechar(): void { janela.fechar() }
+    function fechar(): void { Quickshell.execDetached(["configuracoes", "fechar"]) }
     // Tests: open the Start menu already searching for a text.
     function iniciarBuscar(texto: string): void { iniciar.abrir(); iniciar.texto = texto }
     function projetar(): void { projetar.alternar() }
@@ -108,7 +108,7 @@ ShellRoot {
     function hyprRestaurar(chave: string): void { Hypr.restaurar([chave]) }
     function preferencia(chave: string, json: string): void { Preferencias.definir(chave, json === "" ? undefined : JSON.parse(json)) }
     function estado(): string {
-      return JSON.stringify({ janela: janela.aberta, pagina: Navegacao.pagina, tema: Tema.nome, escuro: Tema.escuro,
+      return JSON.stringify({ janela: false, pagina: Navegacao.pagina, tema: Tema.nome, escuro: Tema.escuro,
                               projetar: projetar.aberto, confirmacao: confirmacao.aberta, menu: desktop.menuAberto,
                               icones: desktop.totalIcones })
     }
@@ -135,6 +135,7 @@ ShellRoot {
   Component.onCompleted: {
     Quickshell.execDetached(["mkdir", "-p", Sistema.runtime, Preferencias.pasta])
     pidArquivo.setText(String(Quickshell.processId) + "\n")
+    Navegacao.remoto = true
     Navegacao.confirmacao = confirmacao
     Navegacao.identificar = identificar
   }
@@ -195,6 +196,5 @@ ShellRoot {
   Confirmacao { id: confirmacao }
   Identificar { id: identificar }
   Projetar { id: projetar; confirmacao: confirmacao }
-  Janela { id: janela; confirmacao: confirmacao }
   Iniciar { id: iniciar }
 }

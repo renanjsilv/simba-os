@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+# simba-kms — o hook kms, mas só com os drivers das placas que têm saída de vídeo.
+#
+# Num notebook híbrido Intel + NVIDIA "3D controller" (sem saída, ex.: GeForce MX130),
+# o kms + autodetect colocava o nouveau na imagem de boot e, com ele, ~100 MB de
+# firmware GSP (imagem de 159 MB, ~3 s só para o firmware UEFI ler do disco). A placa
+# sem saída não mostra nada no boot: o driver dela carrega depois, do sistema.
+# Sem conseguir ler o PCI (chroot, container), age como o kms normal.
+
+build() {
+    local major minor dev classe modalias mods=() m
+
+    if [[ -d /sys/bus/pci/devices ]]; then
+        for dev in /sys/bus/pci/devices/*; do
+            [[ -r $dev/class && -r $dev/modalias ]] || continue
+            classe=$(<"$dev/class")
+            # 0x0300 VGA, 0x0380 outro controlador de vídeo; 0x0302 (3D) não tem saída
+            [[ $classe == 0x0300* || $classe == 0x0380* ]] || continue
+            modalias=$(<"$dev/modalias")
+            while read -r m; do [[ -n $m ]] && mods+=("$m"); done < <(modprobe -R "$modalias" 2>/dev/null)
+        done
+    fi
+
+    if (( ${#mods[@]} )); then
+        map add_module "${mods[@]}"
+        add_checked_modules '/drivers/char/agp/'
+    else
+        map add_checked_modules '/drivers/char/agp/' '/drivers/gpu/drm/'
+    fi
+
+    # módulos da tela de privacidade (como no kms)
+    IFS=.- read -r major minor _ <<<"$KERNELVERSION"
+    if (( major > 5 || (major == 5 && minor >= 17) )); then
+        add_checked_modules_from_symbol 'drm_privacy_screen_register' '=drivers/platform'
+    fi
+}
+
+help() {
+    cat <<HELPEOF
+Como o kms, mas só com os drivers das placas de vídeo com saída (VGA/display).
+HELPEOF
+}

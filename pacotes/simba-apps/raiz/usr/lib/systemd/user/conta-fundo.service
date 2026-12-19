@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Papel de parede igual em todas as máquinas da conta (conta fundo vigiar)
 After=graphical-session.target
 

@@ -23,7 +23,11 @@ Singleton {
     destaque = chave || ""
     pulso++
   }
+  // No processo principal (área de trabalho, Iniciar, Super+P) a janela mora em outro
+  // processo (janela.qml, sob demanda): abrir só repassa o pedido para ele.
+  property bool remoto: false
   function abrir(p, chave) {
+    if (remoto) { Quickshell.execDetached(["configuracoes", "abrir", p || "", chave || ""]); return }
     if (p) ir(p, chave)
     pedirJanela()
   }

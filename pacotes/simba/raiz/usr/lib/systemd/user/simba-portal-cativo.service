@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Abre a página de login de redes com portal cativo
 After=graphical-session.target
 PartOf=graphical-session.target

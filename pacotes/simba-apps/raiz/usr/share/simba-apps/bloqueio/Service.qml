@@ -367,6 +367,33 @@ Item {
     }
   }
 
+  // Troca rápida (Configurações › Contas › Opções de entrada, opcional): quando outra
+  // pessoa troca para esta sessão bloqueada (ela volta a ficar ativa no seat), desbloqueia
+  // sem senha. Só olha enquanto bloqueado e com a opção ligada.
+  property string sessaoAtiva: ""
+  Process {
+    id: trocaRapidaProc
+    command: ["bash", "-c", "[[ -e ~/.config/simba/troca-rapida ]] && loginctl show-session \"$XDG_SESSION_ID\" -p Active --value || echo off"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var v = String(text || "").trim()
+        if (v === "yes" && root.sessaoAtiva === "no" && root.currentlyLocked()) {
+          root.logEvent("unlock: troca-rapida")
+          root.finishUnlock()
+        }
+        root.sessaoAtiva = v
+      }
+    }
+  }
+  Timer {
+    interval: 800
+    repeat: true
+    running: root.lockRequested
+    onRunningChanged: root.sessaoAtiva = ""
+    onTriggered: if (!trocaRapidaProc.running) trocaRapidaProc.running = true
+  }
+
   Timer {
     id: fingerprintRetryTimer
     interval: 250
@@ -391,7 +418,8 @@ Item {
 
   Process {
     id: fingerprintCheckProc
-    command: ["bash", "-c", "if [[ -f /etc/pam.d/simba-lock-fingerprint ]] && command -v fprintd-list >/dev/null 2>&1 && fprintd-list \"$USER\" 2>/dev/null | grep -qi finger; then echo yes; else echo no; fi"]
+    // biometria: digital cadastrada no fprintd ou rosto ligado (simba-setup-security-face)
+    command: ["bash", "-c", "if [[ -f /etc/pam.d/simba-lock-fingerprint ]] && { [[ -e /etc/simba/rosto-ativo ]] || { command -v fprintd-list >/dev/null 2>&1 && fprintd-list \"$USER\" 2>/dev/null | grep -qi finger; }; }; then echo yes; else echo no; fi"]
     stdout: StdioCollector { id: fingerprintCheckStdout; waitForEnd: true }
     onExited: {
       root.fingerprintConfigured = String(fingerprintCheckStdout.text || "").trim() === "yes"

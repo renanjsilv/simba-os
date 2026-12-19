@@ -199,6 +199,52 @@ tela_conta() {
   HOST_PADRAO=${NEW_USER}-pc
 }
 
+# Outras pessoas que vão usar o computador (cada uma com a própria conta). Com mais de
+# uma conta o login automático não é oferecido: a máquina abre na tela de escolha.
+EXTRA_LOGIN=() EXTRA_NOME=() EXTRA_SENHA=() EXTRA_ADMIN=()
+tela_outras_contas() {
+  [ "$MODO" = distribuivel ] || return 0
+  EXTRA_LOGIN=() EXTRA_NOME=() EXTRA_SENHA=() EXTRA_ADMIN=()
+  cabecalho "$(t "Outras pessoas" "Other people")"; recuo
+  pergunta "$(t "Mais alguém vai usar este computador?" "Will anyone else use this computer?")" \
+    "$(t "Cada pessoa tem a própria conta, arquivos e configurações. Dá para criar depois em Configurações › Contas." "Each person gets their own account, files and settings. You can also add them later in Settings › Accounts.")"
+  gum confirm --padding "0 0 0 $REC" --affirmative "$(t "Sim, adicionar" "Yes, add")" --negative "$(t "Não" "No")" --default=false \
+    "$(t "Adicionar outra conta?" "Add another account?")" || return 0
+  local nome login sug adm l existe
+  while :; do
+    while :; do
+      cabecalho "$(t "Outra pessoa" "Another person")"; recuo
+      pergunta "$(t "Nome" "Name")" "$(t "Como essa pessoa vai ser chamada no sistema." "How the system should call this person.")"
+      nome=$(entrada "" --placeholder "$(t "Ana Lima" "Anna Lee")") || continue
+      nome=$(printf '%s' "$nome" | tr -d ':,\n' | sed 's/^ *//; s/ *$//')
+      [ -n "$nome" ] && break
+    done
+    sug=$(printf '%s' "${nome%% *}" | iconv -f utf-8 -t ascii//TRANSLIT 2>/dev/null | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9')
+    [[ ${sug:-x} =~ ^[a-z_] ]] || sug=pessoa
+    while :; do
+      cabecalho "$(t "Outra pessoa" "Another person")"; recuo
+      pergunta "$(t "Nome de usuário" "Username")" "$(t "Letras minúsculas e números, sem espaços." "Lowercase letters and numbers, no spaces.")"
+      login=$(entrada "$sug") || continue
+      existe=; [ "$login" = "$NEW_USER" ] && existe=1
+      for l in "${EXTRA_LOGIN[@]}"; do [ "$l" = "$login" ] && existe=1; done
+      if [ -n "$existe" ]; then aviso "$(t "Esse nome de usuário já foi usado." "That username is already taken.")"; continue; fi
+      [[ $login =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$login" != root ] && break
+      aviso "$(t "Use letras minúsculas, números, - ou _ (começando por letra)." "Use lowercase letters, numbers, - or _ (starting with a letter).")"
+    done
+    local guarda=$PASS1
+    ler_senha "$(t "Senha de $nome" "$nome's password")" "$(t "Essa pessoa usa para entrar e desbloquear a tela." "They use it to sign in and unlock the screen.")"
+    cabecalho "$(t "Outra pessoa" "Another person")"; recuo
+    pergunta "$(t "Administrador?" "Administrator?")" "$(t "Pode instalar programas, mudar o sistema e criar ou apagar contas." "Can install apps, change the system and create or delete accounts.")"
+    adm=n; gum confirm --padding "0 0 0 $REC" --affirmative "$(t "Sim" "Yes")" --negative "$(t "Não" "No")" --default=false "$(t "Tornar administrador?" "Make administrator?")" && adm=s
+    EXTRA_LOGIN+=("$login") EXTRA_NOME+=("$nome") EXTRA_SENHA+=("$PASS1") EXTRA_ADMIN+=("$adm")
+    PASS1=$guarda
+    cabecalho "$(t "Outras pessoas" "Other people")"; recuo
+    pergunta "$(t "Conta de $nome adicionada." "$nome's account added.")" ""
+    gum confirm --padding "0 0 0 $REC" --affirmative "$(t "Adicionar mais uma" "Add one more")" --negative "$(t "Pronto" "Done")" --default=false \
+      "$(t "Mais alguém?" "Anyone else?")" || break
+  done
+}
+
 ler_senha() {  # $1 título, $2 detalhe → PASS1
   while :; do
     cabecalho "$(t "Sua conta" "Your account")"; recuo
@@ -258,6 +304,8 @@ tela_tpm() {
 
 tela_login() {
   AUTO_LOGIN=n
+  # com outras contas a máquina abre na tela de escolha de conta (sem login automático)
+  [ ${#EXTRA_LOGIN[@]} -gt 0 ] && return 0
   cabecalho "$(t "Entrada" "Sign-in")"; recuo
   pergunta "$(t "Entrar sem senha ao ligar?" "Sign in without a password at startup?")" \
     "$(t "Mais rápido, mas qualquer pessoa que ligar o computador entra na sua conta." "Faster, but anyone who turns the computer on gets into your account.")"
@@ -288,6 +336,7 @@ tela_resumo() {
   local l
   {
     [ "$MODO" = distribuivel ] && printf '%s\t%s (%s)\n' "$(t "Conta" "Account")" "$FULLNAME" "$NEW_USER"
+    [ ${#EXTRA_LOGIN[@]} -gt 0 ] && printf '%s\t%s\n' "$(t "Outras" "Others")" "$(IFS=,; echo "${EXTRA_NOME[*]}" | sed 's/,/, /g')"
     printf '%s\t%s\n' "$(t "Computador" "Computer")" "$HOST"
     printf '%s\t%s\n' "$(t "Idioma" "Language")" "$( [ "$SYS_LANG" = en_US ] && echo English || echo "Português (Brasil)")"
     printf '%s\t%s\n' "$(t "Teclado" "Keyboard")" "$KEYMAP"
@@ -403,6 +452,7 @@ while :; do
   tela_idioma
   tela_teclado
   tela_conta
+  tela_outras_contas
   [ "$MODO" = distribuivel ] || ler_senha "$(t "Senha do disco" "Disk password")" "$(t "Pedida ao ligar o computador (os usuários e senhas de login continuam os mesmos)." "Asked at startup (login users and passwords stay the same).")"
   tela_computador
   tela_disco
@@ -563,6 +613,13 @@ if [ "$MODO" = distribuivel ]; then
   done
   x arch-chroot "$T" usermod -c "$FULLNAME" "$NEW_USER"
   printf '%s:%s\n' "$NEW_USER" "$PASS1" | x arch-chroot "$T" chpasswd
+  # outras pessoas (tela_outras_contas): contas novas a partir do /etc/skel
+  for i in "${!EXTRA_LOGIN[@]}"; do
+    if [ "${EXTRA_ADMIN[$i]}" = s ]; then g=(-G wheel); else g=(); fi
+    x arch-chroot "$T" useradd -m -s /bin/bash "${g[@]}" -c "${EXTRA_NOME[$i]}" "${EXTRA_LOGIN[$i]}" &&
+      printf '%s:%s\n' "${EXTRA_LOGIN[$i]}" "${EXTRA_SENHA[$i]}" | x arch-chroot "$T" chpasswd ||
+      echo "aviso: conta ${EXTRA_LOGIN[$i]} não criada" >> "$LOG"
+  done
 fi
 
 # ---------------------------------------------------------------- marca

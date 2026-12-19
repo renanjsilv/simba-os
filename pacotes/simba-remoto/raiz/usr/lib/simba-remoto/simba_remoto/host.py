@@ -405,6 +405,10 @@ class Servidor:
         self.tarefas = []
         self.estado_rede = {}
         self.inicio = time.time()
+        try:                                # aberto pelo simba-remoto-vigia: vale desde quando ele começou
+            self.inicio = min(self.inicio, float(os.environ.get("SIMBA_REMOTO_INICIO") or self.inicio))
+        except ValueError:
+            pass
         self.falhas = []
         self.fichas = {}                    # id -> {chave, nome, expira}
         self.vizinhos = {}                  # código -> {nome, so, ip, visto}: PCs nesta rede
@@ -440,6 +444,7 @@ class Servidor:
         self.canal = CanalDHT(self.dht, self.chaves, "host")
         self.tarefas.append(asyncio.ensure_future(self._laco_dht()))
         self.tarefas.append(asyncio.ensure_future(self._diagnostico(loop)))
+        self.tarefas.append(asyncio.ensure_future(self._ofertas_da_vigia()))
 
     async def _diagnostico(self, loop):
         upnp = await loop.run_in_executor(None, self.upnp.descobrir)
@@ -654,6 +659,47 @@ class Servidor:
                 ultimo_aquecer = time.monotonic()
                 asyncio.ensure_future(self.canal.aquecer())
             await asyncio.sleep(1.0)
+
+    async def _ofertas_da_vigia(self):
+        """Pedidos que o simba-remoto-vigia (Rust, residente leve) recebeu e que fizeram este
+        processo abrir: $XDG_RUNTIME_DIR/simba-remoto/ofertas/*.json {origem, selado, addr}."""
+        pasta = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "simba-remoto" / "ofertas"
+        try:
+            arquivos = sorted(pasta.glob("*.json"))
+        except OSError:
+            return
+        for arq in arquivos:
+            try:
+                d = json.loads(arq.read_text())
+                arq.unlink()
+                selado = bytes.fromhex(d["selado"])
+            except (OSError, ValueError, KeyError):
+                continue
+            if time.time() - float(d.get("recebido", 0)) > 40:
+                continue
+            origem = "lan" if d.get("origem") == "lan" else "dht"
+            # nós e tokens de escrita da resposta que o vigia já tinha: responde sem buscar de novo
+            idade = time.time() - float(d.get("tokens_ts") or 0)
+            if d.get("tokens") and idade < 280 and not self.canal.tokens.get(self.canal.meus[0]):
+                try:
+                    alvos = [((ip, int(porta)), bytes.fromhex(tok)) for ip, porta, tok in d["tokens"]]
+                    self.canal.tokens[self.canal.meus[0]] = (time.monotonic() - idade, alvos)
+                except (TypeError, ValueError):
+                    pass
+            addr = tuple(d["addr"]) if origem == "lan" and d.get("addr") else None
+            if addr and self.lan:
+                async def responder(dados, addr=addr):
+                    for _ in range(3):
+                        self.lan.enviar(dados, addr)
+                        await asyncio.sleep(0.05)
+            else:
+                origem = "dht"
+
+                async def responder(dados):
+                    ok = await self.canal.enviar(dados)
+                    log.info("resposta gravada na DHT: %s", ok)
+            log.info("pedido recebido pelo vigia (%s)", origem)
+            await self._tratar(selado, responder, origem)
 
     async def _tratar(self, selado, responder, origem):
         try:

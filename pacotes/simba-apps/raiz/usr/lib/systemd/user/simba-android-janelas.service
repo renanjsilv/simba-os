@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Apps Android em janela de celular (modo emulador): escala, teclado e tamanho exato da janela
 # Só com o Android (Waydroid) instalado. Escuta o Hyprland; parado não gasta nada.
 ConditionPathExists=/usr/bin/waydroid

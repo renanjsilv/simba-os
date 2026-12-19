@@ -21,7 +21,9 @@ Scope {
       { id: "inicio", titulo: I18n.t("Início"), glifo: Icones.home } ] },
     { separador: true },
     { id: "g-contas", titulo: I18n.t("Contas"), glifo: Icones.accountCircle, paginas: [
-      { id: "contas", titulo: I18n.t("Contas"), aba: I18n.t("Sua conta"), glifo: Icones.accountCircle } ] },
+      { id: "contas", titulo: I18n.t("Contas"), aba: I18n.t("Sua conta"), glifo: Icones.accountCircle },
+      { id: "acesso", titulo: I18n.t("Opções de entrada"), glifo: Icones.lock },
+      { id: "usuarios", titulo: I18n.t("Usuários"), aba: I18n.t("Outros usuários"), glifo: Icones.account } ] },
     // Sistema, Bluetooth e dispositivos, Rede e internet, Personalização, Aplicativos.
     // Hora, idioma e atualizações ficam em Sistema › Sobre (é a mesma página).
     { id: "g-sistema", titulo: I18n.t("Sistema"), glifo: Icones.laptop, paginas: [

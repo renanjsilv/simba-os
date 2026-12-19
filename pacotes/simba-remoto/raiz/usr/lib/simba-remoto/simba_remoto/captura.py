@@ -17,7 +17,8 @@ import numpy as np  # noqa: E402
 log = logging.getLogger("simba-remoto.captura")
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "simba-remoto"
 TOKEN = CONFIG / "token-tela"
-LARGURA_MAX = 1280   # 720p: texto legível e bem mais leve em Wi-Fi 2.4GHz
+LARGURA_MAX = 1280   # sem GPU (x264/VP8 pela CPU): 720p, texto legível e leve em Wi-Fi 2.4GHz
+LARGURA_MAX_GPU = 1920   # com VA-API: resolução nativa até 1080p (celular deitado/zoom sem borrão)
 
 Gst.init(None)
 
@@ -157,10 +158,12 @@ class Captura:
             w, h = self.tamanho or (1920, 1080)
             # descobrir tamanho real em pixels pelo monitor do Hyprland (escala)
             w_px, h_px = _pixels_monitor(self.posicao, (w, h))
-            larg = min(LARGURA_MAX, w_px)
+            larg = min(LARGURA_MAX_GPU if self.va else LARGURA_MAX, w_px)
             larg -= larg % 2
             alt = int(round(h_px * larg / w_px / 4)) * 4      # I420 sem padding precisa de altura múltipla de 4
             self.largura, self.altura = larg, alt
+            # banda inicial proporcional aos pixels (4 Mb/s era para 720p); a rede ajusta depois
+            self.kbps = max(4000, min(self.kbps_max(), 4000 * larg * alt // (1280 * 720)))
             fonte = (f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=250 always-copy=true ! "
                      f"videorate ! video/x-raw,framerate=30/1 ! ")
             self._montar(fonte, larg, alt)
@@ -233,9 +236,12 @@ class Captura:
             ev = GstVideo.video_event_new_upstream_force_key_unit(Gst.CLOCK_TIME_NONE, True, 0)
             sink.send_event(ev)
 
+    def kbps_max(self):
+        return 12000 if self.largura * self.altura > 1280 * 720 else 8000
+
     def banda(self, bps):
         """Teto de banda do H.264 (estimativa REMB do cliente); só muda se variar mais de 25%."""
-        kbps = max(500, min(8000, int(bps) // 1000))
+        kbps = max(500, min(self.kbps_max(), int(bps) // 1000))
         enc = getattr(self, "enc", None)
         if enc and abs(kbps - self.kbps) > self.kbps / 4:
             self.kbps = kbps

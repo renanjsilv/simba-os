@@ -1,9 +1,13 @@
 """Janela do Simba Remoto (GTK4 + libadwaita). O servidor (asyncio) roda numa thread."""
 import asyncio
 import logging
+import os
+import signal
 import subprocess
 import sys
 import threading
+import time
+from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -16,7 +20,7 @@ from .sinal import formatar_codigo  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
-VERSAO = "1.11"
+VERSAO = "1.12.1"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 # Mesmas cores do app do celular
@@ -565,6 +569,31 @@ class Janela(Adw.ApplicationWindow):
         self._iniciar_servidor()
 
 
+def vigia_pid():
+    """PID do simba-remoto-vigia (Rust) desta sessão, se estiver rodando: ele cuida da bandeja e
+    de escutar pedidos com o app fechado, então o app pode sair quando fica ocioso."""
+    try:
+        pasta = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "simba-remoto"
+        pid = int((pasta / "vigia.pid").read_text().strip())
+        if "vigia" in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace") or \
+                "remoto-vigia" in Path(f"/proc/{pid}/comm").read_text():
+            return pid
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+class _BandejaDoVigia:
+    """No lugar do Popen da bandeja: o ícone é do vigia."""
+    returncode = None
+
+    def poll(self):
+        return None if vigia_pid() else 0
+
+    def terminate(self):
+        pass
+
+
 def _notificar(titulo, texto):
     from pathlib import Path
     png = Path(__file__).with_name("simba.png")
@@ -591,6 +620,10 @@ class App(Adw.Application):
         """Ícone na bandeja (processo GTK 3 à parte). Sem AyatanaAppIndicator, o X fecha como antes."""
         from . import inicio
         inicio.padrao()
+        if vigia_pid():
+            self.bandeja = _BandejaDoVigia()
+            GLib.timeout_add_seconds(30, self._sair_se_ocioso)
+            return
         try:
             # simba-remoto-bandeja: versão nativa do simba-apps (~1 MB contra ~30 MB do GTK 3)
             import shutil
@@ -611,10 +644,41 @@ class App(Adw.Application):
                 self.janela.present()
         return False
 
-    def _sair(self):
+    def _sair(self, vigia_tambem=True):
+        if vigia_tambem:             # "Sair" desliga o acesso remoto de vez (o vigia junto)
+            pid = vigia_pid()
+            if pid:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
         if self.janela:
             self.janela._parar_servidor()
         self.quit()
+
+    def _sair_se_ocioso(self):
+        """Com o vigia rodando, o app (≈200 MB) não precisa ficar aberto: sem janela visível, sem
+        conexão e sem pedido esperando por SIMBA_REMOTO_OCIOSO minutos (padrão 2), ele sai e o
+        vigia volta a escutar."""
+        try:
+            limite = float(os.environ.get("SIMBA_REMOTO_OCIOSO", "2")) * 60
+        except ValueError:
+            limite = 120
+        srv = getattr(self.janela, "servidor", None) if self.janela else None
+        ocupado = (any(w.get_visible() for w in self.get_windows())
+                   or (srv is not None and srv.sessoes)
+                   or getattr(self.janela, "_dialogos", None)
+                   or not vigia_pid())
+        agora = time.monotonic()
+        if ocupado or limite <= 0:
+            self._ocioso_desde = None
+        elif getattr(self, "_ocioso_desde", None) is None:
+            self._ocioso_desde = agora
+        elif agora - self._ocioso_desde >= limite:
+            log.info("ocioso: saindo (o simba-remoto-vigia continua escutando pedidos)")
+            self._sair(vigia_tambem=False)
+            return False
+        return True
 
     def do_shutdown(self):
         if self.bandeja and self.bandeja.poll() is None:

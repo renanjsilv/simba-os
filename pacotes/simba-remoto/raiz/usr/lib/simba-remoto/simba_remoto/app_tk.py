@@ -15,7 +15,7 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.11"
+VERSAO = "1.12.1"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 

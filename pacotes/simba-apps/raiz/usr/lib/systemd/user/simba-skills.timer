@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Atualização diária das skills dos agentes de IA
 
 [Timer]

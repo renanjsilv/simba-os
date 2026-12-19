@@ -98,8 +98,22 @@ def serve():
 
     lock = threading.Lock()
     current = {"stop": None}
+    # Ocioso por DRACO_TTS_OCIOSO minutos (padrão 20, como o draco-stt; 0 = residente):
+    # sai e devolve a memória (~140 MB). O próximo `say` sobe o servidor de novo (~1 s).
+    ocioso_min = float(setting("DRACO_TTS_OCIOSO") or os.environ.get("DRACO_TTS_OCIOSO", "20") or 0)
+    estado = {"ativos": 0, "ultimo": time.monotonic()}
 
     def handle(conn):
+        with lock:
+            estado["ativos"] += 1
+        try:
+            _handle(conn)
+        finally:
+            with lock:
+                estado["ativos"] -= 1
+                estado["ultimo"] = time.monotonic()
+
+    def _handle(conn):
         stop = threading.Event()
         with lock:
             if current["stop"]:
@@ -114,8 +128,23 @@ def serve():
         finally:
             conn.close()
 
+    srv.settimeout(30)
     while True:
-        conn, _ = srv.accept()
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            with lock:
+                parado = estado["ativos"] == 0 and time.monotonic() - estado["ultimo"] > ocioso_min * 60
+            if ocioso_min > 0 and parado:
+                try:
+                    os.unlink(SOCK)
+                except OSError:
+                    pass
+                return
+            continue
+        conn.settimeout(None)
+        with lock:
+            estado["ultimo"] = time.monotonic()
         threading.Thread(target=handle, args=(conn,), daemon=True).start()
 
 

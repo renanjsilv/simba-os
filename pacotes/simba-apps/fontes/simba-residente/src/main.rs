@@ -4,6 +4,8 @@
 //! A função sai do nome com que o binário foi chamado (links em /usr/bin):
 //!   simba-sync-tray                     ícone da sincronização da Conta (Google Drive)
 //!   simba-remoto-bandeja                ícone do Simba Remoto (o app o abre e ele sai junto)
+//!   simba-remoto-vigia                  Simba Remoto em segundo plano: escuta pedidos e só abre
+//!                                       o app Python quando chega um (ícone da bandeja incluído)
 //!   xdg-desktop-portal-simba-wallpaper  backend do portal "Definir como plano de fundo"
 //! ou do 1º argumento: `simba-residente sync-tray|remoto-bandeja|portal-wallpaper`.
 //! Consultas rápidas (no lugar de scripts lentos): `simba-residente sync-status` (barra, ícone
@@ -16,6 +18,7 @@ mod pulse;
 mod fundo;
 mod portal;
 mod remoto;
+mod remoto_vigia;
 mod sync;
 
 use std::path::PathBuf;
@@ -28,12 +31,14 @@ fn main() {
     let funcao = match nome.as_str() {
         "simba-sync-tray" => "sync-tray".to_string(),
         "simba-remoto-bandeja" => "remoto-bandeja".to_string(),
+        "simba-remoto-vigia" => "remoto-vigia".to_string(),
         "xdg-desktop-portal-simba-wallpaper" => "portal-wallpaper".to_string(),
         _ => args.next().unwrap_or_default(),
     };
     let r = match funcao.as_str() {
         "sync-tray" => sync::main(),
         "remoto-bandeja" => remoto::main(),
+        "remoto-vigia" => remoto_vigia::main(), // Simba Remoto em segundo plano (sem o Python)
         "portal-wallpaper" => portal::main(),
         "sync-status" => sync::imprimir(), // estado da sincronização (ícone e barra)
         "central-estado" => central::estado(), // simba-central estado (barra › Central)

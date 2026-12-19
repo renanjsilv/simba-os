@@ -3,6 +3,7 @@
 //! quando o app fecha.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ksni::blocking::TrayMethods;
@@ -12,7 +13,7 @@ use zbus::zvariant::Value;
 
 use crate::{abrir, config_dir, rodar, Resultado};
 
-const APP_ID: &str = "com.simba.Remoto";
+pub(crate) const APP_ID: &str = "com.simba.Remoto";
 const ICONE_PNG: &str = "/usr/lib/simba-remoto/simba_remoto/simba.png";
 const AUTOSTART: &str = "[Desktop Entry]
 Type=Application
@@ -32,11 +33,11 @@ fn pasta_config() -> PathBuf {
     config_dir().join("simba-remoto")
 }
 
-fn arquivo_autostart() -> PathBuf {
+pub(crate) fn arquivo_autostart() -> PathBuf {
     config_dir().join("autostart").join(format!("{APP_ID}.desktop"))
 }
 
-fn codigo() -> String {
+pub(crate) fn codigo() -> String {
     std::fs::read_to_string(pasta_config().join("config.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
@@ -65,11 +66,15 @@ fn definir_autostart(ligar: bool) {
     let _ = std::fs::write(pasta_config().join("autostart-decidido"), "1");
 }
 
-struct Remoto {
-    con: Connection,
-    codigo: String,
-    auto: bool,
-    sair: bool,
+pub(crate) struct Remoto {
+    pub(crate) con: Connection,
+    pub(crate) codigo: String,
+    pub(crate) auto: bool,
+    pub(crate) sair: bool,
+    /// dono do ícone é o simba-remoto-vigia (fica mesmo sem o app aberto)
+    pub(crate) vigia: bool,
+    /// antes de abrir o app pelo ícone: o vigia solta as portas da rede local
+    pub(crate) ao_abrir: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Remoto {
@@ -79,9 +84,16 @@ impl Remoto {
         let params: (&str, Vec<Value>, std::collections::HashMap<&str, Value>) =
             (nome, vec![], Default::default());
         let r = self.con.call_method(Some(APP_ID), caminho.as_str(), Some("org.gtk.Actions"), "Activate", &params);
+        if self.vigia && nome == "sair" {
+            self.sair = true; // Sair desliga o acesso remoto: app (se aberto) e vigia
+            return;
+        }
         if r.is_err() {
             // app não está rodando: abre de novo (ou some, se era para sair)
             if nome == "mostrar" {
+                if let Some(f) = &self.ao_abrir {
+                    f();
+                }
                 abrir(&["simba-remoto"]);
             } else {
                 self.sair = true;
@@ -160,7 +172,7 @@ impl ksni::Tray for Remoto {
 pub fn main() -> Resultado {
     let con = Connection::session()?;
     let dbus = DBusProxy::new(&con)?;
-    let tray = Remoto { con: con.clone(), codigo: codigo(), auto: arquivo_autostart().exists(), sair: false };
+    let tray = Remoto { con: con.clone(), codigo: codigo(), auto: arquivo_autostart().exists(), sair: false, vigia: false, ao_abrir: None };
     let h = tray.assume_sni_available(true).spawn()?;
     let mut viu_app = false;
     loop {

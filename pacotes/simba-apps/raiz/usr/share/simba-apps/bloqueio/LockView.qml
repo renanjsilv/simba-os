@@ -60,12 +60,16 @@ Item {
     if (!mostrarLogin) mostrarLogin = true
     ocioso.restart()
     wakeRequested()
-    forcePasswordFocus()
+    if (outro || metodo !== "senha") teclasOutro.forceActiveFocus()
+    else forcePasswordFocus()
   }
 
   function baixar() {
     mostrarLogin = false
     menuEnergia = false
+    selecionado = ""
+    metodo = "senha"
+    opcoesAbertas = false
     passwordTextEdited("")
     forcePasswordFocus()      // continua recebendo as teclas para levantar de novo
   }
@@ -106,6 +110,75 @@ Item {
     watchChanges: true
     onFileChanged: reload()
   }
+  // Outras contas da máquina (simba-usuarios): com mais de uma, aparecem no canto
+  // inferior esquerdo do login, como no Windows. Clicar troca de usuário (a sessão
+  // atual continua bloqueada).
+  property var usuarios: []
+  // Como no Windows 11: clicar numa conta da lista a mostra no centro; a nossa pede a
+  // senha (ou a digital), a de outra pessoa mostra "Entrar", que troca de usuário.
+  property string selecionado: ""          // login de outra pessoa; "" = a conta bloqueada
+  property string metodo: "senha"          // senha | digital
+  property bool opcoesAbertas: false
+  readonly property var outro: {
+    if (!selecionado) return null
+    for (var i = 0; i < usuarios.length; i++) if (usuarios[i].login === selecionado && !usuarios[i].atual) return usuarios[i]
+    return null
+  }
+  // quais biometrias estão ligadas (a leitura em si é do Service.qml, pelo PAM)
+  property bool temDigital: false
+  property bool temRosto: false
+  Process {
+    id: procBiometria
+    running: root.fingerprintConfigured
+    command: ["bash", "-c", "[[ -e /etc/simba/rosto-ativo ]] && echo rosto; command -v fprintd-list >/dev/null && fprintd-list \"$USER\" 2>/dev/null | grep -qi finger && echo digital; true"]
+    stdout: StdioCollector {
+      onStreamFinished: { root.temRosto = text.indexOf("rosto") >= 0; root.temDigital = text.indexOf("digital") >= 0 }
+    }
+  }
+  readonly property var metodos: {
+    var m = [ { id: "senha", glifo: "󰌆", dica: I18n.t("Senha") } ]
+    if (temRosto) m.push({ id: "rosto", glifo: "󰄀", dica: I18n.t("Reconhecimento facial") })
+    if (temDigital) m.push({ id: "digital", glifo: "󰈷", dica: I18n.t("Impressão digital") })
+    return m
+  }
+
+  function selecionar(u) {
+    selecionado = u.atual ? "" : u.login
+    opcoesAbertas = false
+    levantar()
+    if (outro) teclasOutro.forceActiveFocus()
+  }
+  property string avisoTroca: ""
+  function entrarOutro() {
+    if (!outro || !inputEnabled || procTrocar.running) return
+    avisoTroca = ""
+    procTrocar.command = ["simba-usuarios", "trocar", outro.login]
+    procTrocar.running = true
+  }
+  Process {
+    id: procTrocar
+    onExited: function(code) {
+      if (code === 3) root.avisoTroca = I18n.t("Para trocar de usuário, reinicie o computador uma vez. Depois disso a troca funciona direto daqui.")
+      else if (code !== 0) root.avisoTroca = I18n.t("Não foi possível abrir a tela de entrada. Tente de novo.")
+    }
+  }
+  // A tela de entrada (SDDM) usa o mesmo papel de parede, foto e nome desta tela.
+  function publicar() {
+    if (backgroundPath) Quickshell.execDetached(["simba-usuarios", "publicar", backgroundPath, nomeExibido])
+  }
+  onBackgroundPathChanged: publicar()
+  onNomeExibidoChanged: publicar()
+  Process {
+    id: procUsuarios
+    running: true
+    command: ["simba-usuarios", "listar"]
+    stdout: StdioCollector {
+      onStreamFinished: { try { root.usuarios = JSON.parse(text) || [] } catch (e) { root.usuarios = [] } }
+    }
+  }
+  onMostrarLoginChanged: if (mostrarLogin && !procUsuarios.running) procUsuarios.running = true
+  onSelecionadoChanged: avisoTroca = ""
+
   Process {
     id: procGecos
     running: true
@@ -216,7 +289,7 @@ Item {
           Image {
             id: foto
             anchors.fill: parent
-            source: "file://" + Quickshell.env("HOME") + "/.local/state/conta/foto.jpg"
+            source: "file://" + Quickshell.env("HOME") + "/.face"
             cache: false
             asynchronous: true
             fillMode: Image.PreserveAspectCrop
@@ -226,7 +299,7 @@ Item {
           Rectangle { id: mascara; anchors.fill: parent; radius: width / 2; visible: false; layer.enabled: true }
           MultiEffect {
             anchors.fill: parent
-            visible: foto.status === Image.Ready
+            visible: foto.status === Image.Ready && !root.outro
             source: foto
             maskEnabled: true
             maskSource: mascara
@@ -235,10 +308,16 @@ Item {
           }
           Rectangle {
             anchors.fill: parent
-            visible: foto.status !== Image.Ready
+            visible: foto.status !== Image.Ready || !!root.outro
             radius: width / 2
             color: Qt.rgba(1, 1, 1, 0.16)
-            SimbaSimbolo { anchors.centerIn: parent; width: Math.round(avatar.tam * 0.58); height: width }
+            SimbaSimbolo { visible: !root.outro; anchors.centerIn: parent; width: Math.round(avatar.tam * 0.58); height: width }
+            Text {
+              visible: !!root.outro
+              anchors.centerIn: parent
+              text: root.outro ? root.outro.nome.charAt(0).toUpperCase() : ""
+              color: "white"; font.family: root.fonte; font.pixelSize: Math.round(avatar.tam * 0.42); font.weight: Font.Light
+            }
           }
         }
 
@@ -246,7 +325,7 @@ Item {
 
         Text {
           anchors.horizontalCenter: parent.horizontalCenter
-          text: root.nomeExibido
+          text: root.outro ? root.outro.nome : root.nomeExibido
           color: "white"
           font.family: root.fonte
           font.pixelSize: Math.round(Math.max(28, Math.min(40, login.height * 0.035)))
@@ -260,6 +339,7 @@ Item {
         // campo de senha com a seta de entrar (como o do Windows)
         Rectangle {
           id: campo
+          visible: !root.outro && root.metodo === "senha"
           anchors.horizontalCenter: parent.horizontalCenter
           width: Math.round(Math.max(280, Math.min(340, login.width * 0.2)))
           height: 36
@@ -370,14 +450,103 @@ Item {
           }
         }
 
+        // digital: a leitura já corre por trás (Service.qml); aqui só o aviso
+        Column {
+          visible: !root.outro && root.metodo !== "senha"
+          anchors.horizontalCenter: parent.horizontalCenter
+          spacing: 10
+          Text { anchors.horizontalCenter: parent.horizontalCenter; text: root.metodo === "rosto" ? "󰄀" : "󰈷"; color: "white"; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 40 }
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: root.metodo === "rosto" ? I18n.t("Olhe para a câmera") : I18n.t("Toque no leitor de impressão digital")
+            color: "white"; font.family: root.fonte; font.pixelSize: 15
+          }
+        }
+
+        // outra pessoa: "Entrar" leva à sessão dela (ou à tela de entrada, na senha dela)
+        Rectangle {
+          visible: !!root.outro
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Math.max(120, rotuloEntrar.implicitWidth + 48); height: 36; radius: 4
+          color: areaEntrarOutro.pressed ? Qt.rgba(1, 1, 1, 0.12) : (areaEntrarOutro.containsMouse || teclasOutro.activeFocus ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.2))
+          border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.35)
+          Text { id: rotuloEntrar; anchors.centerIn: parent; text: procTrocar.running ? I18n.t("Abrindo…") : I18n.t("Entrar"); color: "white"; font.family: root.fonte; font.pixelSize: 15 }
+          MouseArea { id: areaEntrarOutro; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.entrarOutro() }
+        }
+
+        Text {
+          visible: !!root.outro && root.avisoTroca !== ""
+          anchors.horizontalCenter: parent.horizontalCenter
+          topPadding: 14
+          width: 360; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+          text: root.avisoTroca
+          color: "white"; font.family: root.fonte; font.pixelSize: 14
+        }
+
+        // recebe as teclas quando não há campo de senha (outra pessoa ou digital)
+        Item {
+          id: teclasOutro
+          width: 1; height: 1
+          Keys.onPressed: function(event) {
+            root.wakeRequested(); ocioso.restart()
+            if (event.key === Qt.Key_Escape) {
+              if (root.menuEnergia) root.menuEnergia = false
+              else if (root.outro) { root.selecionado = ""; root.forcePasswordFocus() }
+              else root.baixar()
+              event.accepted = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+              if (root.outro) root.entrarOutro()
+              else { root.metodo = "senha"; Qt.callLater(root.forcePasswordFocus) }
+              event.accepted = true
+            }
+          }
+        }
+
         Item { width: 1; height: 14 }
+
+        // Opções de entrada (só aparecem se houver mais de um jeito configurado)
+        Column {
+          visible: !root.outro && root.metodos.length > 1
+          anchors.horizontalCenter: parent.horizontalCenter
+          spacing: 10
+          Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: I18n.t("Opções de entrada")
+            color: areaOpcoes.containsMouse ? "white" : Qt.rgba(1, 1, 1, 0.85)
+            font.family: root.fonte; font.pixelSize: 14
+            font.underline: areaOpcoes.containsMouse
+            MouseArea { id: areaOpcoes; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.opcoesAbertas = !root.opcoesAbertas; ocioso.restart() } }
+          }
+          Row {
+            visible: root.opcoesAbertas
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: 10
+            Repeater {
+              model: root.metodos
+              delegate: Rectangle {
+                required property var modelData
+                width: 40; height: 40; radius: 4
+                color: root.metodo === modelData.id ? Qt.rgba(1, 1, 1, 0.28) : (areaMetodo.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08))
+                border.width: root.metodo === modelData.id ? 1 : 0; border.color: Qt.rgba(1, 1, 1, 0.6)
+                Text { anchors.centerIn: parent; text: modelData.glifo; color: "white"; font.family: "JetBrainsMono Nerd Font"; font.pixelSize: 20 }
+                MouseArea {
+                  id: areaMetodo; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                  onClicked: {
+                    root.metodo = modelData.id; ocioso.restart()
+                    if (modelData.id === "senha") Qt.callLater(root.forcePasswordFocus); else teclasOutro.forceActiveFocus()
+                  }
+                }
+              }
+            }
+          }
+        }
 
         Text {
           anchors.horizontalCenter: parent.horizontalCenter
           width: campo.width + 80
           horizontalAlignment: Text.AlignHCenter
           wrapMode: Text.WordWrap
-          visible: root.errorState
+          visible: root.errorState && !root.outro
           text: I18n.t("A senha está incorreta. Tente novamente.")
           color: "white"
           font.family: root.fonte
@@ -386,6 +555,65 @@ Item {
           layer.effect: MultiEffect { shadowEnabled: true; shadowColor: Qt.rgba(0, 0, 0, 0.6); shadowBlur: 0.5 }
         }
       }
+    }
+
+    // ── Contas (canto inferior esquerdo, como no Windows 11) ──
+    Column {
+      id: listaUsuarios
+      visible: root.mostrarLogin && root.usuarios.length > 1
+      anchors { left: parent.left; bottom: parent.bottom; leftMargin: 22; bottomMargin: 22 }
+      spacing: 4
+      Repeater {
+        model: root.usuarios
+        delegate: Rectangle {
+          id: itemUsuario
+          required property var modelData
+          readonly property bool escolhido: modelData.atual ? !root.outro : root.selecionado === modelData.login
+          width: Math.max(230, linhaUsuario.implicitWidth + 28)
+          height: 52
+          radius: 6
+          color: escolhido ? Qt.rgba(1, 1, 1, 0.2) : (areaUsuario.containsMouse ? Qt.rgba(1, 1, 1, 0.1) : "transparent")
+          Row {
+            id: linhaUsuario
+            anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 12
+            Item {
+              width: 34; height: 34
+              anchors.verticalCenter: parent.verticalCenter
+              Rectangle {
+                anchors.fill: parent; radius: 17
+                color: Qt.rgba(1, 1, 1, 0.22)
+                Text {
+                  anchors.centerIn: parent
+                  text: (itemUsuario.modelData.nome || itemUsuario.modelData.login).charAt(0).toUpperCase()
+                  color: "white"; font.family: root.fonte; font.pixelSize: 16; font.weight: Font.Medium
+                }
+              }
+              // a conta bloqueada usa a mesma foto do centro
+              Image { id: fotoMini; anchors.fill: parent; visible: false; source: itemUsuario.modelData.atual ? foto.source : ""; sourceSize: Qt.size(80, 80); fillMode: Image.PreserveAspectCrop; asynchronous: true; cache: false }
+              Rectangle { id: mascaraMini; anchors.fill: parent; radius: 17; visible: false; layer.enabled: true }
+              MultiEffect {
+                anchors.fill: parent; visible: fotoMini.status === Image.Ready
+                source: fotoMini; maskEnabled: true; maskSource: mascaraMini; maskThresholdMin: 0.5; maskSpreadAtMin: 1.0
+              }
+            }
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: itemUsuario.modelData.atual ? root.nomeExibido : itemUsuario.modelData.nome
+              color: "white"; font.family: root.fonte; font.pixelSize: 15
+            }
+          }
+          MouseArea {
+            id: areaUsuario
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.selecionar(itemUsuario.modelData)
+          }
+        }
+      }
+      layer.enabled: true
+      layer.effect: MultiEffect { shadowEnabled: true; shadowColor: Qt.rgba(0, 0, 0, 0.45); shadowBlur: 0.5 }
     }
 
     // ── 3. Energia (canto inferior direito, nas duas telas) ──

@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Serviço em segundo plano da Loja de apps (Bazaar)
 PartOf=graphical-session.target
 After=graphical-session.target

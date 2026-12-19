@@ -1953,7 +1953,23 @@ class App(Adw.Application):
         self.connect("window-removed", lambda *a: GLib.idle_add(self._sair_se_livre))
 
     def _sair_se_livre(self):
-        if getattr(self, "_codigo_mudou", False) and not any(isinstance(w, Janela) for w in self.get_windows()):
+        livre = not any(isinstance(w, Janela) for w in self.get_windows())
+        if getattr(self, "_codigo_mudou", False) and livre:
+            self.quit()
+            return False
+        # Sem janela por EXPLORADOR_OCIOSO minutos (padrão 15; 0 = sempre residente): encerra e
+        # devolve a memória (~130 MB). O próximo `explorador` o acorda pelo D-Bus (~0,6 s).
+        if livre:
+            minutos = float(os.environ.get("EXPLORADOR_OCIOSO", "15") or 0)
+            if minutos > 0:
+                if getattr(self, "_ocioso_id", 0):
+                    GLib.source_remove(self._ocioso_id)
+                self._ocioso_id = GLib.timeout_add_seconds(int(minutos * 60), self._sair_ocioso)
+        return False
+
+    def _sair_ocioso(self):
+        self._ocioso_id = 0
+        if not any(isinstance(w, Janela) for w in self.get_windows()):
             self.quit()
         return False
 

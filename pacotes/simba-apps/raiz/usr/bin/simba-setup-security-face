@@ -1,0 +1,57 @@
+#!/bin/bash
+# simba-setup-security-face — reconhecimento facial (Howdy) para a tela de bloqueio, sudo e
+# polkit. Só com câmera infravermelha (simba-hw-camera-ir). Roda num terminal.
+#   simba-setup-security-face           instala, cadastra o rosto e liga
+#   simba-setup-security-face --remover desliga e apaga os rostos cadastrados
+set -e
+PAM_BLOQ=/etc/pam.d/simba-lock-fingerprint     # o bloqueio usa esse arquivo para biometria
+
+linha_howdy() {
+  if [[ -e /usr/lib/security/pam_howdy.so ]]; then echo "auth       sufficient                  pam_howdy.so"
+  else echo "auth       sufficient                  pam_python.so /lib/security/howdy/pam.py"; fi
+}
+
+# o arquivo do bloqueio: rosto (se ligado) e/ou digital (se cadastrada)
+refazer_pam_bloqueio() {
+  local rosto=$1 digital=0
+  command -v fprintd-list >/dev/null && fprintd-list "$USER" 2>/dev/null | grep -qi finger && digital=1
+  if (( !rosto && !digital )); then sudo rm -f "$PAM_BLOQ"; return; fi
+  { echo "#%PAM-1.0"
+    (( rosto )) && linha_howdy
+    (( digital )) && echo "auth       sufficient                  pam_fprintd.so"
+    echo "auth       requisite                   pam_deny.so"
+    echo "account    include                     system-local-login"
+  } | sudo tee "$PAM_BLOQ" >/dev/null
+}
+
+if [[ ${1:-} == --remover ]]; then
+  sudo howdy -U "$USER" clear -y 2>/dev/null || true
+  for f in /etc/pam.d/sudo /etc/pam.d/polkit-1; do sudo sed -i '/pam_howdy\.so\|howdy\/pam\.py/d' "$f" 2>/dev/null || true; done
+  sudo rm -f /etc/simba/rosto-ativo
+  refazer_pam_bloqueio 0
+  echo "Reconhecimento facial desligado."; exit 0
+fi
+
+echo -e "\e[32mReconhecimento facial\n\e[0m"
+if ! dev=$(simba-hw-camera-ir); then
+  echo -e "\e[31mNenhuma câmera infravermelha encontrada. Webcam comum não é segura para isso.\e[0m"; exit 1
+fi
+echo "Câmera infravermelha: $dev"
+
+simba-pkg-aur-add howdy || { echo -e "\e[31mNão foi possível instalar o Howdy.\e[0m"; exit 1; }
+
+cfg=$(ls /etc/howdy/config.ini /usr/lib/security/howdy/config.ini 2>/dev/null | head -1)
+[[ -n $cfg ]] && sudo sed -i "s#^device_path *=.*#device_path = $dev#" "$cfg"
+
+echo -e "\nOlhe para a câmera…"
+sudo howdy -U "$USER" add || { echo -e "\e[31mO cadastro do rosto falhou.\e[0m"; exit 1; }
+echo -e "\nAgora o teste: olhe para a câmera de novo."
+sudo howdy -U "$USER" test >/dev/null 2>&1 || true
+
+linha=$(linha_howdy)
+for f in /etc/pam.d/sudo /etc/pam.d/polkit-1; do
+  [[ -f $f ]] && ! grep -q 'pam_howdy\.so\|howdy/pam\.py' "$f" && sudo sed -i "1i $linha" "$f"
+done
+sudo mkdir -p /etc/simba && sudo touch /etc/simba/rosto-ativo
+refazer_pam_bloqueio 1
+echo -e "\e[32m\nPronto! O reconhecimento facial está ligado.\e[0m"

@@ -1,4 +1,6 @@
 [Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema sddm) não precisa disso
+ConditionUser=!@system
 Description=Avisa quando o chaveiro de senhas vai pedir senha a cada início
 After=graphical-session.target
 PartOf=graphical-session.target

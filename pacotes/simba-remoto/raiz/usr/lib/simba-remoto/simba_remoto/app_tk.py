@@ -15,7 +15,7 @@ from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes
 from .sinal import formatar_codigo
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.13.0"
+VERSAO = "1.13.1"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 
@@ -528,9 +528,6 @@ class App:
             responder(res)
         self.dialogos[sid] = DialogoPedido(self.root, info, r)
         self.root.bell()
-        if self.bandeja:
-            self.bandeja.avisar("Pedido de acesso remoto",
-                                f"{info.get('nome') or 'Alguém'} quer acessar este computador.")
 
     def _fechar_dialogo(self, sid):
         d = self.dialogos.pop(sid, None)

@@ -14,6 +14,7 @@ VERDE, VERDE_HOVER = "#2F9E57", "#36B064"
 VERMELHO, VERMELHO_HOVER = "#D9443F", "#E5524D"
 CORES_INICIAIS = ["#E2574C", "#3D7BD9", "#2F9E57", "#A45CD6", "#D98A2B", "#2B9CA8"]
 PRAZO = 60
+RECOLHER_EM = 8000       # ms até o painel virar a pílula do canto (se o mouse não estiver nele)
 
 
 def _botao(pai, texto, cmd, fundo, hover, tam=11, padx=18, pady=10):
@@ -192,6 +193,12 @@ class PainelSessoes:
         self.todos = E.Botao(self.caixa, "Desconectar todos", lambda: self._desconectar(None), tam=10,
                              peso="bold", pady=8)
         self.tempos = []
+        # recolhido: só as fotos e um resumo; clique abre de novo
+        self.pilula = tk.Frame(d, bg=E.CARTAO, padx=E.px(8), pady=E.px(6), cursor="hand2")
+        self.sids = set()
+        self.lista_atual = []
+        self._timer = None
+        self.recolhido = False
         d.withdraw()
         self._tique()
 
@@ -206,12 +213,83 @@ class PainelSessoes:
         else:
             self.todos.pack_forget()
         d = self.janela
+        self.lista_atual = list(lista)
+        sids = {x.get("sid") for x in lista}
+        novos = sids - self.sids
+        self.sids = sids
         if not lista:
+            self._parar_timer()
             d.withdraw()
             return
+        if novos or not self.recolhido:
+            self.expandir()                 # alguém entrou: mostra completo e recolhe depois
+        else:
+            self._montar_pilula()
+            self._mostrar()
+
+    def _mostrar(self):
+        d = self.janela
         d.deiconify()
         self._posicionar()
         d.after(80, self._posicionar)                # o tamanho real só fica certo depois de mostrar
+
+    def expandir(self):
+        self.recolhido = False
+        self.pilula.pack_forget()
+        self.caixa.pack(fill="both", expand=True)
+        self._mostrar()
+        self._agendar()
+
+    def recolher(self):
+        self._parar_timer()
+        if not self.lista_atual:
+            return
+        self.recolhido = True
+        self.caixa.pack_forget()
+        self._montar_pilula()
+        self.pilula.pack(fill="both", expand=True)
+        self._mostrar()
+
+    def _montar_pilula(self):
+        for w in self.pilula.winfo_children():
+            w.destroy()
+        ls = self.lista_atual
+        for x in ls[:3]:
+            foto_redonda(self.pilula, x.get("nome"), x.get("foto"), 28, E.CARTAO).pack(side="left", padx=(0, E.px(2)))
+        texto = f"{ls[0].get('nome') or 'Alguém'} conectado" if len(ls) == 1 else f"{len(ls)} pessoas conectadas"
+        tk.Label(self.pilula, text=texto, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10, "bold")).pack(
+            side="left", padx=(E.px(6), E.px(8)))
+        if any(x.get("pausado") for x in ls):
+            estado, cor = "pausado", "#E0A84F"
+        elif all(not x.get("controle", True) for x in ls):
+            estado, cor = "vendo", "#9FB8E8"
+        else:
+            estado, cor = "controlando", "#6FCF8F"
+        tk.Label(self.pilula, text=f"● {estado}", bg=E.CARTAO, fg=cor, font=E.fonte(9)).pack(side="left")
+        tk.Label(self.pilula, text="  ⌃", bg=E.CARTAO, fg=E.APAGADO, font=E.fonte(10)).pack(side="left")
+        for w in [self.pilula] + self.pilula.winfo_children():
+            w.bind("<Button-1>", lambda e: self.expandir())
+            w.configure(cursor="hand2")
+
+    def _agendar(self):
+        self._parar_timer()
+        self._timer = self.janela.after(RECOLHER_EM, self._tempo_acabou)
+
+    def _parar_timer(self):
+        if self._timer:
+            self.janela.after_cancel(self._timer)
+            self._timer = None
+
+    def _tempo_acabou(self):
+        self._timer = None
+        d = self.janela
+        px_, py_ = d.winfo_pointerxy()
+        dentro = (d.winfo_rootx() <= px_ < d.winfo_rootx() + d.winfo_width()
+                  and d.winfo_rooty() <= py_ < d.winfo_rooty() + d.winfo_height())
+        if dentro:
+            self._agendar()                 # a pessoa está com o mouse no painel: espera mais
+        else:
+            self.recolher()
 
     def _posicionar(self):
         d = self.janela

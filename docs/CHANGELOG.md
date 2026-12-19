@@ -5,6 +5,14 @@ Cada versão é uma ISO de instalação. Quem já tem o Simba OS instalado receb
 
 ## Atualização — 19 de dezembro de 2026
 
+**Simba Remoto 1.13.1**
+- **Um aviso só quando alguém conecta:** saiu a notificação repetida; fica só o painel do canto,
+  que depois de alguns segundos se recolhe numa barrinha com a foto de quem está conectado
+  (clique nela para abrir de novo).
+- **Teclado de PC do celular menor:** ocupa bem menos espaço e deixa a tela do computador visível.
+  O botão no próprio teclado aumenta, se preferir.
+- **Novidades da atualização no celular com rolagem:** o texto longo não passa mais do fim da tela.
+
 **Simba Remoto 1.13 (celular, Windows e Linux)**
 - **Pedido de acesso com foto e nome de quem está conectando:** o computador mostra a foto da conta
   (Windows ou Simba OS) ou a escolhida no celular, o nome da pessoa e o aparelho. Dá para aceitar

@@ -12,6 +12,8 @@ from .perfil import descricao_aparelho
 
 TITULO_PEDIDO = "Simba Remoto - pedido de acesso"
 TITULO_PAINEL = "Simba Remoto - acesso ativo"
+TITULO_PILULA = "Simba Remoto - conectado"
+RECOLHER_EM = 8          # segundos até o painel virar a pílula do canto (se o mouse não estiver nele)
 PRAZO = 60
 
 CSS = b"""
@@ -32,6 +34,9 @@ CSS = b"""
 .estado-pausa { color: #E0A84F; font-size: 12px; }
 .estado-ok { color: #6FCF8F; font-size: 12px; }
 .estado-ver { color: #9FB8E8; font-size: 12px; }
+.pilula { background: #222428; border-radius: 99px; padding: 5px 14px 5px 6px; }
+.pilula-texto { font-weight: 700; font-size: 13px; }
+.ponto-ok { color: #6FCF8F; } .ponto-pausa { color: #E0A84F; } .ponto-ver { color: #9FB8E8; }
 """
 
 _css_ok = False
@@ -194,9 +199,20 @@ class PainelSessoes(Gtk.Window):
     def __init__(self, app, desconectar):
         _css()
         super().__init__(application=app, title=TITULO_PAINEL, resizable=False, default_width=390)
-        _regra_hypr(f'hl.window_rule({{ match = {{ title = "^{TITULO_PAINEL}$" }}, float = true, pin = true, '
-                    f'move = {{ "(monitor_w-window_w-24)", "(monitor_h-window_h-24)" }} }})')
+        canto = 'move = { "(monitor_w-window_w-24)", "(monitor_h-window_h-24)" }'
+        for t in (TITULO_PAINEL, TITULO_PILULA):     # não rouba o foco de quem está digitando
+            _regra_hypr(f'hl.window_rule({{ match = {{ title = "^{t}$" }}, float = true, pin = true, '
+                        f'no_initial_focus = true, {canto} }})')
         self._desconectar = desconectar
+        self._app = app
+        self._pilula = None
+        self._dentro = False
+        self._timer = 0
+        self._sids = set()
+        mov = Gtk.EventControllerMotion()
+        mov.connect("enter", lambda *_: self._mouse(True))
+        mov.connect("leave", lambda *_: self._mouse(False))
+        self.add_controller(mov)
         self.caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=14, margin_bottom=14,
                              margin_start=14, margin_end=14)
         self.lista = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -220,10 +236,58 @@ class PainelSessoes(Gtk.Window):
         for s in self.sessoes:
             self.lista.append(self._cartao(s))
         self.todos.set_visible(len(self.sessoes) > 1)
-        if self.sessoes:
-            self.set_visible(True)
-        else:
+        sids = {x.get("sid") for x in self.sessoes}
+        novos = sids - self._sids
+        self._sids = sids
+        if not self.sessoes:
+            self._parar_timer()
             self.set_visible(False)
+            if self._pilula:
+                self._pilula.set_visible(False)
+            return
+        if novos:
+            self.expandir()                 # alguém entrou: mostra completo e recolhe depois
+        elif self._pilula and self._pilula.get_visible():
+            self._pilula.atualizar(self.sessoes)
+
+    # ---- recolher na pílula do canto
+    def expandir(self):
+        if self._pilula:
+            self._pilula.set_visible(False)
+        self.present()
+        self._agendar()
+
+    def recolher(self):
+        self._parar_timer()
+        if not self.sessoes:
+            return
+        if self._pilula is None:
+            self._pilula = PilulaSessoes(self._app, self.expandir)
+        self._pilula.atualizar(self.sessoes)
+        self.set_visible(False)
+        self._pilula.present()
+
+    def _agendar(self):
+        self._parar_timer()
+        self._timer = GLib.timeout_add_seconds(RECOLHER_EM, self._tempo_acabou)
+
+    def _parar_timer(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _tempo_acabou(self):
+        self._timer = 0
+        if self._dentro:
+            self._agendar()                 # a pessoa está com o mouse no painel: espera mais
+        else:
+            self.recolher()
+        return False
+
+    def _mouse(self, dentro):
+        self._dentro = dentro
+        if not dentro and self.get_visible() and not self._timer:
+            self._agendar()
 
     def _cartao(self, s):
         c = Gtk.Box(spacing=12, css_classes=["cartao-sessao"])
@@ -262,3 +326,46 @@ class PainelSessoes(Gtk.Window):
         for lbl, s in getattr(self, "_tempos", []):
             self._texto_tempo(lbl, s)
         return True
+
+
+class PilulaSessoes(Gtk.Window):
+    """Painel recolhido: fotos de quem está conectado + resumo. Clique abre o painel completo."""
+
+    def __init__(self, app, abrir):
+        _css()
+        super().__init__(application=app, title=TITULO_PILULA, resizable=False, decorated=False)
+        self.add_css_class("pilula")
+        self.caixa = Gtk.Box(spacing=8)
+        self.set_child(self.caixa)
+        clique = Gtk.GestureClick()
+        clique.connect("released", lambda *_: abrir())
+        self.add_controller(clique)
+        self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+        self.connect("close-request", lambda *_: (abrir(), True)[1])
+
+    def atualizar(self, sessoes):
+        filho = self.caixa.get_first_child()
+        while filho:
+            prox = filho.get_next_sibling()
+            self.caixa.remove(filho)
+            filho = prox
+        fotos = Gtk.Box(spacing=0)
+        for i, x in enumerate(sessoes[:3]):
+            a = avatar(x.get("nome"), x.get("foto"), 28)
+            if i:
+                a.set_margin_start(-8)
+            fotos.append(a)
+        self.caixa.append(fotos)
+        if len(sessoes) == 1:
+            texto = f"{sessoes[0].get('nome') or 'Alguém'} conectado"
+        else:
+            texto = f"{len(sessoes)} pessoas conectadas"
+        self.caixa.append(Gtk.Label(label=texto, css_classes=["pilula-texto"], ellipsize=3, max_width_chars=24))
+        if any(x.get("pausado") for x in sessoes):
+            estado, cls = "pausado", "ponto-pausa"
+        elif all(not x.get("controle", True) for x in sessoes):
+            estado, cls = "vendo", "ponto-ver"
+        else:
+            estado, cls = "controlando", "ponto-ok"
+        self.caixa.append(Gtk.Label(label=f"● {estado}", css_classes=["nota", cls]))
+        self.caixa.append(Gtk.Image(icon_name="pan-up-symbolic", opacity=0.6))

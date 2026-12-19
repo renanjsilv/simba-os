@@ -20,7 +20,7 @@ from .sinal import formatar_codigo  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
-VERSAO = "1.13.0"
+VERSAO = "1.13.1"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 # Mesmas cores do app do celular
@@ -381,7 +381,6 @@ class Janela(Adw.ApplicationWindow):
     # ------------------------------------------------------------- interface
     def _dialogo_pedido(self, info, responder):
         from .telas_gtk import DialogoPedido
-        _notificar("Pedido de acesso remoto", f"{info.get('nome') or 'Alguém'} quer acessar este computador.")
         if not hasattr(self, "_dialogos"):
             self._dialogos = {}
         d = DialogoPedido(self.get_application(), info, responder)
@@ -403,9 +402,7 @@ class Janela(Adw.ApplicationWindow):
             from .telas_gtk import PainelSessoes
             self._painel_sessoes = PainelSessoes(
                 self.get_application(), lambda sid: self.servidor and self._no_loop(self.servidor.desconectar, sid))
-        self._painel_sessoes.atualizar(lista)
-        if lista:
-            self._painel_sessoes.present()
+        self._painel_sessoes.atualizar(lista)          # mostra, recolhe e reabre sozinho
 
     def esquecer_aparelhos(self):
         if self.servidor:
@@ -450,8 +447,6 @@ class Janela(Adw.ApplicationWindow):
             total = d.get("total", 1)
             titulo = f"{total} conexões ativas" if total > 1 else f"{d['nome']} está conectado"
             self._estado(titulo, seguro, True, True)
-            _notificar("Simba Remoto", f"{d['nome']} está " + ("vendo e controlando esta tela." if d.get("controle", True)
-                                                              else "vendo esta tela."))
         elif tipo == "sessao_encerrada":
             restantes = d.get("restantes", 0)
             _notificar("Simba Remoto", f"{d.get('nome', 'Dispositivo')} desconectou.")

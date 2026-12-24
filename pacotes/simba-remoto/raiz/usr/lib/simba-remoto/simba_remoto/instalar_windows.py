@@ -25,7 +25,7 @@ CANCELADO = 1223                                    # ERROR_CANCELLED: recusou a
 
 
 def _versao():
-    from .app_tk import VERSAO
+    from .versao import VERSAO
     return VERSAO
 
 
@@ -185,6 +185,21 @@ def _atalhos():
 
 
 # ------------------------------------------------------------------ instalar
+def _por_no_lugar(destino, tentativas):
+    """Este .exe passa a ser `destino`, mesmo que o antigo ainda esteja terminando de fechar."""
+    novo = destino.with_suffix(".novo")
+    shutil.copyfile(sys.executable, novo)
+    for _ in range(tentativas):
+        try:
+            os.replace(novo, destino)
+            return
+        except OSError:
+            time.sleep(0.25)
+    # ainda aberto: um .exe em uso não pode ser trocado, mas pode mudar de nome
+    os.replace(destino, destino.with_name(f"{int(time.time())}.antigo"))
+    os.replace(novo, destino)
+
+
 def _copiar(todos):
     """Copia o .exe e registra o programa (com permissão de administrador se for para todos)."""
     destino = pasta(todos) / EXE
@@ -194,13 +209,7 @@ def _copiar(todos):
             velho.unlink()
         except OSError:
             pass
-    novo = destino.with_suffix(".novo")
-    shutil.copyfile(sys.executable, novo)
-    try:
-        os.replace(novo, destino)
-    except OSError:                       # ainda aberto: um .exe em uso não pode ser trocado, mas pode mudar de nome
-        os.replace(destino, destino.with_name(f"{int(time.time())}.antigo"))
-        os.replace(novo, destino)
+    _por_no_lugar(destino, 8)
     with winreg.CreateKeyEx(_raiz(todos), CHAVE, 0, winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as k:
         for n, v in (("DisplayName", NOME), ("DisplayVersion", _versao()), ("Publisher", "Simba OS"),
                      ("DisplayIcon", str(destino)), ("InstallLocation", str(destino.parent)),
@@ -235,10 +244,51 @@ def instalar(todos=True, area_de_trabalho=True):
     return alvo
 
 
+def _abrir_exe(exe, *args):
+    """Abre outro .exe nosso, independente deste. O Windows passa adiante a pasta de bibliotecas do processo: sem
+    limpar, o outro usaria as nossas, em pasta temporária, e este ficaria preso sem conseguir apagá-la ao sair."""
+    k = ctypes.WinDLL("kernel32")
+    k.SetDllDirectoryW.argtypes = [W.LPCWSTR]
+    k.SetDllDirectoryW(None)
+    try:
+        amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+        subprocess.Popen([str(exe), *args], env=amb, cwd=str(Path(exe).parent), close_fds=True)
+    finally:
+        k.SetDllDirectoryW(getattr(sys, "_MEIPASS", None))
+
+
 def abrir_instalado(alvo):
     """Abre o programa instalado; ele espera este processo sair (só um Simba Remoto por vez)."""
-    amb = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-    subprocess.Popen([str(alvo), f"--aguardar={os.getpid()}"], env=amb, cwd=str(alvo.parent), close_fds=True)
+    _abrir_exe(alvo, f"--aguardar={os.getpid()}")
+
+
+# ------------------------------------------------------------------ atualizar
+def precisa_permissao():
+    """Instalado em Arquivos de Programas: só um administrador troca o programa."""
+    return os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) == os.path.normcase(str(pasta(True)))
+
+
+def aplicar_atualizacao(exe, *como):
+    """Abre o .exe novo, já conferido, para ele tomar o lugar deste. Quem chama encerra o programa em seguida."""
+    _abrir_exe(exe, f"--atualizar={os.path.abspath(sys.executable)}", f"--aguardar={os.getpid()}", *como)
+
+
+def _tomar_o_lugar(alvo, args):
+    aqui = os.path.normcase(str(alvo.parent))
+    try:
+        if aqui == os.path.normcase(str(pasta(True))):
+            cod = _como_administrador("--instalar-arquivos")
+            if cod:
+                raise OSError(f"código {cod}")
+        elif aqui == os.path.normcase(str(pasta(False))):
+            _copiar(False)
+        else:                                            # usado sem instalar: troca o arquivo onde ele está
+            _por_no_lugar(alvo, 40)
+        log.info("atualizado para %s", _versao())
+    except OSError as e:
+        log.warning("atualização: %s", e)                # a antiga continua lá e abre de novo
+    if "--nao-abrir" not in args:
+        _abrir_exe(alvo, f"--aguardar={os.getpid()}", *(a for a in args if a == "--segundo-plano"))
 
 
 # ------------------------------------------------------------------ desinstalar
@@ -318,6 +368,10 @@ def ao_iniciar(args, segundo_plano=False):
     for a in args:
         if a.startswith("--aguardar=") and a[11:].isdigit():
             _aguardar(int(a[11:]))
+    for a in args:
+        if a.startswith("--atualizar="):
+            _tomar_o_lugar(Path(a[12:]), args)
+            return True
     if rodando_instalado():
         from . import inicio                             # o "iniciar com o Windows" passa a apontar para cá
         if inicio.ligado():

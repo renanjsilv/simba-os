@@ -17,10 +17,10 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 from .config import (carregar_config, definir_senha, novo_codigo,  # noqa: E402
                      obter_recentes, remover_recente, salvar_config)
 from .sinal import formatar_codigo  # noqa: E402
+from .versao import VERSAO  # noqa: E402
 
 log = logging.getLogger("simba-remoto")
 
-VERSAO = "1.16.0"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 # Mesmas cores do app do celular
@@ -101,6 +101,9 @@ class Janela(Adw.ApplicationWindow):
         tit.append(_rotulo("Simba Remoto", "titulo-app"))
         tit.append(_rotulo(SLOGAN, "apagado"))
         cab.append(tit)
+        self.aviso_versao = Adw.Banner(button_label="Reiniciar")
+        self.aviso_versao.connect("button-clicked", lambda *_: self.app.reiniciar_atualizado())
+        caixa.append(self.aviso_versao)
         caixa.append(cab)
 
         # duas colunas (janela 16:9): acessar à esquerda, este computador à direita
@@ -779,6 +782,7 @@ class App(Adw.Application):
         self.codigo_inicial = codigo_inicial
         self.segundo_plano = segundo_plano
         self.bandeja = None
+        self.reabrir = False
         for nome, f in (("mostrar", lambda *_: self.activate()), ("sair", lambda *_: self._sair())):
             a = Gio.SimpleAction.new(nome, None)
             a.connect("activate", f)
@@ -848,6 +852,20 @@ class App(Adw.Application):
             return False
         return True
 
+    def _versao_pronta(self, r):
+        if self.janela:
+            self.janela.aviso_versao.set_title(f"A versão {r['versao']} está pronta")
+            self.janela.aviso_versao.set_margin_bottom(12)
+            self.janela.aviso_versao.set_revealed(True)
+
+    def reiniciar_atualizado(self):
+        srv = self.janela.servidor
+        if self.janela.conexoes() or (srv is not None and srv.sessoes):
+            self.janela.aviso_versao.set_title("Encerre a conexão atual e clique em Reiniciar para atualizar")
+            return
+        self.reabrir = True
+        self._sair(vigia_tambem=False)
+
     def do_shutdown(self):
         if self.bandeja and self.bandeja.poll() is None:
             self.bandeja.terminate()
@@ -872,6 +890,9 @@ class App(Adw.Application):
             self.hold()          # janela escondida não encerra o app
             self._iniciar_bandeja()
             self.janela = Janela(self, self.codigo_inicial)
+            from . import atualizar
+            GLib.timeout_add_seconds(3, lambda: atualizar.abriu_bem())      # None: roda uma vez só
+            atualizar.vigiar(lambda r: GLib.idle_add(self._versao_pronta, r))
             a = Gio.SimpleAction.new("novo-codigo", None)
             a.connect("activate", lambda *_: self.janela.trocar_codigo())
             self.add_action(a)
@@ -898,4 +919,11 @@ class App(Adw.Application):
 def main(codigo_alvo=None, segundo_plano=False):
     from .__main__ import configurar_log
     configurar_log()
-    sys.exit(App(codigo_inicial=codigo_alvo, segundo_plano=segundo_plano).run(sys.argv))
+    app = App(codigo_inicial=codigo_alvo, segundo_plano=segundo_plano)
+    codigo = app.run(sys.argv)
+    from . import atualizar
+    atualizar.abriu_bem()               # também quando só entregou o pedido à janela já aberta
+    if app.reabrir:
+        os.environ.pop("PYTHONPATH", None)
+        os.execvp("simba-remoto", ["simba-remoto"])
+    sys.exit(codigo)

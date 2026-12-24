@@ -13,9 +13,9 @@ from . import tk_estilo as E
 from .config import (carregar_config, definir_senha, novo_codigo, obter_recentes, remover_recente,
                      salvar_config)
 from .sinal import formatar_codigo
+from .versao import VERSAO
 
 log = logging.getLogger("simba-remoto")
-VERSAO = "1.16.0"
 SLOGAN = "Acesse seus computadores de qualquer lugar"
 
 
@@ -151,6 +151,12 @@ class App:
         self.root.after(50, self._iniciar_servidor)
         from .perfil import foto_conta
         threading.Thread(target=foto_conta, daemon=True, name="foto").start()     # já pronta ao conectar
+        self.versao_nova = None
+        if sys.platform == "win32":
+            from . import atualizar
+            for ms in (15_000, 90_000):              # quem trouxe esta versão pode ainda estar fechando
+                self.root.after(ms, atualizar.limpar_windows)
+            atualizar.vigiar(lambda x: self.eventos.put(("versao", x["versao"])))
         if self._instalavel(perguntar=True) and not codigo_inicial and not segundo_plano:
             self.root.after(1500, self._dialogo_instalar)
         if codigo_inicial:
@@ -167,6 +173,11 @@ class App:
         self.faixa = Abas(r, self.mostrar_aba, self.fechar_aba, self.ir_para_inicio)
         self.faixa.pack(fill="x", side="top")
         r.bind("<F11>", lambda e: self.aba and self.tela_cheia(not self.em_tela_cheia))
+        self.aviso_versao = tk.Frame(r, bg=E.CARTAO, padx=E.px(20), pady=E.px(8))      # aparece com versão nova
+        self.lbl_versao = tk.Label(self.aviso_versao, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10))
+        self.lbl_versao.pack(side="left")
+        E.Botao(self.aviso_versao, "Atualizar agora", self._atualizar_agora, estilo="principal", tam=9,
+                pady=4).pack(side="right")
         self.tela = tk.Canvas(r, bg=E.FUNDO, highlightthickness=0, bd=0)
         self.tela.pack(fill="both", expand=True)
         base = self.base = tk.Frame(self.tela, bg=E.FUNDO, padx=E.px(20), pady=E.px(18))
@@ -760,6 +771,8 @@ class App:
                         self._dialogo_pedido(*ev[1:])
                     elif ev[0] == "bandeja":
                         self._comando_bandeja(ev[1])
+                    elif ev[0] == "versao":
+                        self._versao_pronta(ev[1])
                     elif ev[0] == "fechar_pedido":
                         self._fechar_dialogo(ev[1])
                     else:
@@ -1040,7 +1053,54 @@ class App:
             self.bandeja.avisar("O Simba Remoto continua ligado",
                                 "Este PC segue pronto para acesso. Abra ou saia pelo ícone perto do relógio.")
 
+    # ------------------------------------------------------------------ atualização
+    def _versao_pronta(self, versao):
+        from . import instalar_windows as I
+        self.versao_nova = versao
+        self.lbl_versao.config(text=f"A versão {versao} do Simba Remoto está pronta.")
+        self.aviso_versao.pack(fill="x", side="top", after=self.faixa)
+        if I.precisa_permissao() and self.bandeja and self.root.state() == "withdrawn":
+            self.bandeja.avisar(f"Simba Remoto {versao}", "Abra o Simba Remoto e clique em Atualizar agora.")
+        self.root.after(1000, self._atualizar_se_ocioso)
+
+    def _em_uso(self):
+        return bool(self.conexoes or self.dialogos or (self.servidor and self.servidor.sessoes))
+
+    def _atualizar_se_ocioso(self):
+        """Só com a janela escondida e ninguém conectado; em Arquivos de Programas o Windows exige um clique."""
+        from . import atualizar, instalar_windows as I
+        if self.root.state() == "withdrawn" and not self._em_uso() and not I.precisa_permissao() \
+                and not atualizar.ja_tentou(self.versao_nova):
+            self._aplicar_versao("--segundo-plano")
+            return
+        self.root.after(30_000, self._atualizar_se_ocioso)
+
+    def _atualizar_agora(self):
+        if self._em_uso():
+            self.lbl_versao.config(text="Encerre a conexão atual e clique em Atualizar agora.")
+            return
+        self._aplicar_versao()
+
+    def _aplicar_versao(self, *como):
+        from . import atualizar, instalar_windows as I
+        versao, self.versao_nova = self.versao_nova, None
+        try:
+            atualizar.anotar_tentativa(versao)
+            I.aplicar_atualizacao(atualizar.baixado(versao), *como)
+        except OSError:
+            log.exception("atualizar")
+            self.lbl_versao.config(text="Não foi possível atualizar agora. O Simba Remoto tenta de novo mais tarde.")
+            if "--nao-abrir" in como:
+                self._sair()
+            return
+        self._sair()
+
     def _sair(self):
+        if self.versao_nova:                    # sai e já deixa a versão nova no lugar
+            from . import instalar_windows as I
+            if not I.precisa_permissao():
+                self._aplicar_versao("--nao-abrir")
+                return
         self._parar_servidor()
         if self.bandeja:
             self.bandeja.fechar()

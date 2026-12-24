@@ -203,7 +203,7 @@ O `simba-nativo` leva cópias da libinput, da libseat e das outras bibliotecas c
 ficam de fora, porque são presas ao driver de vídeo. A ação **Vigia das bibliotecas** instala o Simba todo dia num Arch
 atualizado (e no `testing`, que chega antes) e falha quando está na hora de recompilar.
 
-`ferramentas/publicar-remoto <versão> <arquivos>` troca o APK e o executável do Simba Remoto no release fixo `simba-remoto`.
+O Simba Remoto e o Simba Web têm repositórios próprios, de onde vêm as atualizações deles: [simba-remoto](https://github.com/renanjsilv/simba-remoto) e [simba-web](https://github.com/renanjsilv/simba-web). O release fixo `simba-remoto` daqui só atende links antigos (`ferramentas/publicar-remoto`).
 
 Na primeira publicação, rode `ferramentas/criar-chave` para gerar a chave GPG de assinatura.
 A chave privada fica só na máquina de quem publica.

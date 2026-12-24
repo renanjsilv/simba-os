@@ -4,5 +4,22 @@
 if [ "$*" = "--segundo-plano" ] && [ -z "$SIMBA_REMOTO_SEM_VIGIA" ] && command -v simba-remoto-vigia >/dev/null 2>&1; then
   exec simba-remoto-vigia
 fi
-export PYTHONPATH="/usr/lib/simba-remoto/vendor:/usr/lib/simba-remoto${PYTHONPATH:+:$PYTHONPATH}"
+S=${SIMBA_REMOTO_SISTEMA:-/usr/lib/simba-remoto}
+D=${XDG_DATA_HOME:-$HOME/.local/share}/simba-remoto
+programa=$S
+# Versão baixada do GitHub (já conferida pela assinatura): usada se for mais nova que a do pacote.
+if [ -r "$D/atual" ] && [ -r "$S/versao" ]; then
+  read -r nova < "$D/atual" || true
+  read -r base < "$S/versao" || true
+  if [ -n "$(find "$D/abrindo" -mmin +1 2>/dev/null)" ]; then
+    # a marca ficou da última vez: a versão nova não abriu
+    echo "simba-remoto: a versão $nova não abriu; usando a do sistema" >&2
+    rm -rf "$D/atual" "$D/abrindo" "$D/versoes"
+  elif [ "$nova" != "$base" ] && [ "$(printf '%s\n%s\n' "$nova" "$base" | sort -V | tail -n1)" = "$nova" ] &&
+       [ -f "$D/versoes/$nova/simba_remoto/__main__.py" ]; then
+    programa=$D/versoes/$nova
+    [ -e "$D/abrindo" ] || : > "$D/abrindo"
+  fi
+fi
+export PYTHONPATH="$S/vendor:$programa${PYTHONPATH:+:$PYTHONPATH}"
 exec /usr/bin/python3 -m simba_remoto "$@"

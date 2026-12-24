@@ -17,7 +17,7 @@
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
 DIR="$(dirname "$0")"
 LIB="$DIR/../lib"
-CLASS='^brave-.*youtube\.com' # the web app; a browser tab titled "YouTube" must not match
+CLASS='^(simba-web|brave)-.*youtube\.com' # the web app; a browser tab titled "YouTube" must not match
 
 background=0
 args=()
@@ -59,11 +59,11 @@ play() {
   fi
   # A window hidden before playback starts never starts playing: wait for it.
   for i in $(seq 1 75); do
-    "$DIR/dr-midia" --player brave status | grep -q Playing && break
+    "$DIR/dr-midia" --player navegador status | grep -q Playing && break
     sleep 0.2
   done
   simbactl dispatch "simba.dsp.window.move({ workspace = \"special:scratchpad\", follow = false, window = \"address:$new\" })" >/dev/null
-  if "$DIR/dr-midia" --player brave status | grep -q Playing; then
+  if "$DIR/dr-midia" --player navegador status | grep -q Playing; then
     echo "Tocando no YouTube em segundo plano: https://youtu.be/$id"
   else
     echo "Abri o vídeo em segundo plano, mas ele não começou a tocar (anúncio ou login?): https://youtu.be/$id"
@@ -105,9 +105,9 @@ case $1 in
     play "$(tail -1 <<<"$latest" | cut -d' ' -f1)"
     ;;
   pausar | continuar | alternar | avancar | avançar | voltar)
-    "$DIR/dr-midia" --player brave "$@"
+    "$DIR/dr-midia" --player navegador "$@"
     ;;
-  status) "$DIR/dr-midia" --player brave status ;;
+  status) "$DIR/dr-midia" --player navegador status ;;
   proximo | próximo) key shift+n ;;
   tela-cheia) key f ;;
   legendas) key c ;;

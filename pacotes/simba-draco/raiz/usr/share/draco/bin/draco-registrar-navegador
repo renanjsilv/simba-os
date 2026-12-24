@@ -1,4 +1,5 @@
 #!/bin/bash
+# (No Simba Web isto já vem pronto; aqui é para quem instala outro navegador.)
 # Registra no navegador a extensão "definir como papel de parede" do Draco (Google Fotos e
 # imagens da web): manifesto native messaging apontando para o host instalado pelo pacote e
 # a pasta da extensão no --load-extension dos *-flags.conf que já existirem.
@@ -11,7 +12,7 @@ EXT=/usr/share/draco/extensions/wallpaper
 
 for dir in "$HOME/.config/BraveSoftware/Brave-Browser" "$HOME/.config/BraveSoftware/Brave-Browser-Beta" \
            "$HOME/.config/chromium" "$HOME/.config/google-chrome"; do
-  [ -d "$dir" ] || [ "$dir" = "$HOME/.config/BraveSoftware/Brave-Browser" ] || continue
+  [ -d "$dir" ] || continue
   mkdir -p "$dir/NativeMessagingHosts"
   cat > "$dir/NativeMessagingHosts/com.draco.wallpaper.json" <<JSON
 {

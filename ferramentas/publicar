@@ -13,7 +13,7 @@ R="$(cd "$(dirname "$0")/.." && pwd)"
 source "$R/ferramentas/config.sh"
 source "$R/ferramentas/repo.sh"
 checar_gh
-# pacotes do AUR republicados com versão nova (ex.: correção de segurança do Brave): só avisa
+# pacotes do AUR republicados com versão nova (ex.: correção de segurança): só avisa
 if ! atrasados=$("$R/ferramentas/verificar-aur" --silencioso); then
   printf 'AVISO: receitas do AUR atrasadas — atualize e construa antes de publicar:\n%s\n' "$atrasados" >&2
 fi

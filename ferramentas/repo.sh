@@ -18,7 +18,7 @@ enviar_repo() {
   (
     cd "$pasta"
     rm -f "$nome".db* "$nome".files*
-    # o GitHub troca ":" por "." no nome dos arquivos (época, ex.: brave-bin-1:1.2-1): renomeia
+    # o GitHub troca ":" por "." no nome dos arquivos (época, ex.: pacote-1:1.2-1): renomeia
     # antes do repo-add, para o banco já apontar para o nome que o GitHub vai guardar
     for f in *:*.pkg.tar.zst *:*.pkg.tar.zst.sig; do [[ -e $f ]] && mv -f "$f" "${f//:/.}"; done
     # só a versão mais nova de cada pacote entra no banco

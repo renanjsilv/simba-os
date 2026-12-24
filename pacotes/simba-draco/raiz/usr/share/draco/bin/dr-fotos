@@ -16,7 +16,7 @@
 # Uploading isn't automated (it needs the browser's file picker).
 
 DIR="$(dirname "$0")"
-CLASS='^brave-photos\.google\.com' # the web app only
+CLASS='^(simba-web|brave)-photos\.google\.com' # the web app only
 BASE=https://photos.google.com
 
 focus_photos() {
@@ -69,15 +69,20 @@ case $1 in
     dir="$HOME/Pictures/Wallpapers"; [[ $1 == baixar ]] && dir=$(xdg-user-dir DOWNLOAD)
     mkdir -p "$dir"; mark=$(mktemp); sleep 0.2
     "$DIR/dr-key" shift+d # Google Photos shortcut: download the open photo
-    # Brave asks where to save: type the full target path into the Name field of the dialog.
-    "$DIR/dr-win" wait 'xdg-desktop-portal' 8 >/dev/null || { rm -f "$mark"; echo "A janela de salvar não abriu." >&2; exit 1; }
-    "$DIR/dr-win" focus 'xdg-desktop-portal' >/dev/null; sleep 0.4
-    "$DIR/dr-key" ctrl+a -t "$dir/foto-$(date +%Y%m%d-%H%M%S).jpg" -s 300 Return
-    f=""
+    down=$(xdg-user-dir DOWNLOAD); alvo="$dir/foto-$(date +%Y%m%d-%H%M%S)"; f=""
+    if [[ $(simbactl activewindow -j | jq -r .class) == brave-* ]]; then
+      # Brave asks where to save: type the full target path into the Name field of the dialog.
+      "$DIR/dr-win" wait 'xdg-desktop-portal' 8 >/dev/null || { rm -f "$mark"; echo "A janela de salvar não abriu." >&2; exit 1; }
+      "$DIR/dr-win" focus 'xdg-desktop-portal' >/dev/null; sleep 0.4
+      "$DIR/dr-key" ctrl+a -t "$alvo.jpg" -s 300 Return
+      down=$dir
+    fi
+    # Simba Web saves straight to the downloads folder (.crdownload until it's done).
     for _ in $(seq 40); do
-      f=$(find "$dir" -maxdepth 1 -type f -newer "$mark" -name 'foto-*' -size +1k | head -1)
+      f=$(find "$down" -maxdepth 1 -type f -newer "$mark" -size +1k \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.heic' \) | head -1)
       [[ -n $f ]] && break; sleep 0.5
     done
+    [[ -n $f && $f != "$alvo".* ]] && mv -n "$f" "$alvo.${f##*.}" && f="$alvo.${f##*.}"
     rm -f "$mark"
     [[ -n $f ]] || { echo "Não consegui baixar a foto (tem uma foto aberta no visualizador?)." >&2; exit 1; }
     if [[ $1 == baixar ]]; then echo "Foto baixada: $f"; exit 0; fi

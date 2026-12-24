@@ -832,26 +832,26 @@ def login():
             subprocess.Popen(["notify-send", "-a", "Draco", "-u", "critical", "Draco",
                               "Não consegui instalar o Claude Code. Verifique a internet e tente de novo."])
             return
-    braves = lambda: {c["address"] for c in json.loads(subprocess.run(
+    janelas = lambda: {c["address"] for c in json.loads(subprocess.run(
         ["simbactl", "clients", "-j"], capture_output=True, text=True).stdout or "[]")
-        if c.get("class") == "brave-browser"}
+        if c.get("class") in ("simba-web", "brave-browser")}
     # open the login in its own browser window (xdg-open shim), so closing it later
     # leaves the user's other tabs alone
     shim = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "draco-login-bin")
     os.makedirs(shim, exist_ok=True)
     with open(os.path.join(shim, "xdg-open"), "w") as f:
-        f.write('#!/bin/sh\nexec brave --new-window "$@" >/dev/null 2>&1\n')
+        f.write('#!/bin/sh\nexec simba-web --nova-janela "$@" >/dev/null 2>&1\n')
     os.chmod(os.path.join(shim, "xdg-open"), 0o755)
     env = {**os.environ, "PATH": shim + ":" + os.environ.get("PATH", ""),
            "BROWSER": os.path.join(shim, "xdg-open")}
-    before = braves()
+    before = janelas()
     subprocess.Popen(["notify-send", "-a", "Draco", "-i", "dialog-information", "Draco",
                       "Entre na sua conta Claude no navegador que abriu."])
     p = subprocess.Popen([CLAUDE, "auth", "login"], stdin=subprocess.DEVNULL, env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     new = set()
     for _ in range(100):
-        new = braves() - before
+        new = janelas() - before
         if new or p.poll() is not None:
             break
         time.sleep(0.1)

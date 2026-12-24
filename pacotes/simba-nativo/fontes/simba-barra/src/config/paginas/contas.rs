@@ -497,7 +497,7 @@ impl Contas {
         let herda = |id: &str, pai: &str| !(cat(id) == Some(false) || (self.s["categorias"].get(id).is_none() && cat(pai) == Some(false)));
         let linhas = [
             ("config", "Aparência", "Papel de parede, tema e barra", cat("config") != Some(false)),
-            ("brave", "Brave", "Favoritos e histórico", herda("brave", "historico")),
+            ("brave", "Navegador", "Favoritos e histórico", herda("brave", "historico")),
             ("terminal", "Terminal e atalhos", "Atalhos de teclado, terminal e Neovim", herda("terminal", "config")),
             ("draco", "Draco e Agentes de IA", "Preferências e conversas, sem chaves", herda("draco", "config")),
         ];
@@ -545,7 +545,7 @@ impl Contas {
         }
         if abrir { self.abrir_pacotes() }
         k.espaco(-4.0);
-        let nota = format!("{}{}{}", t("Último backup "), quando(self.st("ultima").as_str().unwrap_or("")), t(". Senhas salvas no Brave não saem do navegador."));
+        let nota = format!("{}{}{}", t("Último backup "), quando(self.st("ultima").as_str().unwrap_or("")), t(". Logins e senhas do navegador não vão para a nuvem."));
         k.paragrafo(&nota, T_CORPO, c.texto3);
     }
 

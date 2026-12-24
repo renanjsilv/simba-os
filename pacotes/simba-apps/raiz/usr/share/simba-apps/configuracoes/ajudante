@@ -174,7 +174,7 @@ padroes() {
   a=$(simba-default-agent 2>/dev/null)
   present() { (command -v "$1" >/dev/null 2>&1 || [[ -x "$HOME/.local/bin/$1" ]]) && echo true || echo false; }
   jq -n -c --arg b "$b" --arg t "$t" --arg e "$e" --arg a "$a" \
-    --argjson chromium "$(present chromium)" --argjson chrome "$(present google-chrome-stable)" --argjson brave "$(present brave)" \
+    --argjson simbaweb "$(present simba-web)" --argjson chromium "$(present chromium)" --argjson chrome "$(present google-chrome-stable)" --argjson brave "$(present brave)" \
     --argjson braveo "$(present brave-origin)" --argjson edge "$(present microsoft-edge-stable)" --argjson firefox "$(present firefox)" \
     --argjson zen "$(present zen-browser)" \
     --argjson alacritty "$(present alacritty)" --argjson foot "$(present foot)" --argjson ghostty "$(present ghostty)" --argjson kitty "$(present kitty)" \
@@ -184,7 +184,7 @@ padroes() {
     --argjson copilot "$(present copilot)" --argjson crush "$(present crush)" --argjson grok "$(present grok)" --argjson pi "$(present pi)" \
     --argjson omp "$(present omp)" --argjson muse "$(present muse)" --argjson cagent "$(present cursor-agent)" '{
     navegador: { atual: $b, opcoes: ([
-      {valor:"chromium", rotulo:"Chromium", ok:$chromium}, {valor:"chrome", rotulo:"Google Chrome", ok:$chrome},
+      {valor:"simba-web", rotulo:"Simba Web", ok:$simbaweb}, {valor:"chromium", rotulo:"Chromium", ok:$chromium}, {valor:"chrome", rotulo:"Google Chrome", ok:$chrome},
       {valor:"brave", rotulo:"Brave", ok:$brave}, {valor:"brave-origin", rotulo:"Brave Origin", ok:$braveo},
       {valor:"edge", rotulo:"Microsoft Edge", ok:$edge}, {valor:"firefox", rotulo:"Firefox", ok:$firefox}, {valor:"zen", rotulo:"Zen", ok:$zen}
     ] | map(select(.ok))) },

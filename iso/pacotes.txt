@@ -27,7 +27,7 @@ noto-fonts noto-fonts-emoji cantarell-fonts ttf-jetbrains-mono-nerd woff2-font-a
 gnome-themes-extra yaru-icon-theme gnome-keyring
 
 # aplicativos
-brave-bin nautilus nautilus-python sushi gnome-disk-utility gnome-text-editor evince imv mpv file-roller
+simba-web nautilus nautilus-python sushi gnome-disk-utility gnome-text-editor evince imv mpv file-roller
 foot btop fastfetch flatpak bazaar mise rclone tesseract tesseract-data-eng webkitgtk-6.0
 gvfs-mtp gvfs-smb udiskie ffmpegthumbnailer xdg-terminal-exec
 

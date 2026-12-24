@@ -31,6 +31,8 @@ import json
 import os
 import re
 import shutil
+import tempfile
+import sqlite3
 import socket
 import subprocess
 import sys
@@ -68,7 +70,7 @@ PASTA = "Simba Conta"
 
 CATEGORIAS = {
     "config": _t("Aparência"),
-    "brave": _t("Brave"),
+    "brave": _t("Navegador"),
     "terminal": _t("Terminal e atalhos"),
     "draco": _t("Draco e Agentes de IA"),
     "pacotes": _t("Programas instalados"),
@@ -106,8 +108,8 @@ INCLUIR = {
 }
 
 EXCLUIR = [
-    # navegadores (o histórico/favoritos do Brave vão à parte, copiados com segurança)
-    ".config/BraveSoftware", ".config/chromium", ".config/google-chrome", ".mozilla",
+    # navegadores: guardam sessões abertas. Histórico e favoritos vão à parte (ver preparar_extras)
+    ".config/simba-web", ".local/share/simba-web", ".config/BraveSoftware", ".config/chromium", ".config/google-chrome", ".mozilla",
     # grandes / regeneráveis / específicos da máquina
     ".config/hydralauncher", ".config/rclone", ".config/pulse", ".config/Electron",
     ".local/share/draco/venv", ".local/share/draco/wake-train", ".local/share/draco/voices",
@@ -138,6 +140,7 @@ LINKS = {}   # links simbólicos vistos no backup: rel → destino (vão em extr
 MAX_ARQUIVO = 200 * 1024 * 1024  # arquivos maiores que isso ficam de fora
 
 BRAVE = HOME / ".config/BraveSoftware/Brave-Browser/Default"
+SIMBA_WEB = HOME / ".config/simba-web"
 BRAVE_ARQS = ["History", "Bookmarks", "Favicons", "Top Sites", "Shortcuts"]
 
 
@@ -502,6 +505,8 @@ def preparar_extras(c, lista=()):
                     shutil.copy2(src, dest / a)
             else:
                 shutil.copy2(src, dest / a)
+    if cats.get("brave") or cats.get("historico"):
+        guardar_simba_web(EXTRA / "simba-web")
     unidades = subprocess.run(["systemctl", "--user", "list-unit-files", "--state=enabled", "--no-legend",
                                "--type=service,timer,path"], capture_output=True, text=True).stdout
     meus = [l.split()[0] for l in unidades.splitlines() if l.split() and (HOME / ".config/systemd/user" / l.split()[0]).exists()]
@@ -536,6 +541,8 @@ def preparar_extras(c, lista=()):
             "mtime": (EXTRA / "brave" / "Bookmarks").stat().st_mtime,
             "data": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         }
+    if (EXTRA / "simba-web/simba.db").exists():
+        meta["simba_web"] = True
     meta = registrar_dispositivo_local(meta)
     gravar_json(EXTRA / "links.json", LINKS)
     gravar_json(EXTRA / "meta.json", meta)
@@ -1634,7 +1641,7 @@ def ler_senha(valor):
 # flutuante e no centro — antes abria uma aba lado a lado, escondida atrás da janela (flutuante)
 # das boas-vindas, e parecia que o navegador demorava a abrir. A regra também está em
 # /usr/share/simba/default/compositor/apps/browser.lua; aqui vale para sessões abertas antes dela.
-CLASSE_LOGIN = r"^(brave|chrome|chromium|google-chrome|microsoft-edge|vivaldi|helium)-127\.0\.0\.1__.*$"
+CLASSE_LOGIN = r"^(simba-web|brave|chrome|chromium|google-chrome|microsoft-edge|vivaldi|helium)-127\.0\.0\.1__.*$"
 REGRA_LOGIN = ('simba.window_rule({ match = { class = "%s" }, float = true, center = true, '
                'size = { 560, 690 }, tag = "-chromium-based-browser" })' % CLASSE_LOGIN.replace("\\", "\\\\"))
 
@@ -1672,7 +1679,7 @@ def _navegador_chromium():
             d = ""
         if d:
             break
-    if not re.match(r"(brave|chromium|google-chrome|microsoft-edge|vivaldi|helium)", d):
+    if not re.match(r"(simba-web|brave|chromium|google-chrome|microsoft-edge|vivaldi|helium)", d):
         return None
     for base in (HOME / ".local/share/applications", Path("/usr/share/applications")):
         f = base / d
@@ -2195,7 +2202,10 @@ def puxar_alteracoes_remotas(silencioso=False, forcar=False):
                     if bm_remoto.exists():
                         if not bm_local.exists() or bm_remoto.read_bytes() != bm_local.read_bytes():
                             difere = True
-                    if difere:
+                    if difere and not shutil.which("brave"):
+                        if _brave_para_web(destino_temp):
+                            mudancas.append(_t("favoritos do navegador"))
+                    elif difere:
                         if _brave_aberto():
                             pendente = HOME / ".local/share/conta/brave-pendente"
                             if pendente.exists():
@@ -2210,6 +2220,17 @@ def puxar_alteracoes_remotas(silencioso=False, forcar=False):
                             mudancas.append(_t("favoritos do navegador"))
             except (subprocess.TimeoutExpired, Exception):
                 pass
+
+        if meta_remoto.get("simba_web") and any(config().get("categorias", {}).get(k, True) for k in ("brave", "historico")):
+            temp = Path(tempfile.mkdtemp(prefix="conta-web-"))
+            try:
+                r = rc("copy", f"{dados}/extra/simba-web", str(temp), check=False, timeout=60)
+                if r and r.returncode == 0 and (temp / "simba.db").exists() and juntar_simba_web(temp):
+                    mudancas.append(_t("favoritos do navegador"))
+            except (subprocess.SubprocessError, OSError, sqlite3.Error) as e:
+                print(f"simba-web: {e}", file=sys.stderr)
+            finally:
+                shutil.rmtree(temp, ignore_errors=True)
 
         # 4. Salva carimbo da sincronização remota e limpa conflito se resolvido
         salvar_estado(ultima_remota_aplicada=data_remota, remoto_meta=meta_remoto, conflito=None)
@@ -2703,8 +2724,12 @@ def cmd_restaurar(a):
                         pass
             aplicar_modos(ler_json(ext / "modos.json", {}))
             pendente = ""
-            # Histórico e favoritos do Brave
-            if (ext / "brave").is_dir():
+            # Histórico e favoritos do navegador (o backup antigo, do Brave, vai para o Simba Web)
+            if (ext / "simba-web/simba.db").exists():
+                juntar_simba_web(ext / "simba-web", tudo=True)
+            if (ext / "brave").is_dir() and not shutil.which("brave"):
+                _brave_para_web(ext / "brave", tudo=True)
+            elif (ext / "brave").is_dir():
                 if _brave_aberto():
                     dest = HOME / ".local/share/conta/brave-pendente"
                     if dest.exists():
@@ -2808,6 +2833,128 @@ def aplicar_modos(modos):
                 os.chmod(p, int(m))
             except OSError:
                 pass
+
+
+# ── Simba Web: favoritos, histórico e ajustes, sem cookies nem sessões ──────
+# As mesmas tabelas de src/motor/banco.rs do Simba Web. Dá para juntar com ele aberto (WAL).
+WEB_TABELAS = """
+CREATE TABLE IF NOT EXISTS favoritos(id INTEGER PRIMARY KEY, pai INTEGER NOT NULL DEFAULT 0, titulo TEXT NOT NULL, url TEXT, ordem INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS historico(url TEXT PRIMARY KEY, titulo TEXT NOT NULL, vezes INTEGER NOT NULL, quando INTEGER NOT NULL) WITHOUT ROWID;
+"""
+
+
+def guardar_simba_web(dest):
+    if not (SIMBA_WEB / "simba.db").exists():
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    de, para = sqlite3.connect(SIMBA_WEB / "simba.db", timeout=10), sqlite3.connect(dest / "simba.db")
+    try:
+        de.backup(para)
+        # os caminhos dos downloads só valem nesta máquina
+        para.execute("DROP TABLE IF EXISTS baixas")
+        para.commit()
+        para.execute("PRAGMA journal_mode=DELETE")
+        para.execute("VACUUM")
+    except sqlite3.Error as e:
+        print(f"simba-web: {e}", file=sys.stderr)
+        para.close()
+        (dest / "simba.db").unlink(missing_ok=True)
+    finally:
+        de.close()
+        para.close()
+    if (SIMBA_WEB / "simba.json").exists():
+        shutil.copy2(SIMBA_WEB / "simba.json", dest / "simba.json")
+
+
+def _juntar_web(arvore, historico, tudo=False):
+    """Soma favoritos [{nome, url | filhos}] e histórico [(url, título, vezes, quando em ms)] aos do
+    Simba Web e devolve quantos favoritos entraram. O que esta máquina já viu e apagou não volta,
+    a não ser numa restauração (tudo=True)."""
+    marca = ESTADO.parent / "web-vistos.json"
+    visto = ler_json(marca, {})
+    vistos, ate = set(visto.get("favoritos", [])), visto.get("ate", 0)
+    SIMBA_WEB.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(SIMBA_WEB / "simba.db", timeout=10)
+    chegaram = set()
+
+    def por(itens, pai):
+        n = 0
+        for i in itens:
+            nome, url = i.get("nome") or "", i.get("url")
+            if url:
+                chegaram.add(url)
+                if (url in vistos and not tudo) or con.execute("SELECT 1 FROM favoritos WHERE url=?", (url,)).fetchone():
+                    continue
+            else:
+                if not _tem_novo(i, () if tudo else vistos):
+                    continue
+                ja = con.execute("SELECT id FROM favoritos WHERE url IS NULL AND titulo=? AND pai=?", (nome, pai)).fetchone()
+                if ja:
+                    n += por(i.get("filhos", []), ja[0])
+                    continue
+            cur = con.execute("INSERT INTO favoritos(pai,titulo,url,ordem) VALUES(?,?,?,(SELECT coalesce(max(ordem),0)+1 FROM favoritos))",
+                              (pai, nome, url))
+            n += 1 if url else por(i.get("filhos", []), cur.lastrowid)
+        return n
+
+    try:
+        con.executescript(WEB_TABELAS)
+        with con:
+            n = por(arvore, 0)
+            novos = [h for h in historico if tudo or h[3] > ate]
+            con.executemany("INSERT INTO historico VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET "
+                            "vezes=max(vezes,excluded.vezes), quando=max(quando,excluded.quando)", novos)
+            aqui = {u for (u,) in con.execute("SELECT url FROM favoritos WHERE url IS NOT NULL")}
+    finally:
+        con.close()
+    gravar_json(marca, {"favoritos": sorted(vistos | chegaram | aqui), "ate": max([ate, *(h[3] for h in historico)])})
+    return n
+
+
+def _tem_novo(i, vistos):
+    return i["url"] not in vistos if i.get("url") else any(_tem_novo(f, vistos) for f in i.get("filhos", []))
+
+
+def juntar_simba_web(origem, tudo=False):
+    con = sqlite3.connect(f"file:{origem / 'simba.db'}?mode=ro", uri=True)
+    try:
+        filhos = {}
+        for i, pai, titulo, url in con.execute("SELECT id,pai,titulo,url FROM favoritos ORDER BY ordem,id"):
+            filhos.setdefault(pai, []).append((i, titulo, url))
+        historico = con.execute("SELECT url,titulo,vezes,quando FROM historico").fetchall()
+    finally:
+        con.close()
+
+    def monta(pai, fundo=0):
+        return [{"nome": t, "url": u} if u else {"nome": t, "filhos": monta(i, fundo + 1) if fundo < 30 else []}
+                for i, t, u in filhos.get(pai, [])]
+    n = _juntar_web(monta(0), historico, tudo)
+    # ajustes e sites da lateral: só para quem ainda não abriu o navegador aqui
+    if (origem / "simba.json").exists() and not (SIMBA_WEB / "simba.json").exists():
+        shutil.copy2(origem / "simba.json", SIMBA_WEB / "simba.json")
+        os.chmod(SIMBA_WEB / "simba.json", 0o600)
+    return n
+
+
+def _brave_para_web(origem, tudo=False):
+    """Favoritos e histórico guardados do Brave, numa máquina que não tem mais o Brave."""
+    def monta(itens):
+        return [{"nome": i.get("name", ""), "url": i["url"]} if i.get("type") == "url" else
+                {"nome": i.get("name", ""), "filhos": monta(i.get("children", []))} for i in itens]
+    raizes = ler_json(origem / "Bookmarks", {}).get("roots", {})
+    arvore = [f for r in raizes.values() if isinstance(r, dict) for f in monta(r.get("children", []))]
+    historico = []
+    if (origem / "History").exists():
+        con = sqlite3.connect(f"file:{origem / 'History'}?mode=ro&immutable=1", uri=True)
+        try:
+            # o Chromium conta microssegundos desde 1601
+            historico = con.execute("SELECT url,title,max(visit_count,1),last_visit_time/1000-11644473600000 FROM urls "
+                                    "WHERE hidden=0 AND url LIKE 'http%'").fetchall()
+        except sqlite3.Error as e:
+            print(f"brave: {e}", file=sys.stderr)
+        finally:
+            con.close()
+    return _juntar_web(arvore, historico, tudo)
 
 
 def _restaurar_brave(origem, guarda):

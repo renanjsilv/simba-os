@@ -1,5 +1,5 @@
 #!/bin/bash
-# dr-web: browser and quick web lookups for Draco (default browser: Brave).
+# dr-web: browser and quick web lookups for Draco (default browser: Simba Web).
 #
 #   dr-web abrir <url|site>            open in the browser (new tab if it's already open)
 #   dr-web pesquisar "<termos>"        open a Google search in the browser
@@ -12,7 +12,7 @@
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"
 DR_WIN="$(dirname "$0")/dr-win"
 LIB="$(dirname "$0")/../lib"
-BROWSER_CLASS='^brave-browser$'
+BROWSER_CLASS='^(simba-web|brave-browser)$'
 
 uri() { jq -rn --arg q "$1" '$q|@uri'; }
 

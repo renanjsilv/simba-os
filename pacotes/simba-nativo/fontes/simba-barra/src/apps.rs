@@ -82,8 +82,8 @@ impl Apps {
     pub fn da_classe(&self, classe: &str) -> String {
         let c = classe.to_lowercase();
         if let Some(i) = self.indice.get(&c) { return i.clone() }
-        // web app: brave-<site>__-Default
-        let web = ["brave-", "chrome-", "chromium-"].iter().find_map(|p| c.strip_prefix(p)).and_then(|r| r.strip_suffix("-default"));
+        // web app: simba-web-<site>__-Default
+        let web = ["simba-web-", "brave-", "chrome-", "chromium-"].iter().find_map(|p| c.strip_prefix(p)).and_then(|r| r.strip_suffix("-default"));
         if let Some(site) = web {
             let s = site.split('_').next().unwrap_or(site).trim_start_matches("www.");
             if let Some(i) = self.indice.get(&format!("web:{s}")) { return i.clone() }
@@ -162,9 +162,9 @@ mod testes {
     #[test]
     fn janela_acha_o_app_certo() {
         let lista = vec![app("jogo", "steam steam://rungameid/1", ""), app("steam", "/usr/bin/steam %U", ""), app("WhatsApp", "simba-launch-webapp https://web.whatsapp.com/", ""),
-            app("brave-browser", "env A=1 brave %U", ""), app("loja", "simba-loja", "io.bazaar")];
+            app("brave-browser", "env A=1 brave %U", ""), app("loja", "simba-loja", "io.bazaar"), app("simba-web", "simba-web %U", "simba-web")];
         let a = Apps { indice: indexar(&lista), lista, pastas_icones: vec![], icones: HashMap::new() };
-        for (c, id) in [("steam", "steam"), ("brave-web.whatsapp.com__-Default", "WhatsApp"), ("Brave", "brave-browser"), ("io.Bazaar", "loja"), ("org.x.steam", "steam"), ("nada", "")] { assert_eq!(a.da_classe(c), id, "{c}") }
+        for (c, id) in [("steam", "steam"), ("brave-web.whatsapp.com__-Default", "WhatsApp"), ("Brave", "brave-browser"), ("simba-web-web.whatsapp.com__-Default", "WhatsApp"), ("simba-web", "simba-web"), ("io.Bazaar", "loja"), ("org.x.steam", "steam"), ("nada", "")] { assert_eq!(a.da_classe(c), id, "{c}") }
     }
     #[test]
     fn atalho_traduzido_e_escondido() {

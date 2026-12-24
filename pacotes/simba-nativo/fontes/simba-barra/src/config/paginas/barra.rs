@@ -69,7 +69,7 @@ pub(crate) fn glifo_app(id: &str, classe: &str, nome: &str, cats: &[&str]) -> ch
         (&["contacts", "contatos"], '\u{F06CB}'), (&["=x", "twitter"], '\u{F0544}'),
         (&["=hey", "thunderbird", "geary", "evolution", "email", "e-mail", "gmail"], '\u{F01EE}'),
         (&["chromium", "chrome"], '\u{F02AF}'), (&["firefox", "librewolf", "zen-browser", "floorp"], '\u{F0239}'),
-        (&["brave", "browser", "navegador", "epiphany", "qutebrowser"], '\u{F059F}'),
+        (&["simba-web", "brave", "browser", "navegador", "epiphany", "qutebrowser"], '\u{F059F}'),
         (&["nautilus", "thunar", "dolphin", "nemo", "pcmanfm", "files", "arquivos"], '\u{F024B}'),
         (&["obsidian", "typora", "notes", "anota", "joplin", "logseq", "basecamp"], '\u{F082E}'),
         (&["libreoffice", "writer", "onlyoffice", "wps"], '\u{F0219}'),

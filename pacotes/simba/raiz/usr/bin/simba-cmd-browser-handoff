@@ -14,6 +14,7 @@ config="${XDG_CONFIG_HOME:-$HOME/.config}"
 # add flags of its own, which only running it can honour.
 traduzir=
 case $(type -P "$1") in
+/usr/bin/simba-web) profile=simba-web flags=simba-web-flags.conf ;;
 /usr/bin/chromium) profile=chromium flags=chromium-flags.conf ;;
 /usr/bin/google-chrome-stable) profile=google-chrome flags=chrome-flags.conf ;;
 /usr/bin/brave) profile=BraveSoftware/Brave-Browser flags=brave-flags.conf ;;

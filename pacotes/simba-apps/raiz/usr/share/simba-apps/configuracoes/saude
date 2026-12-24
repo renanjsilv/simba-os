@@ -89,7 +89,7 @@ def memoria():
 
 # nomes amigáveis dos processos mais comuns (o resto aparece pelo nome do programa)
 AMIGAVEL = {
-    "brave": "Brave", "simba-barra": "Barra e Configurações", "simba-composito": "Simba (janelas)",
+    "simba-web-motor": "Simba Web", "brave": "Brave", "simba-barra": "Barra e Configurações", "simba-composito": "Simba (janelas)",
     "qemu-system-x86": "Máquina virtual", "steam": "Steam", "steamwebhelper": "Steam", "WebKitWebProces": "Páginas web dos apps",
     "claude": "Agentes de IA", "codex": "Agentes de IA", "opencode": "Agentes de IA", "node": "Node.js", "obsidian": "Obsidian",
     "pipewire": "Som", "wireplumber": "Som", "Xwayland": "Apps X11 (Xwayland)",

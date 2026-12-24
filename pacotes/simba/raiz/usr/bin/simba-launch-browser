@@ -36,5 +36,7 @@ done
 if [[ -n $url && -n ${SIMBA_INSTANCIA:-} ]]; then
   # brave-nativo abre janelas de classe brave-browser
   app=$(basename "$browser_exec" -stable)
-  simba-compositor-focus-app "^${app%-nativo}.*$" || true
+  # as janelas de aplicativo do Simba Web começam igual (simba-web-<site>): só a do navegador
+  [[ $app == simba-web ]] && janela="^simba-web$" || janela="^${app%-nativo}.*$"
+  simba-compositor-focus-app "$janela" || true
 fi

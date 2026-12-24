@@ -19,7 +19,7 @@ DIRS = [os.path.expanduser("~/.local/share/applications"), "/usr/share/applicati
 
 # Spoken words -> desktop id (or a special entry below). Extend freely.
 ALIASES = {
-    "navegador": "brave-browser", "internet": "brave-browser", "browser": "brave-browser", "brave": "brave-browser",
+    "navegador": "simba-web", "internet": "simba-web", "browser": "simba-web", "simba web": "simba-web", "brave": "brave-browser",
     "arquivos": "org.gnome.Nautilus", "pastas": "org.gnome.Nautilus", "explorador de arquivos": "org.gnome.Nautilus",
     "gerenciador de arquivos": "org.gnome.Nautilus", "nautilus": "org.gnome.Nautilus",
     "terminal": "@terminal", "console": "@terminal",
@@ -52,9 +52,9 @@ def norm(s):
 
 def window_regex(app_id, exec_line, wmclass):
     m = re.search(r"simba-launch-webapp\s+(https?://[^\s\"']+)", exec_line)
-    if m:  # Simba web app in Brave: class is brave-<host><path>-Default
+    if m:  # Simba web app in the browser: class is simba-web-<host><path>-Default
         host = re.sub(r"^www\.", "", re.match(r"https?://([^/]+)", m.group(1)).group(1))
-        return "^brave-(www\\.)?" + re.escape(host)
+        return "^(simba-web|brave)-(www\\.)?" + re.escape(host)
     if wmclass and not wmclass.startswith("@@"):
         return "^" + re.escape(wmclass) + "$"
     binary = os.path.basename(exec_line.split()[0].strip('"')) if exec_line else ""

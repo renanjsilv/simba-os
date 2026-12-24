@@ -193,7 +193,7 @@ Toda atualização passa primeiro pelo canal de teste (`[simba-os-testing]`, rel
 Numa VM ou máquina de teste, `simba-canal teste` + **Atualizar tudo**; se estiver tudo certo,
 `ferramentas/promover` copia exatamente os pacotes testados (sem recompilar) para o `[simba-os]`.
 `ferramentas/publicar --direto` pula o teste: só para emergências, como correção de segurança.
-`ferramentas/verificar-aur` avisa quando um pacote do AUR republicado (ex.: `brave-bin`) tem versão nova.
+`ferramentas/verificar-aur` avisa quando um pacote do AUR republicado (ex.: `yay-bin`) tem versão nova.
 
 ### Quando o Arch troca uma biblioteca
 

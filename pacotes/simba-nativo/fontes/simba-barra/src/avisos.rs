@@ -25,8 +25,12 @@ impl Servidor {
     fn notify(&self, app_name: String, replaces_id: u32, app_icon: String, summary: String, body: String, actions: Vec<String>, hints: HashMap<String, OwnedValue>, _expire_timeout: i32, #[zbus(header)] _h: Header<'_>) -> u32 {
         let id = if replaces_id > 0 { replaces_id } else { self.ids.fetch_add(1, Ordering::Relaxed) };
         let s = |k: &str| match hints.get(k).map(|v| &**v) { Some(Value::Str(s)) => s.to_string(), _ => String::new() };
+        // O motor do Simba Web se apresenta como Chromium
+        let web = s("desktop-entry") == "chromium-browser" && !std::path::Path::new("/usr/bin/chromium").exists();
+        let corpo = corpo(&body, &app_name, &app_icon);
+        let app_name = if web { "Simba Web".into() } else { app_name };
         let a = Aviso {
-            id, quando: agora_ms(), titulo: limpar(&summary), corpo: corpo(&body, &app_name, &app_icon), icone: app_icon, app: app_name,
+            id, quando: agora_ms(), titulo: limpar(&summary), corpo, icone: app_icon, app: app_name,
             imagem: Some(s("image-path")).filter(|x| !x.is_empty()).unwrap_or(s("image_path")),
             crua: ["image-data", "image_data", "icon_data"].iter().find_map(|k| hints.get(*k)).and_then(|v| crua(v)),
             glifo: s("simba-glyph"), exec: s("simba-exec-argv"), urgencia: match hints.get("urgency").map(|v| &**v) { Some(Value::U8(u)) => *u, _ => 1 },

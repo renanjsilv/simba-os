@@ -62,8 +62,8 @@ CATEGORIAS = [
     {"id": "dev", "nome": _n("Caches de programação"),
      "detalhe": _n("pip, uv, Go, node-gyp, mise e símbolos de depuração — baixados de novo quando precisar"),
      "caminhos": [f"{C}/pip", f"{C}/uv", f"{C}/go-build", f"{C}/node-gyp", f"{C}/debuginfod_client", f"{C}/mise"]},
-    {"id": "navegador", "nome": _n("Cache do navegador"), "detalhe": _n("Brave (logins e histórico ficam)"),
-     "caminhos": [f"{C}/BraveSoftware"], "fechar": ("brave",)},
+    {"id": "navegador", "nome": _n("Cache do navegador"), "detalhe": _n("Páginas guardadas (logins e histórico ficam)"),
+     "caminhos": [f"{C}/simba-web", f"{C}/BraveSoftware"], "fechar": ("simba-web-motor", "brave")},
     {"id": "apps", "nome": _n("Cache de apps"), "detalhe": _n("Spotify, miniaturas e shaders"),
      "caminhos": [f"{C}/spotify", f"{C}/thumbnails", f"{C}/mesa_shader_cache", f"{C}/nvidia"], "fechar": ("spotify",)},
     {"id": "lixeira", "nome": _n("Lixeira"), "detalhe": _n("Itens excluídos (não dá para recuperar depois)"),
@@ -80,7 +80,7 @@ def analisar():
         aberto = [x for x in c.get("fechar", ()) if rodando(x)]
         out.append({"id": c["id"], "nome": _t(c["nome"]), "detalhe": _t(c["detalhe"]), "bytes": b,
                     "pode": b > 0 and not aberto,
-                    "motivo": _t("Feche o %1 antes", aberto[0].capitalize()) if aberto else ""})
+                    "motivo": _t("Feche o %1 antes", {"simba-web-motor": "Simba Web"}.get(aberto[0], aberto[0].capitalize())) if aberto else ""})
     return out
 
 

@@ -2,7 +2,7 @@
 # Configurações, papel de parede), portal de compartilhar tela e o simbactl que os scripts usam.
 # Fontes: fontes/simba-compositor e fontes/simba-barra (cópias feitas por ./atualizar-fontes).
 pkgname=simba-nativo
-pkgver=1.1.5
+pkgver=1.1.6
 pkgrel=1
 pkgdesc="Simba OS: área de trabalho nativa (compositor, barra e portal em Rust)"
 arch=('x86_64')

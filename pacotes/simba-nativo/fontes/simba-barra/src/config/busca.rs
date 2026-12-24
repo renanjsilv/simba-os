@@ -192,7 +192,7 @@ const ITENS: &[Item] = &[
     ("notificacoes", "temaCentral", "Tema da central de notificações", "Lista aberta pelo relógio", "central notificacoes relogio tema lista fluent pixel", "#Tema da central de notificações"),
     ("atalhos", "listaAtalhos", "Todos os atalhos de teclado", "", "atalhos teclas keybindings super", "#Todos os atalhos"),
     ("atalhos", "superP", "Super + P: modo de projeção", "", "projetar super p atalho", "Projetar (modo de exibição)"),
-    ("apps", "navegador", "Navegador padrão", "", "navegador browser internet chrome firefox brave", "Navegador"),
+    ("apps", "navegador", "Navegador padrão", "", "navegador browser internet simba web chrome firefox brave", "Navegador"),
     ("apps", "terminal", "Terminal padrão", "", "terminal console alacritty foot kitty ghostty", "Terminal"),
     ("apps", "editor", "Editor padrão", "", "editor texto codigo nvim vscode", "Editor"),
     ("apps", "agente", "Agente de IA padrão", "", "agente ia claude codex antigravity agy", "Agente de IA"),

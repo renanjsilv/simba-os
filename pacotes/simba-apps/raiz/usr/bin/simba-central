@@ -200,7 +200,7 @@ chamada() {
   janelas=$(simbactl clients -j 2>/dev/null || echo '[]')
   pw-dump 2>/dev/null | JANELAS="$janelas" python3 -c '
 import json, os, re, sys
-NAVEGADORES = re.compile(r"^(brave|brave-browser|chrome|chromium|google-chrome.*|firefox.*|librewolf|zen|msedge|microsoft-edge.*|vivaldi.*|opera.*)$", re.I)
+NAVEGADORES = re.compile(r"^(simba-web|simba-web-motor|brave|brave-browser|chrome|chromium|google-chrome.*|firefox.*|librewolf|zen|msedge|microsoft-edge.*|vivaldi.*|opera.*)$", re.I)
 PLATAFORMAS = [(r"\bMeet\b|meet\.google", "Google Meet"), (r"Teams", "Microsoft Teams"), (r"Zoom", "Zoom"),
                (r"Discord", "Discord"), (r"Jitsi", "Jitsi Meet"), (r"WhatsApp", "WhatsApp"), (r"Slack", "Slack"),
                (r"Webex", "Webex"), (r"Whereby", "Whereby"), (r"Skype", "Skype"), (r"Telegram", "Telegram")]
@@ -232,7 +232,7 @@ if fluxos or entrada:
         janelas = json.loads(os.environ.get("JANELAS") or "[]")
     except Exception:
         janelas = []
-    nav = [j for j in janelas if re.search(r"brave|chrom|firefox|librewolf|zen|edge|vivaldi|opera", (j.get("class") or ""), re.I)]
+    nav = [j for j in janelas if re.search(r"^simba-web|brave|chrom|firefox|librewolf|zen|edge|vivaldi|opera", (j.get("class") or ""), re.I)]
     escolha = None
     for j in nav:
         for padrao, nome in PLATAFORMAS:

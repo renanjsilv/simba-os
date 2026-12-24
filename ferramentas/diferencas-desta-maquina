@@ -26,7 +26,7 @@ PACOTES = R / "pacotes"
 TUDO = "--tudo" in sys.argv
 
 # Pastas de dados de apps que nunca são do Simba (não vale a pena olhar dentro)
-APPS_FORA = {"BraveSoftware", "chromium", "google-chrome", "Code", "Electron", "discord", "Slack", "spotify",
+APPS_FORA = {"simba-web", "BraveSoftware", "chromium", "google-chrome", "Code", "Electron", "discord", "Slack", "spotify",
              "pulse", "rclone", "gh", "hydralauncher", "Microsoft", "WhatsApp", "obsidian", "libreoffice",
              "dconf", "systemd", "ibus", "fcitx5", "gtk-2.0", "kdeglobals", "Trolltech.conf", "QtProject.conf"}
 IGNORAR_ARQ = re.compile(r"(\.bak[-.\w]*|\.orig|~|\.swp|\.lock|\.pid|\.log)$")

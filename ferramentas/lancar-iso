@@ -66,7 +66,7 @@ else
 fi
 
 # O GitHub leva um tempo para servir os arquivos que acabaram de ser publicados: sem esperar,
-# a montagem pegava 404 (simba-draco, brave-bin…) e falhava duas vezes seguidas.
+# a montagem pegava 404 (simba-draco, yaru…) e falhava duas vezes seguidas.
 if [ "$CANAL" != estavel ]; then
   echo "── conferindo se o canal de teste já serve todos os pacotes"
   URL=https://github.com/renanjsilv/simba-os/releases/download/repo-testing

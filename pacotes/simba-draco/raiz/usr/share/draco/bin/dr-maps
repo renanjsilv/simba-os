@@ -8,7 +8,7 @@
 #   dr-maps abrir | fechar | esconder
 
 DIR="$(dirname "$0")"
-CLASS='^brave-(www\.)?maps\.google\.com' # the web app only
+CLASS='^(simba-web|brave)-(www\.)?maps\.google\.com' # the web app only
 BASE=https://maps.google.com/maps         # keep the maps.google.com host: it decides the window class
 export TESSDATA_PREFIX="/usr/share/draco/tessdata"
 RUN="${XDG_RUNTIME_DIR:-/tmp}/draco"

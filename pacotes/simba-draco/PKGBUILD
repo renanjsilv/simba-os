@@ -3,13 +3,13 @@
 # preparados na primeira vez por `draco preparar` (também chamado sozinho pelo servidor de voz).
 pkgname=simba-draco
 pkgver=1.1.0
-pkgrel=15
+pkgrel=16
 pkgdesc="Simba OS: Draco, assistente de voz (segure F10; Parakeet local ou Whisper na nuvem, vozes Piper/Edge, Claude Code)"
 arch=('any')
 url="https://github.com/SIMBA_GH_USER/simba-os"
 license=('MIT')
 options=('!debug' '!strip')
-depends=('simba-apps' 'python' 'tesseract' 'tesseract-data-eng' 'pipewire' 'ffmpeg' 'simba-nativo>=1.1.4')
+depends=('simba-apps>=1.2.1-8' 'python' 'tesseract' 'tesseract-data-eng' 'pipewire' 'ffmpeg' 'simba-nativo>=1.1.4')
 optdepends=('voxtype: transcrição local alternativa'
             'tesseract-data-por: leitura de tela em português')
 install=simba-draco.install

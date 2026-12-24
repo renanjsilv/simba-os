@@ -1,5 +1,5 @@
 #!/bin/bash
-# dr-midia: control whatever is playing (Spotify, YouTube in Brave, mpv...) over MPRIS.
+# dr-midia: control whatever is playing (Spotify, YouTube in the browser, mpv...) over MPRIS.
 #
 #   dr-midia status                 every player: state, artist - title
 #   dr-midia pausar                 pause everything that is playing
@@ -7,9 +7,9 @@
 #   dr-midia alternar | proxima | anterior
 #   dr-midia avancar <seg> | voltar <seg>
 #   dr-midia volume <0-100>         player volume (for system volume use wpctl)
-#   --player <spotify|brave|mpv>    target one player instead of the active one
+#   --player <spotify|navegador|mpv>    target one player instead of the active one
 #
-# "brave" is YouTube and any other site playing in the browser/web apps.
+# "navegador" is YouTube and any other site playing in the browser/web apps.
 
 STATE="${XDG_RUNTIME_DIR:-/tmp}/draco/last-paused-player"
 mkdir -p "${STATE%/*}"
@@ -17,7 +17,7 @@ mkdir -p "${STATE%/*}"
 only=""
 args=()
 while (($#)); do
-  if [[ $1 == --player ]]; then only=$2; shift 2; else args+=("$1"); shift; fi
+  if [[ $1 == --player ]]; then only=$2; [[ $only == navegador || $only == brave ]] && only='chromium\|brave'; shift 2; else args+=("$1"); shift; fi
 done
 set -- "${args[@]}"
 

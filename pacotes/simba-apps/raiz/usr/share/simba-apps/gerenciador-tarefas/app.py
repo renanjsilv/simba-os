@@ -282,8 +282,8 @@ class Apps:
         c = (classe or "").lower()
         if c in self.idx:
             return self.idx[c]
-        # Web apps do Brave: brave-<host com __ no lugar de />-Default
-        m = re.match(r"(?:brave|chrome|chromium)-(.+?)(?:__.*)?-default$", c)
+        # Web apps: simba-web-<host com __ no lugar de />-Default
+        m = re.match(r"(?:simba-web|brave|chrome|chromium)-(.+?)(?:__.*)?-default$", c)
         if m:
             host = m.group(1)
             for h, a in self.por_url:

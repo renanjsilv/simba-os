@@ -63,7 +63,7 @@ botoes_gtk=$(b sh -c 'gsettings get org.gnome.desktop.wm.preferences button-layo
 fabrica=$(b sh -c "echo '$SENHA' | sudo -S -p '' btrfs subvolume list / | grep -q ' path @factory$'")
 fundo_sync=$(b systemctl --user is-active --quiet conta-fundo.service)
 som_volume=$(b sh -c '[ -x /usr/bin/simba-som-volume ] && [ -s /usr/share/sounds/simba/volume.oga ]')
-fotos=$(b sh -c 'm=$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.draco.wallpaper.json; [ -x "$(jq -r .path "$m")" ] && grep -q /usr/share/draco/extensions/wallpaper "$HOME/.config/brave-flags.conf"')
+fotos=$(b sh -c '[ "$(simba-cmd-default-browser)" = simba-web.desktop ] && command -v simba-web && command -v simba-theme-bg-set && [ -x /usr/share/draco/bin/draco-wallpaper-fit ]')
 central_wifi=$(b sh -c 'simba-shell central alternar && sleep 1 && simbactl layers -j | grep -q simba-painel; r=$?; simba-shell central alternar; exit $r')
 restauracao=$(b sh -c '[ -x /usr/bin/simba-restaurar-fabrica ] && [ -x /usr/bin/simba-system-factory-reset ]')
 rede_props=$(b sh -c 'simba-rede --help | grep -q "simba-rede ip"')

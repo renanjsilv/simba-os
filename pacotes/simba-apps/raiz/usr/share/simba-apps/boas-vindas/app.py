@@ -1094,7 +1094,7 @@ class Janela(Adw.ApplicationWindow):
     def confirmar_escolha(self):
         pastas = [rel for rel, info in self.escolha_pastas.items() if info["cb"].get_active()]
         fundo = "liga" if self.escolha_fundo.get_active() else "desliga"
-        # As configurações dos apps (aparência, Brave, terminal, Draco) vão junto, como diz a
+        # As configurações dos apps (aparência, navegador, terminal, Draco) vão junto, como diz a
         # página; antes o "escolher --pastas" desligava todas. Documentos/Imagens entram pelas
         # pastas marcadas (categoria "pastas"), não pelas categorias fixas.
         cats = ["config", "brave", "terminal", "draco"]
@@ -1486,7 +1486,7 @@ class Janela(Adw.ApplicationWindow):
         def aquecer():
             nav = subprocess.run(["simba-cmd-default-browser"], capture_output=True, text=True,
                                  timeout=3).stdout.strip()
-            perfis = {"brave": "BraveSoftware/Brave-Browser", "chromium": "chromium",
+            perfis = {"simba-web": "simba-web", "brave": "BraveSoftware/Brave-Browser", "chromium": "chromium",
                       "google-chrome": "google-chrome", "microsoft-edge": "microsoft-edge"}
             perfil = next((v for k, v in perfis.items() if nav.startswith(k)), None)
             if not perfil:
@@ -1511,7 +1511,8 @@ class Janela(Adw.ApplicationWindow):
                 subprocess.Popen(["systemd-run", "--user", "--quiet", "--collect",
                                   f"--unit=simba-navegador-pronto-{int(time.time())}",
                                   "--property=StandardOutput=null", "--property=StandardError=null",
-                                  "simba-app", "--", exe, "--no-startup-window"],
+                                  "simba-app", "--", exe,
+                                  "--so-carregar" if nav.startswith("simba-web") else "--no-startup-window"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         em_segundo_plano(aquecer, lambda _r: None)
 

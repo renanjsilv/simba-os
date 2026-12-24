@@ -2,7 +2,7 @@ Simba Conta — backup do sistema
 =================================
 
 Esta pasta é criada e atualizada pelo app Configurações › Contas.
-Ela guarda suas configurações, papéis de parede, histórico (terminal e Brave),
+Ela guarda suas configurações, papéis de parede, histórico (terminal e navegador),
 documentos e a lista de programas instalados.
 
 Para restaurar numa máquina formatada:

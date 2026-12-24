@@ -1,12 +1,13 @@
 #!/bin/bash
 
 # simba:summary=Set the default browser for Simba and XDG handlers
-# simba:args=[chromium|chrome|brave|brave-origin|edge|firefox|zen]
-# simba:examples=simba default browser firefox | simba default browser brave
+# simba:args=[simba-web|chromium|chrome|brave|brave-origin|edge|firefox|zen]
+# simba:examples=simba default browser simba-web | simba default browser firefox
 
 if (($# == 0)); then
   current_browser=$(simba-cmd-default-browser)
   case "$current_browser" in
+  simba-web.desktop) echo "simba-web" ;;
   chromium.desktop) echo "chromium" ;;
   google-chrome.desktop) echo "chrome" ;;
   brave-browser.desktop) echo "brave" ;;
@@ -20,6 +21,7 @@ if (($# == 0)); then
 fi
 
 case "$1" in
+simba-web) desktop_id="simba-web.desktop"; name="Simba Web"; glyph=󰖟 ;;
 chromium) desktop_id="chromium.desktop"; name="Chromium"; glyph= ;;
 chrome) desktop_id="google-chrome.desktop"; name="Chrome"; glyph=󰊯 ;;
 brave) desktop_id="brave-browser.desktop"; name="Brave"; glyph=󰖟 ;;
@@ -28,7 +30,7 @@ edge) desktop_id="microsoft-edge.desktop"; name="Edge"; glyph=󰇩 ;;
 firefox) desktop_id="firefox.desktop"; name="Firefox"; glyph=󰈹 ;;
 zen) desktop_id="zen.desktop"; name="Zen"; glyph=󰖟 ;;
 *)
-  echo "Usage: simba-default-browser <chromium|chrome|brave|brave-origin|edge|firefox|zen>"
+  echo "Usage: simba-default-browser <simba-web|chromium|chrome|brave|brave-origin|edge|firefox|zen>"
   exit 1
   ;;
 esac

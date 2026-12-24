@@ -118,7 +118,7 @@ done
 source "$SIMBA_INSTALL/user/all.sh"
 
 simba-refresh-applications
-env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser brave-browser.desktop
+env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser simba-web.desktop
 
 if (( first_install )); then
   mkdir -p "$state_dir/migrations"

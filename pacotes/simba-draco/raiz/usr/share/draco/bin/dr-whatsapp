@@ -1,5 +1,5 @@
 #!/bin/bash
-# dr-whatsapp: drive the WhatsApp web app (Simba webapp in Brave) by keyboard + OCR.
+# dr-whatsapp: drive the WhatsApp web app (Simba webapp in Simba Web) by keyboard + OCR.
 #
 #   dr-whatsapp enviar "<contato>" "<mensagem>" [--fundo]
 #       searches the name, reads the result list, picks the chat, confirms the
@@ -17,7 +17,7 @@
 DR_WIN="$(dirname "$0")/dr-win"
 DR_KEY="$(dirname "$0")/dr-key"
 LIB="$(dirname "$0")/../lib"
-CLASS='^brave-web\.whatsapp\.com' # the web app only
+CLASS='^(simba-web|brave)-web\.whatsapp\.com' # the web app only
 NOTES_CHAT="Anotações"
 RUN="${XDG_RUNTIME_DIR:-/tmp}/draco"
 export TESSDATA_PREFIX="/usr/share/draco/tessdata" # has por + eng

@@ -21,6 +21,8 @@
 
 # Navegadores e apps com sessão/login
 .mozilla
+.config/simba-web
+.local/share/simba-web
 .config/BraveSoftware
 .config/chromium
 .config/google-chrome

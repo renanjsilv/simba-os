@@ -67,7 +67,7 @@ impl Iniciar {
 pub struct Guardado { pub recentes: Vec<Value>, pub uso: Value, pub nome: String, pub barra: Vec<String>, /// (login, nome) das outras pessoas deste computador
     pub outros: Vec<(String, String)> }
 
-const PADRAO: [&str; 14] = ["brave-browser", "com.simba.Explorador", "simba-loja", "com.simba.Configuracoes", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft",
+const PADRAO: [&str; 14] = ["simba-web", "com.simba.Explorador", "simba-loja", "com.simba.Configuracoes", "ai.storyteller.wordcraft", "ai.storyteller.gridcraft", "ai.storyteller.deckcraft",
     "com.simba.Draco", "foot", "WhatsApp", "spotify", "steam", "localsend", "org.gnome.TextEditor"];
 pub fn fixados(p: &Value, a: &Apps) -> Vec<String> {
     let l: Vec<String> = p["fixados"].as_array().map(|l| l.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or(PADRAO.map(String::from).to_vec());

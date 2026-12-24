@@ -1,6 +1,6 @@
 #!/bin/bash
 # verificar-aur — compara as receitas do AUR guardadas em pacotes-aur/ com a versão atual no AUR.
-# Quem republica um pacote passa a responder pelas correções de segurança dele (ex.: brave-bin):
+# Quem republica um pacote passa a responder pelas correções de segurança dele (ex.: yay-bin):
 # rode antes de publicar, ou de vez em quando. Sai com 1 se alguma receita estiver atrasada.
 #   verificar-aur              lista tudo
 #   verificar-aur --silencioso só imprime as atrasadas

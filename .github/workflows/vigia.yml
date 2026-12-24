@@ -1,0 +1,58 @@
+# Todo dia instala o Simba publicado num Arch atualizado e confere se os programas ainda abrem com as bibliotecas
+# de hoje. "testing" é o que chega às pessoas daqui a alguns dias: se falhar ali, dá tempo de lançar a correção.
+# O GitHub manda e-mail ao dono quando falha. O que o Simba faz sozinho no computador de cada um está em
+# pacotes/simba-nativo/fontes/simba-compositor/sessao/conferir-bibliotecas.
+name: Vigia das bibliotecas
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  conferir:
+    name: Arch ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [atual, testing]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar o Simba publicado
+        run: |
+          if [ "${{ matrix.arch }}" = testing ]; then
+            sed -i '0,/^\[core\]/s//[core-testing]\nInclude = \/etc\/pacman.d\/mirrorlist\n\n[extra-testing]\nInclude = \/etc\/pacman.d\/mirrorlist\n\n[core]/' /etc/pacman.conf
+          fi
+          printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n\n[simba-os]\nSigLevel = Required DatabaseRequired\nServer = https://github.com/${{ github.repository }}/releases/download/repo\n' >> /etc/pacman.conf
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman-key --add pacotes/simba-keyring/raiz/usr/share/pacman/keyrings/simba.gpg
+          pacman-key --lsign-key "$(sed -n 's/^CHAVE="\([^"]*\)".*/\1/p' ferramentas/config.sh)"
+          pacman -Syu --noconfirm --noprogressbar simba-nativo simba simba-apps simba-remoto
+
+      - name: Área de trabalho
+        run: |
+          /usr/lib/simba/conferir-bibliotecas
+          ls -A /usr/lib/simba/libs | grep . && { echo "::error::O Arch trocou estas bibliotecas. O Simba está usando as cópias de reserva: recompile e publique o simba-nativo."; exit 1; }
+          echo "✓ nada mudou"
+
+      - name: Outros programas
+        run: |
+          ruim=
+          while read -r f; do
+            [ -f "$f" ] && [ "$(head -c4 "$f" | tail -c3 | tr -d '\0')" = ELF ] || continue
+            falta=$(ldd "$f" 2>/dev/null | grep 'not found' || true)
+            [ -z "$falta" ] || { echo "::error::$f: $falta"; ruim=1; }
+          done < <(pacman -Qlq simba-apps simba-remoto)
+          PYTHONPATH=/usr/lib/simba-remoto/vendor python -c 'import av, aiortc, google_crc32c' || { echo "::error::Simba Remoto não abre com o Python de hoje"; ruim=1; }
+          [ -z "$ruim" ] && echo "✓ tudo abre"

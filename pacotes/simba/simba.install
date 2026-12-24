@@ -1,0 +1,60 @@
+# Simba OS — scriptlet do pacote base.
+
+# O 50-simba.preset pede fstrim.timer e paccache.timer, mas o Arch não aplica presets ao
+# atualizar: instalações anteriores a 1.1.9-26 ficaram com os dois desligados (cache do
+# pacman sem limite, SSD sem TRIM periódico). Liga uma vez só, na passagem por esta versão;
+# quem desligar depois não é religado.
+# NVIDIA: o nvidia-utils só liga nvidia-suspend/resume/hibernate. Sem o
+# nvidia-suspend-then-hibernate, o "suspender e depois hibernar" (tampa fechada) falha com
+# "nvidia PM: failed to suspend async: error -5" e o notebook fica acordado na mochila.
+_simba_nvidia_sono() {
+  [ -f /usr/lib/systemd/system/nvidia-suspend-then-hibernate.service ] || return 0
+  systemctl is-enabled nvidia-suspend.service >/dev/null 2>&1 || return 0
+  systemctl enable nvidia-suspend-then-hibernate.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+  glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  systemctl --global enable simba-portal-cativo.service simba-chaveiro.service >/dev/null 2>&1 || true
+  _simba_nvidia_sono
+}
+
+post_upgrade() {
+  # 1.2.0: área de trabalho própria. A sessão aberta ainda é a anterior: só vale depois de reiniciar.
+  if (( $(vercmp "$2" 1.2.0) < 0 )); then
+    local u h
+    for u in $(loginctl list-users --no-legend 2>/dev/null | awk '$1 >= 1000 {print $2}'); do
+      h=$(getent passwd "$u" | cut -d: -f6)
+      [ -d "$h/.local/state/simba" ] && runuser -u "$u" -- touch "$h/.local/state/simba/reboot-required"
+    done
+    echo ":: O Simba agora tem a própria área de trabalho. Reinicie o computador para entrar nela."
+  fi
+  # 1.2.1: a tela de bloqueio passa a saber quando a conta travou por tentativas demais
+  if (( $(vercmp "$2" 1.2.1) < 0 )) && [ -f /etc/pam.d/simba-lock-password ]; then
+    sed -i 's/preauth silent deny/preauth deny/' /etc/pam.d/simba-lock-password
+  fi
+  glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
+  # 1.1.9-65: avisa (e resolve) o chaveiro com senha que pedia senha a cada início de sessão.
+  if (( $(vercmp "$2" 1.1.9-65) < 0 )); then
+    systemctl --global enable simba-chaveiro.service >/dev/null 2>&1 || true
+  fi
+  if (( $(vercmp "$2" 1.1.9-64) < 0 )); then
+    _simba_nvidia_sono
+  fi
+  # 1.1.9-63: abre a página de login de Wi-Fi com portal cativo (visitantes, hotéis).
+  if (( $(vercmp "$2" 1.1.9-63) < 0 )); then
+    systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
+  fi
+  if (( $(vercmp "$2" 1.1.9-26) < 0 )); then
+    systemctl enable fstrim.timer paccache.timer >/dev/null 2>&1 || true
+    if [ -d /run/systemd/system ]; then
+      systemctl start fstrim.timer paccache.timer >/dev/null 2>&1 || true
+    fi
+  fi
+  # simba-wifi-vigia saiu (1.1.9-31): tirava o sintoma (Wi-Fi sem IPv4 após o band steering do
+  # roteador) sem resolver a causa. Limpa a máscara que ficou em quem o desligou à mão.
+  if [ -L /etc/systemd/system/simba-wifi-vigia.service ]; then
+    rm -f /etc/systemd/system/simba-wifi-vigia.service
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}

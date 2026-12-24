@@ -1,0 +1,12 @@
+[Unit]
+Description=Portal do Simba: compartilhar tela, foto da tela e conta-gotas
+PartOf=graphical-session.target pipewire.service
+After=graphical-session.target pipewire.service
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.simba_tela
+ExecStart=/usr/lib/simba/simba-portal
+Restart=on-failure
+Slice=session.slice

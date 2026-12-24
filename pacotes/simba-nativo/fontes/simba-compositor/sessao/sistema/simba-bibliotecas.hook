@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/*.so*
+Target = usr/bin/simba-compositor
+
+[Action]
+Description = Conferindo as bibliotecas da área de trabalho do Simba...
+When = PostTransaction
+Exec = /usr/lib/simba/conferir-bibliotecas

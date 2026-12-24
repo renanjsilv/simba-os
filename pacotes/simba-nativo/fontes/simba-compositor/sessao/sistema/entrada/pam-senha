@@ -1,0 +1,11 @@
+#%PAM-1.0
+# Entrada com senha na tela de entrada do Simba OS.
+# avisa quando a conta está travada por tentativas demais (o system-login confere em silêncio)
+auth        required    pam_faillock.so         preauth deny=10 unlock_time=120
+# O chaveiro não é destravado aqui de propósito (ver simba-chaveiro).
+auth        include     system-login
+account     include     system-login
+password    include     system-login
+session     optional    pam_keyinit.so          force revoke
+session     include     system-login
+-session    optional    pam_gnome_keyring.so    auto_start

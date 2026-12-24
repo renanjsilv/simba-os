@@ -1,0 +1,32 @@
+[package]
+name = "simba-residente"
+version = "0.1.0"
+edition = "2021"
+description = "Simba OS: processos residentes pequenos (ícones da bandeja, portal de wallpaper) num binário nativo"
+license = "MIT"
+
+# Um binário só; a função sai do nome com que foi chamado (links em /usr/bin):
+#   simba-sync-tray                       ícone da sincronização da Conta
+#   simba-remoto-bandeja                  ícone do Simba Remoto
+#   xdg-desktop-portal-simba-wallpaper    "Definir como plano de fundo" (portal)
+[dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+libpulse-binding = { version = "2", default-features = false }
+# simba-remoto-vigia: mesmo protocolo do Simba Remoto (sinal.py/dht.py)
+ed25519-dalek = "2"
+chacha20poly1305 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+socket2 = "0.5"
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

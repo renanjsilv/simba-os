@@ -1,0 +1,30 @@
+[package]
+name = "simba-barra"
+version = "0.1.0"
+edition = "2021"
+description = "Barra de tarefas e Menu Iniciar do Simba OS, nativos"
+
+[dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+tiny-skia = "0.11"
+resvg = { version = "0.45", default-features = false, features = ["raster-images"] }
+ab_glyph = "0.2"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+png = "0.17"
+rustybuzz = "0.20"
+async-io = "2"
+bitflags = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,58 @@
+#!/bin/bash
+
+# simba:summary=Emit every first-party and user plugin manifest as JSON
+# simba:group=plugin
+# simba:hidden=true
+
+# Joins the modules built into the bar (ajudantes/modulos-da-barra.json) with
+# the manifests in ~/.config/simba/plugins. This is the single source of truth
+# used by bar selection and plugin enable.
+
+set -o pipefail
+
+paths=()
+
+user_dir="$HOME/.config/simba/plugins"
+if [[ -d $user_dir ]]; then
+  while IFS= read -r manifest; do
+    paths+=("$manifest")
+  done < <(find -L "$user_dir" -mindepth 2 -maxdepth 2 -type f -name manifest.json \
+    ! -path "$user_dir/.*/*" 2>/dev/null | sort)
+fi
+
+builtin_modules="$SIMBA_PATH/ajudantes/modulos-da-barra.json"
+
+if (( ${#paths[@]} == 0 )); then
+  jq . "$builtin_modules"
+  exit
+fi
+
+jq -n --slurpfile builtin "$builtin_modules" '
+  [ inputs
+    | . as $manifest
+    | input_filename as $manifestPath
+    | ($manifestPath | sub("/manifest.json$"; "") | sub("/[^/]+\\.manifest\\.json$"; "")) as $sourceDir
+    | {
+        id: ($manifest.id // ""),
+        name: ($manifest.name // $manifest.id // ""),
+        description: ($manifest.description // ""),
+        kinds: ($manifest.kinds // []),
+        firstParty: (($manifest.id // "") | startswith("simba.")),
+        manifestPath: $manifestPath,
+        sourceDir: $sourceDir,
+        entryPoints: ($manifest.entryPoints // {}),
+        barWidget: ($manifest.barWidget // null),
+        bar: ($manifest.bar // null)
+      }
+    | .barWidgetPath = (
+        if (.entryPoints.barWidget // null) != null
+        then (.sourceDir + "/" + .entryPoints.barWidget)
+        else null end)
+    | .barPath = (
+        if (.entryPoints.bar // null) != null
+        then (.sourceDir + "/" + .entryPoints.bar)
+        else null end)
+    | select(.id != "")
+  ] + $builtin[0]
+  | unique_by(.id)
+' "${paths[@]}"

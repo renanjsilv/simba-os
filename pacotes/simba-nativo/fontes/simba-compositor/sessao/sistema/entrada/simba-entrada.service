@@ -1,0 +1,22 @@
+[Unit]
+Description=Tela de entrada do Simba OS
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service systemd-logind.service
+PartOf=graphical.target
+# a tela não abre de jeito nenhum: login em texto (ou a tela antiga, se ainda estiver instalada)
+OnFailure=simba-entrada-reserva.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+ExecStart=/usr/bin/simba-entrada servir
+Restart=always
+RestartSec=1
+RestartPreventExitStatus=75
+RuntimeDirectory=simba-entrada
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=restart
+TimeoutStopSec=8
+
+[Install]
+Alias=display-manager.service

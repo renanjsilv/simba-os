@@ -1,0 +1,591 @@
+#!/bin/bash
+# android-root — parte com root da integração de apps Android (Waydroid) do Simba OS.
+# Chamado pelo simba-apk via pkexec/sudo -A. Uma autenticação faz tudo:
+#
+#   android-root preparar [idioma] [LxA]  instala o Waydroid, baixa o sistema Android, liga o serviço,
+#                             libera a rede no firewall, instala a tradução ARM e ativa
+#                             as janelas separadas (cada app Android = uma janela do sistema)
+#   android-root microg [--sem-reiniciar]  troca o Google Play (MindTheGapps) por microG + Aurora
+#                             Store em quem já tinha preparado; idempotente (ver migrar_microg)
+#   android-root desinstalar <pacote>  remove um app de dentro do Android (Menu Iniciar)
+#   android-root estado       imprime: pacote, sistema, servico, arm, google, microg (sim/nao) — sem root
+#
+# Saída para o simba-apk (uma linha por evento):
+#   ETAPA <id>               começou a etapa
+#   PROGRESSO <n> <total>    MB baixados (download do sistema)
+#   AVISO <texto>            algo opcional falhou (segue em frente)
+#   ERRO <texto>             falhou; sai com código ≠ 0
+set -uo pipefail
+export LC_ALL=C
+
+CFG=/var/lib/waydroid/waydroid.cfg
+DADOS=/var/lib/simba-android
+# waydroid_script (casualsnek, GPL-3) fixado num commit conhecido
+WS_REPO=https://github.com/casualsnek/waydroid_script
+WS_COMMIT=4a50dabd97fcb632a608b1421105258862a5b994
+
+erro() { echo "ERRO $*"; exit 1; }
+exigir_root() { [[ $EUID -eq 0 ]] || erro "precisa de root"; }
+OVERLAY=/var/lib/waydroid/overlay
+
+IMAGENS=$DADOS/imagens
+OTA=https://ota.waydro.id
+tem_sistema() {
+  [[ -f $CFG ]] || return 1
+  local d
+  for d in /var/lib/waydroid/images /etc/waydroid-extra/images /usr/share/waydroid-extra/images; do
+    [[ -f $d/system.img && -f $d/vendor.img ]] && return 0
+  done
+  return 1
+}
+# google = Google Play oficial (MindTheGapps, de antes do microG): só para a migração
+tem_google() { [[ -d $OVERLAY ]] && find "$OVERLAY" -maxdepth 5 -iname 'phonesky*' -print -quit 2>/dev/null | grep -q .; }
+# Widevine (DRM do Google): sem ele Netflix, Prime Video, Disney+ etc. fecham ao abrir
+tem_widevine() { [[ -x $OVERLAY/vendor/bin/hw/android.hardware.drm-service-lazy.widevine ]]; }
+tem_arm() { [[ -f $CFG ]] && grep -q '^ro.dalvik.vm.native.bridge *= *lib' "$CFG"; }
+
+estado() {
+  local p=nao s=nao v=nao a=nao
+  command -v waydroid >/dev/null && p=sim
+  tem_sistema && s=sim
+  systemctl is-active -q waydroid-container.service && v=sim
+  tem_arm && a=sim
+  local g=nao m=nao
+  tem_google && g=sim
+  tem_microg && m=sim
+  echo "pacote=$p sistema=$s servico=$v arm=$a google=$g microg=$m"
+}
+
+prop() {  # prop <chave> <valor>: grava em [properties] do waydroid.cfg
+  python3 -I - "$CFG" "$1" "$2" <<'EOF'
+import configparser, sys
+arq, k, v = sys.argv[1:]
+c = configparser.ConfigParser()
+c.read(arq)
+if not c.has_section("properties"):
+    c.add_section("properties")
+c.set("properties", k, v)
+with open(arq, "w") as f:
+    c.write(f)
+EOF
+}
+
+sem_prop() {  # sem_prop <chave>: tira de [properties] do waydroid.cfg
+  python3 -I - "$CFG" "$1" <<'EOF2'
+import configparser, sys
+arq, k = sys.argv[1:]
+c = configparser.ConfigParser()
+c.read(arq)
+if c.has_section("properties") and c.has_option("properties", k):
+    c.remove_option("properties", k)
+    with open(arq, "w") as f:
+        c.write(f)
+EOF2
+}
+
+preparar() {
+  [[ $EUID -eq 0 ]] || erro "precisa de root"
+
+  echo "ETAPA pacote"
+  if ! command -v waydroid >/dev/null || ! command -v adb >/dev/null; then
+    # android-tools (adb): o Simba ajusta escala e janelas dos apps sem root (simba-android-janelas)
+    pacman -S --needed --noconfirm waydroid android-tools >&2 || erro "não foi possível instalar o Waydroid (pacman)"
+  fi
+
+  echo "ETAPA sistema"
+  if ! tem_sistema; then
+    # outro "waydroid init" em andamento (ex.: iniciado à mão): espera ele
+    while pgrep -f '^/usr/bin/python3? /usr/bin/waydroid init' >/dev/null 2>&1; do sleep 3; done
+  fi
+  if ! tem_sistema; then
+    # baixamos nós mesmos (o "waydroid init" não retoma: conexão caiu = começa do zero)
+    baixar_imagens || erro "não foi possível baixar o sistema Android (verifique a internet e tente de novo)"
+    # imagens "pré-instaladas": o init usa estas e não baixa nada
+    mkdir -p /etc/waydroid-extra
+    ln -sfn "$IMAGENS" /etc/waydroid-extra/images
+    waydroid init -f >&2 || erro "não foi possível preparar o sistema Android"
+    tem_sistema || erro "não foi possível preparar o sistema Android"
+  fi
+
+  echo "ETAPA servico"
+  systemctl enable --now waydroid-container.service >&2 || erro "o serviço do Android não iniciou"
+
+  echo "ETAPA rede"
+  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    # DHCP/DNS do dnsmasq do Waydroid + encaminhamento para a internet
+    ufw allow in on waydroid0 >&2 || true
+    ufw route allow in on waydroid0 >&2 || true
+    ufw route allow out on waydroid0 >&2 || true
+  fi
+
+  echo "ETAPA arm"
+  if ! tem_arm; then
+    if ! instalar_arm; then
+      echo "AVISO tradução ARM não instalada: apps só para celular ARM podem não abrir"
+    fi
+  fi
+
+  echo "ETAPA google"
+  # microG (serviços do Google livres: notificações, login com Google nos apps, mapas) + Aurora Store
+  # (baixa os apps da Google Play sem conta). Nada de Play oficial: o Waydroid nunca é "certificado"
+  # e o Google bloquearia o login até a pessoa registrar o aparelho em google.com/android/uncertified.
+  if [[ ${SIMBA_ANDROID_MICROG:-1} == 1 ]]; then
+    if tem_google; then
+      # subshell: o "erro" da migração não encerra o preparo (vira aviso)
+      if ! ( migrar_microg --sem-reiniciar ) | sed -u 's/^ERRO /AVISO /'; then
+        echo "AVISO o Google Play antigo não foi trocado pelo microG; tente de novo com o Android ligado"
+      fi
+    elif ! tem_microg && ! instalar_microg; then
+      echo "AVISO microG e Aurora Store não instalados: apps que dependem do Google podem não funcionar"
+    fi
+  fi
+
+  # vídeo protegido (Netflix, Prime Video, Disney+...): Widevine L3 (não depende do Google Play)
+  if ! tem_widevine && ! ws_rodar install widevine; then
+    echo "AVISO Widevine não instalado: Netflix e outros apps de vídeo pago não vão abrir"
+  fi
+
+  echo "ETAPA janelas"
+  # modo emulador: janela única em que o Android desenha tudo (vídeos funcionam; no modo
+  # "uma janela por app" a camada de vídeo YUV vai direto ao compositor, que não aceita YUV)
+  prop persist.waydroid.multi_windows false
+  prop persist.waydroid.use_subsurface false
+  # congela o Android quando nenhum app dele está aberto (não gasta CPU à toa)
+  prop persist.waydroid.suspend true
+  # Android no idioma do sistema (nomes dos apps no Menu Iniciar vêm dele)
+  [[ ${2-} =~ ^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4})?$ ]] && prop persist.sys.locale "$2"
+  # a tela do Android segue o tamanho da janela; o simba-android-janelas mantém todas as
+  # janelas Android com o MESMO tamanho (1 px diferente e o Android cai na troca de app).
+  # Tamanho fixo (persist.waydroid.width/height) impediria girar/maximizar: removido.
+  sem_prop persist.waydroid.width
+  sem_prop persist.waydroid.height
+  waydroid upgrade --offline >&2 || true
+  microg_coerente || echo "AVISO o microG ficou pela metade e foi retirado; prepare o Android de novo"
+  systemctl restart waydroid-container.service >&2 || true
+  echo "PRONTO"
+}
+
+ws_preparar() {
+  mkdir -p "$DADOS"
+  local ws=$DADOS/waydroid_script
+  if [[ ! -d $ws/.git ]] || [[ $(git -C "$ws" rev-parse HEAD 2>/dev/null) != "$WS_COMMIT" ]]; then
+    rm -rf "$ws"
+    git init -q "$ws" && git -C "$ws" fetch -q --depth 1 "$WS_REPO" "$WS_COMMIT" >&2 \
+      && git -C "$ws" checkout -q FETCH_HEAD || return 1
+  fi
+  if [[ ! -x $ws/venv/bin/python ]]; then
+    python3 -m venv "$ws/venv" >&2 && "$ws/venv/bin/pip" install -q -r "$ws/requirements.txt" >&2 || return 1
+  fi
+}
+
+ws_versao() {  # imagem atual do Waydroid = LineageOS 20 (Android 13); LineageOS 18 = Android 11
+  ls /var/lib/waydroid/cache_http 2>/dev/null | grep -q '^lineage-18' && echo 11 || echo 13
+}
+
+# links fixados no commit WS_COMMIT (stuff/*.py), Android 13 x86_64: baixamos antes com retomada;
+# o waydroid_script aceita o arquivo pronto se o md5 bater (o baixador dele não retoma)
+declare -A WS_ARQ=(
+  [libhoudini]="https://github.com/supremegamers/vendor_intel_proprietary_houdini/archive/2f8f088671182e17e67321e098e8411a3972a628.zip 37fe0899f1e4da7f9a724cca1c1ab1ea"
+  [widevine]="https://github.com/WayDroid-ATV/vendor_google_proprietary_widevine-prebuilt/archive/679552343d8b2e8d7a19b6df61c7a03963d0c75b.zip 80ab79ea85c7b2556baedb371a54e01c"
+  [libndk]="https://github.com/supremegamers/vendor_google_proprietary_ndk_translation-prebuilt/archive/68734c52556d3d7a6db34c603dd9276915c29f2f.zip 0b2207c490fcb400aa5c87fcf0d52d38"
+)
+ws_prebaixar() {  # ws_prebaixar <coisa>
+  [[ $(ws_versao) == 13 && -n ${WS_ARQ[$1]-} ]] || return 0
+  local url md5 dest=/home/root/.cache/waydroid-script/downloads/$1.zip n=0
+  read -r url md5 <<<"${WS_ARQ[$1]}"
+  mkdir -p "${dest%/*}"
+  while [[ $(md5sum "$dest" 2>/dev/null | cut -d' ' -f1) != "$md5" ]]; do
+    (( n++ > 30 )) && return 1
+    curl -fsSL -C - --retry 10 --retry-all-errors --retry-delay 5 --speed-limit 1024 --speed-time 60 -o "$dest" "$url" >&2 \
+      || { [[ $(stat -c %s "$dest" 2>/dev/null || echo 0) -gt 0 ]] || sleep 5; }
+    # arquivo completo mas corrompido: começa de novo
+    if curl -fsSIL "$url" 2>/dev/null | grep -qi "content-length: $(stat -c %s "$dest" 2>/dev/null)\b" \
+       && [[ $(md5sum "$dest" | cut -d' ' -f1) != "$md5" ]]; then rm -f "$dest"; fi
+  done
+}
+
+ws_rodar() {  # ws_rodar install <coisa>
+  ws_preparar || return 1
+  [[ ${1-} == install ]] && { ws_prebaixar "$2" || return 1; }
+  (cd "$DADOS/waydroid_script" && "$DADOS/waydroid_script/venv/bin/python" main.py -a "$(ws_versao)" "$@") >&2
+}
+
+# ---------------------------------------------------------------- microG + Aurora Store
+# A imagem do Waydroid (LineageOS 20) tem o "signature spoofing" restrito do LineageOS: só um APK
+# assinado pela chave OFICIAL do microG (O=NOGAPPS Project, sha256 9BD06727…D14165) e com o
+# meta-data "fake-signature" se apresenta aos apps como Google. Por isso só builds oficiais do
+# microG (microg.org), nunca recompilados. Versões fixadas; sha256 = o do índice do repositório.
+MICROG_DIR=$DADOS/microg
+declare -A MICROG_APK=(
+  [gms]="https://microg.org/fdroid/repo/com.google.android.gms-252432036.apk 1094fa60ace2367ac52bd08d1bd4f33fa8144ba930e355121b28234b8ebbf382"
+  [companion]="https://microg.org/fdroid/repo/com.android.vending-84022636.apk 3f1bde2f72bca746fbb53b61a32c2a85fcb026f886ee96d6fe9a05de9a6c6d5b"
+  [aurora]="https://f-droid.org/repo/com.aurora.store_76.apk fd9c75d90d0f4a7c132b9b4a5a2cf1992a45e03b8d8ff988b7dcfbc0db2c4d11"
+)
+SYS=$OVERLAY/system
+# onde cada APK fica no /system do Android (overlay do Waydroid)
+declare -A MICROG_DEST=(
+  [gms]=priv-app/MicroGGmsCore/MicroGGmsCore.apk
+  [companion]=priv-app/MicroGCompanion/MicroGCompanion.apk
+  [aurora]=app/AuroraStore/AuroraStore.apk
+)
+tem_microg() { local k; for k in "${!MICROG_DEST[@]}"; do [[ -f $SYS/${MICROG_DEST[$k]} ]] || return 1; done; [[ -f $SYS/etc/permissions/privapp-permissions-simba-microg.xml ]]; }
+
+# Permissões privilegiadas da plataforma que cada APK pede (manifest × framework-res, flag
+# "privileged"). ro.control_privapp_permissions=enforce: faltar UMA = Android não liga (bootloop).
+# Ao trocar a versão fixada acima, recalcular (ver testes/android/PROGRESSO.md).
+PRIVAPP_XML='<?xml version="1.0" encoding="utf-8"?>
+<!-- Simba OS: microG (serviços do Google livres) e microG Companion -->
+<permissions>
+    <privapp-permissions package="com.google.android.gms">
+        <permission name="android.permission.CHANGE_DEVICE_IDLE_TEMP_WHITELIST"/>
+        <permission name="android.permission.DUMP"/>
+        <permission name="android.permission.INSTALL_LOCATION_PROVIDER"/>
+        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
+        <permission name="android.permission.LOCATION_HARDWARE"/>
+        <permission name="android.permission.MANAGE_USB"/>
+        <permission name="android.permission.MODIFY_PHONE_STATE"/>
+        <permission name="android.permission.NETWORK_SCAN"/>
+        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
+        <permission name="android.permission.UPDATE_APP_OPS_STATS"/>
+        <permission name="android.permission.UPDATE_DEVICE_STATS"/>
+        <permission name="android.permission.WATCH_APPOPS"/>
+    </privapp-permissions>
+    <privapp-permissions package="com.android.vending">
+        <permission name="android.permission.DELETE_PACKAGES"/>
+        <permission name="android.permission.INSTALL_PACKAGES"/>
+        <permission name="android.permission.INTERACT_ACROSS_USERS"/>
+    </privapp-permissions>
+</permissions>
+'
+# notificações (push) chegam com o Android em economia de energia
+SYSCONFIG_XML='<?xml version="1.0" encoding="utf-8"?>
+<config>
+    <allow-in-power-save package="com.google.android.gms"/>
+    <allow-in-data-usage-save package="com.google.android.gms"/>
+</config>
+'
+
+baixar_apk() {  # baixar_apk <chave>: para $MICROG_DIR/<chave>.apk, com retomada, conferindo o sha256
+  local url sha dest=$MICROG_DIR/$1.apk n=0
+  read -r url sha <<<"${MICROG_APK[$1]}"
+  mkdir -p "$MICROG_DIR"
+  while [[ $(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1) != "$sha" ]]; do
+    (( n++ >= 20 )) && { rm -f "$dest"; return 1; }
+    if curl -fsSL -C - --retry 10 --retry-all-errors --retry-delay 5 --speed-limit 1024 --speed-time 60 \
+         -o "$dest" "$url" >&2; then
+      # chegou inteiro e o hash não bate (corrompido/trocado no servidor): começa do zero
+      [[ $(sha256sum "$dest" | cut -d' ' -f1) == "$sha" ]] || rm -f "$dest"
+    else
+      local rc=$?
+      # 416/erro de faixa: o parcial é maior que o arquivo real (ou de outra versão) → do zero já
+      if (( rc == 33 || rc == 36 )) || { (( rc == 22 )) && [[ -s $dest ]]; }; then rm -f "$dest"; fi
+      sleep 3   # caiu no meio: a próxima volta retoma de onde parou
+    fi
+  done
+}
+
+# instalar_microg: microG + Companion em /system/priv-app, Aurora em /system/app (não privilegiada),
+# com a allowlist das permissões. Vale no próximo início do Android. Atômico para o Android: tudo é
+# montado numa pasta temporária DENTRO do overlay (mesmo disco: `mv` não copia) e só no fim vai para
+# o lugar — primeiro a allowlist, depois os apps. priv-app sem allowlist = Android não liga; por isso
+# qualquer falha desfaz o que foi para o lugar (microg_coerente).
+instalar_microg() {
+  local k abi=x86_64 libdir=x86_64 novo=$SYS/.simba-microg-novo
+  [[ $(uname -m) == aarch64 ]] && { abi=arm64-v8a; libdir=arm64; }
+  for k in "${!MICROG_APK[@]}"; do baixar_apk "$k" || { echo "AVISO não foi possível baixar $k (verifique a internet)"; return 1; }; done
+  rm -rf "$novo"
+  if ! montar_microg "$novo" "$abi" "$libdir"; then
+    rm -rf "$novo"
+    return 1
+  fi
+  # allowlist primeiro (allowlist sem app não faz mal; app privilegiado sem ela, sim)
+  install -d -m 755 "$SYS/etc/permissions" "$SYS/etc/sysconfig" \
+    && mv -f "$novo/etc/permissions/privapp-permissions-simba-microg.xml" "$SYS/etc/permissions/" \
+    && mv -f "$novo/etc/sysconfig/simba-microg.xml" "$SYS/etc/sysconfig/" || { rm -rf "$novo"; return 1; }
+  local ok=1
+  for k in "${!MICROG_DEST[@]}"; do
+    local rel=${MICROG_DEST[$k]%/*}
+    install -d -m 755 "$SYS/${rel%/*}" && rm -rf "${SYS:?}/$rel" && mv "$novo/$rel" "$SYS/$rel" || { ok=0; break; }
+  done
+  rm -rf "$novo"
+  if (( ! ok )) || ! tem_microg; then
+    for k in "${!MICROG_DEST[@]}"; do rm -rf "${SYS:?}/${MICROG_DEST[$k]%/*}"; done
+    return 1
+  fi
+}
+
+montar_microg() {  # montar_microg <pasta> <abi> <libdir>: a árvore completa, fora do lugar
+  local novo=$1 abi=$2 libdir=$3 k
+  for k in "${!MICROG_DEST[@]}"; do
+    local d=$novo/${MICROG_DEST[$k]}
+    install -D -m 644 "$MICROG_DIR/$k.apk" "$d" || return 1
+    # app de sistema não extrai as bibliotecas nativas sozinho (extractNativeLibs=true no microG)
+    if [[ $k != aurora ]]; then
+      python3 -I - "$d" "$abi" "${d%/*}/lib/$libdir" <<'EOF3' || return 1
+import os, sys, zipfile
+apk, abi, dest = sys.argv[1:]
+with zipfile.ZipFile(apk) as z:
+    for n in z.namelist():
+        if n.startswith(f"lib/{abi}/") and n.endswith(".so"):
+            os.makedirs(dest, exist_ok=True)
+            with z.open(n) as a, open(os.path.join(dest, os.path.basename(n)), "wb") as b:
+                b.write(a.read())
+EOF3
+    fi
+  done
+  install -d -m 755 "$novo/etc/permissions" "$novo/etc/sysconfig" || return 1
+  printf '%s' "$PRIVAPP_XML" >"$novo/etc/permissions/privapp-permissions-simba-microg.xml" || return 1
+  printf '%s' "$SYSCONFIG_XML" >"$novo/etc/sysconfig/simba-microg.xml" || return 1
+  if (( EUID == 0 )); then chown -R root:root "$novo" || return 1; fi
+  find "$novo" -type d -exec chmod 755 {} + && find "$novo" -type f -exec chmod 644 {} +
+}
+
+# microg_coerente: antes de (re)iniciar o Android, nunca um microG privilegiado sem a allowlist
+# (bootloop) nem restos da montagem. Tira o que estiver pela metade; devolve 1 se tirou algo.
+microg_coerente() {
+  rm -rf "${SYS:?}/.simba-microg-novo"
+  [[ -f $SYS/etc/permissions/privapp-permissions-simba-microg.xml ]] && return 0
+  local d tirou=0
+  for d in "$SYS/priv-app/MicroGGmsCore" "$SYS/priv-app/MicroGCompanion"; do
+    [[ -e $d ]] && { rm -rf "$d"; tirou=1; }
+  done
+  (( ! tirou ))
+}
+
+# arquivos do MindTheGapps no overlay (lista do waydroid_script 4a50dab, stuff/gapps.py, + o que
+# ela esquece: product/etc/init/gapps.rc e o addon.d). Widevine fica em overlay/vendor: não é tocado.
+GAPPS_ARQ=(
+  etc/default-permissions/default-permissions.xml etc/default-permissions/opengapps-permissions-q.xml
+  etc/permissions/com.google.android.maps.xml etc/permissions/com.google.android.media.effects.xml
+  etc/permissions/privapp-permissions-google.xml etc/permissions/split-permissions-google.xml
+  etc/preferred-apps/google.xml etc/sysconfig/google.xml etc/sysconfig/google_build.xml
+  etc/sysconfig/google_exclusives_enable.xml etc/sysconfig/google-hiddenapi-package-whitelist.xml
+  framework/com.google.android.maps.jar framework/com.google.android.media.effects.jar
+  priv-app/AndroidMigratePrebuilt priv-app/GoogleExtServices priv-app/GoogleRestore priv-app/CarrierSetup
+  priv-app/GoogleExtShared priv-app/GoogleServicesFramework priv-app/ConfigUpdater priv-app/GoogleFeedback
+  priv-app/Phonesky priv-app/GoogleBackupTransport priv-app/GoogleOneTimeInitializer priv-app/PrebuiltGmsCore
+  priv-app/GoogleContactsSyncAdapter priv-app/GooglePartnerSetup
+  product/overlay/PlayStoreOverlay.apk product/overlay/GmsOverlay.apk product/overlay/GmsSettingsProviderOverlay.apk
+  system_ext/etc/permissions/privapp-permissions-google-system-ext.xml system_ext/priv-app/GoogleFeedback
+  system_ext/priv-app/GoogleServicesFramework system_ext/priv-app/SetupWizard
+  product/priv-app/GmsCore product/priv-app/AndroidAutoStub product/priv-app/GoogleRestore product/priv-app/Phonesky
+  product/priv-app/Velvet product/priv-app/GooglePartnerSetup
+  product/app/GoogleCalendarSyncAdapter product/app/PrebuiltExchange3Google product/app/GoogleContactsSyncAdapter
+  product/framework/com.google.android.dialer.support.jar
+  product/lib64/libjni_latinimegoogle.so product/lib/libjni_latinimegoogle.so
+  product/etc/default-permissions/default-permissions-google.xml product/etc/default-permissions/default-permissions-mtg.xml
+  product/etc/sysconfig/google.xml product/etc/sysconfig/d2d_cable_migration_feature.xml
+  product/etc/sysconfig/google-hiddenapi-package-allowlist.xml product/etc/sysconfig/google_build.xml
+  product/etc/permissions/privapp-permissions-google-product.xml product/etc/permissions/com.google.android.dialer.support.xml
+  product/etc/security/fsverity/gms_fsverity_cert.der product/etc/init/gapps.rc
+  addon.d/addond_head addon.d/addond_tail
+)
+remover_gapps() {
+  local f
+  for f in "${GAPPS_ARQ[@]}"; do rm -rf "${SYS:?}/$f"; done
+  # pastas que ficaram vazias (só dentro do overlay)
+  find "$SYS" -mindepth 1 -depth -type d -empty -not -path "$SYS/lib*" -delete 2>/dev/null
+  ! tem_google
+}
+
+# Pacotes do Google Play antigo que o próprio Android atualizou em /data (assinados pelo Google).
+# Com a atualização lá, o Android manteria o GMS do Google (versão maior) e ignoraria o microG
+# do /system: elas saem ANTES da troca, com o Android ligado (pm uninstall-system-updates).
+GOOGLE_ATUALIZADOS="com.google.android.gms com.android.vending com.google.android.gsf com.google.android.apps.restore com.google.android.partnersetup com.google.android.setupwizard com.google.android.syncadapters.contacts com.google.android.syncadapters.calendar com.google.android.googlequicksearchbox com.google.android.projection.gearhead com.google.android.feedback com.google.android.onetimeinitializer com.google.android.configupdater com.google.android.backuptransport com.google.android.ext.services"
+# dados que o microG não pode herdar do GMS/Play do Google (o microG recria os dele)
+GOOGLE_LIMPAR="com.google.android.gms com.android.vending com.google.android.gsf"
+# apps que o GMS do Google instalou sozinho e que sem ele só dão erro
+GOOGLE_SOBRAS="com.google.android.contactkeys com.google.android.verifier"
+
+android_ligado() {
+  systemctl is-active -q waydroid-container.service || return 1
+  waydroid container unfreeze >/dev/null 2>&1   # congelado, o "waydroid shell" trava
+  [[ $(timeout 30 waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r\n') == 1 ]]
+}
+
+esperar_android() {  # espera o Android (re)ligar: o pm só responde com o sistema de pé
+  local i
+  for ((i = 0; i < 60; i++)); do
+    # (sem "| grep -q": com pipefail, o grep saindo cedo vira falha do pipe)
+    [[ $(timeout 15 waydroid shell -- getprop sys.boot_completed 2>/dev/null | tr -d '\r\n') == 1 ]] \
+      && [[ $(timeout 30 waydroid shell -- pm list packages 2>/dev/null) == *package:* ]] && return 0
+    sleep "${ESPERA_PAUSA:-3}"
+  done
+  return 1
+}
+
+google_em_data() {  # imprime os pacotes do Google atualizados em /data; falha se o pm não respondeu
+  local lista p
+  lista=$(timeout 60 waydroid shell -- pm list packages -f 2>/dev/null) || return 1
+  grep -q '^package:' <<<"$lista" || return 1   # sem resposta não é "nada sobrou"
+  for p in $GOOGLE_ATUALIZADOS; do
+    grep -q "^package:/data/.*=$p\s*\$" <<<"$lista" && echo "$p"
+  done
+  return 0
+}
+
+limpar_google_android() {  # com o Android ligado; confere que nenhum pacote do Google ficou em /data
+  # desfazer a atualização do GMS pode derrubar o sistema do Android (o GMS de fábrica pede
+  # FLAG_SINGLE_USER sem a permissão): os comandos seguintes falhariam calados. Por isso o GMS
+  # vai por último, cada rodada espera o Android voltar e o resultado é conferido com o pm de pé.
+  local p rodada sobra limpo=0
+  for ((rodada = 0; rodada < 4; rodada++)); do
+    esperar_android || return 1
+    sobra=$(google_em_data) || continue
+    [[ -z $sobra ]] && break
+    for p in $sobra; do
+      [[ $p == com.google.android.gms ]] && continue
+      timeout 60 waydroid shell -- pm uninstall-system-updates "$p" >/dev/null 2>&1
+    done
+    grep -qx com.google.android.gms <<<"$sobra" \
+      && timeout 60 waydroid shell -- pm uninstall-system-updates com.google.android.gms >/dev/null 2>&1
+  done
+  esperar_android || return 1
+  sobra=$(google_em_data) || return 1
+  if [[ -n $sobra ]]; then
+    echo "AVISO continuam atualizados em /data: $(tr '\n' ' ' <<<"$sobra")"
+    return 1
+  fi
+  [[ ${1-} == --sem-limpar ]] && return 0
+  timeout 120 waydroid shell -- sh -c '
+    for p in '"$GOOGLE_LIMPAR"'; do pm clear "$p" >/dev/null 2>&1; done
+    for p in '"$GOOGLE_SOBRAS"'; do pm path "$p" 2>/dev/null | grep -q "^package:/data/" && pm uninstall "$p" >/dev/null 2>&1; done
+    true' >&2
+  esperar_android
+}
+
+# migrar_microg [--sem-reiniciar]: máquinas preparadas com o Google Play oficial → microG + Aurora.
+# Ordem segura: baixa/confere os APKs; com o Android ligado, desfaz as atualizações do Google em
+# /data e limpa os dados do GMS/Play; só então troca os arquivos do overlay; por fim reinicia o
+# Android (os arquivos novos valem no próximo início). Os apps da pessoa ficam. Rodar de novo é
+# seguro: o que já foi feito é pulado.
+migrar_microg() {
+  exigir_root
+  local reiniciar=1
+  [[ ${1-} == --sem-reiniciar ]] && reiniciar=0
+  if ! tem_google && tem_microg; then
+    # já migrada: sobrou atualização do Google em /data? (o Android ignoraria o microG)
+    if android_ligado && [[ -n $(google_em_data 2>/dev/null) ]]; then
+      limpar_google_android --sem-limpar || erro "não foi possível desfazer as atualizações do Google Play no Android"
+      (( reiniciar )) && { systemctl restart waydroid-container.service >&2 || true; echo "PRONTO"; return 0; }
+      echo "REINICIAR o Android precisa reiniciar para usar o microG e a Aurora Store"; return 0
+    fi
+    echo "OK"; return 0
+  fi
+  local k
+  for k in "${!MICROG_APK[@]}"; do baixar_apk "$k" || erro "não foi possível baixar o microG e a Aurora Store (verifique a internet)"; done
+  if tem_google; then
+    android_ligado || erro "ligue o Android (abra qualquer app Android) e tente de novo"
+    limpar_google_android || erro "não foi possível desfazer as atualizações do Google Play no Android"
+    remover_gapps || erro "não foi possível remover o Google Play antigo"
+  fi
+  instalar_microg || { microg_coerente; erro "não foi possível instalar o microG e a Aurora Store"; }
+  if (( reiniciar )); then
+    systemctl restart waydroid-container.service >&2 || true
+    echo "PRONTO"
+  else
+    echo "REINICIAR o Android precisa reiniciar para usar o microG e a Aurora Store"
+  fi
+}
+
+# baixar_imagens: system (LineageOS 20 VANILLA) + vendor (MAINLINE) do canal oficial do Waydroid,
+# com retomada (curl -C -) e novas tentativas, conferindo o sha256 que o canal publica.
+baixar_imagens() {
+  mkdir -p "$IMAGENS" "$DADOS/baixados"
+  local arch=x86_64 tipo
+  [[ $(uname -m) == aarch64 ]] && arch=arm64
+  for tipo in system vendor; do
+    [[ -f $IMAGENS/$tipo.img ]] && continue
+    local json
+    if [[ $tipo == system ]]; then json=$OTA/system/lineage/waydroid_$arch/${SIMBA_ANDROID_SISTEMA:-VANILLA}.json
+    else json=$OTA/vendor/waydroid_$arch/MAINLINE.json; fi
+    local dados url nome tam sha
+    dados=$(curl -fsSL --retry 5 "$json") || return 1
+    read -r url nome tam sha < <(python3 -I -c 'import json,sys
+r=max(json.load(sys.stdin)["response"],key=lambda x:x["datetime"])
+print(r["url"],r["filename"],r["size"],r["id"])' <<<"$dados") || return 1
+    echo "BAIXANDO $tipo"
+    local zip=$DADOS/baixados/$nome tentativa=0
+    while :; do
+      local atual
+      atual=$(stat -c %s "$zip" 2>/dev/null || echo 0)
+      (( atual >= tam )) && break
+      (( tentativa++ > 40 )) && return 1
+      # progresso em MB para o simba-apk enquanto o curl baixa
+      ( while sleep 2; do a=$(stat -c %s "$zip" 2>/dev/null || echo 0); echo "PROGRESSO $((a/1000000)) $((tam/1000000))"; done ) &
+      local mostra=$!
+      curl -fsSL -C - --retry 10 --retry-all-errors --retry-delay 5 --speed-limit 1024 --speed-time 60 \
+        -o "$zip" "$url" >&2
+      kill $mostra 2>/dev/null; wait $mostra 2>/dev/null
+      sleep 3
+    done
+    echo "PROGRESSO $((tam/1000000)) $((tam/1000000))"
+    if [[ $(sha256sum "$zip" | cut -d' ' -f1) != "$sha" ]]; then
+      rm -f "$zip"; echo "AVISO o arquivo $tipo veio corrompido; baixando de novo" ; return 1
+    fi
+    unzip -o -q "$zip" -d "$IMAGENS" >&2 || return 1
+    rm -f "$zip"
+  done
+  [[ -f $IMAGENS/system.img && -f $IMAGENS/vendor.img ]]
+}
+
+instalar_arm() {
+  # Intel: libhoudini (feito pela Intel, mais rápido nela); AMD e outros: libndk (Google)
+  local trad=libndk
+  grep -q GenuineIntel /proc/cpuinfo && trad=libhoudini
+  ws_rodar install "$trad" || { [[ $trad == libhoudini ]] && ws_rodar install libndk; }
+  tem_arm
+}
+
+# desinstalar <pacote>: tira o app de dentro do Android. O "waydroid app remove" do
+# Waydroid 1.6.3 falha no Android 13 (o serviço dele cria o PendingIntent sem
+# FLAG_IMMUTABLE e o Android recusa), então o Menu Iniciar chama este caminho pelo
+# sudo (regra /etc/sudoers.d/simba-android: só este comando, sem senha).
+desinstalar() {
+  [[ $EUID -eq 0 ]] || erro "precisa de root"
+  local pkg=${1-}
+  [[ $pkg =~ ^[A-Za-z0-9._]+$ ]] || erro "pacote inválido"
+  systemctl is-active -q waydroid-container.service || erro "o Android não está ligado"
+  local saida
+  saida=$(timeout 240 waydroid shell -- pm uninstall --user 0 "$pkg" 2>&1) || true
+  if ! grep -q '^Success' <<<"$saida"; then
+    # já não está instalado? então o objetivo está cumprido
+    if grep -qx "package:$pkg" <<<"$(timeout 60 waydroid shell -- pm list packages 2>/dev/null)"; then
+      erro "não foi possível desinstalar $pkg: $(tr '\n' ' ' <<<"$saida" | tail -c 300)"
+    fi
+  fi
+  echo OK
+}
+
+# autorizar-adb: põe a chave adb do usuário (~/.android/adbkey.pub de quem chamou pelo pkexec/sudo)
+# nas chaves aceitas pelo Android. Com ela o Simba ajusta escala e janelas dos apps como usuário
+# comum (adb), sem root. O adb do Waydroid só escuta na rede interna waydroid0.
+autorizar_adb() {
+  [[ $EUID -eq 0 ]] || erro "precisa de root"
+  local uid=${PKEXEC_UID:-${SUDO_UID:-}}
+  [[ $uid =~ ^[0-9]+$ && $uid -ge 1000 ]] || erro "usuário desconhecido"
+  local casa chave linha
+  casa=$(getent passwd "$uid" | cut -d: -f6)
+  chave=$casa/.android/adbkey.pub
+  [[ -f $chave && ! -L $chave ]] || erro "chave adb não encontrada"
+  linha=$(head -1 "$chave")
+  [[ $linha =~ ^[A-Za-z0-9+/=]+\ [A-Za-z0-9@._-]*$ ]] || erro "chave adb inválida"
+  systemctl is-active -q waydroid-container.service || erro "o Android não está ligado"
+  printf '%s\n' "$linha" | timeout 60 waydroid shell -- sh -c 'k=$(cat); mkdir -p /data/misc/adb; touch /data/misc/adb/adb_keys; grep -qxF "$k" /data/misc/adb/adb_keys || echo "$k" >> /data/misc/adb/adb_keys; chown system:shell /data/misc/adb/adb_keys; chmod 640 /data/misc/adb/adb_keys' \
+    || erro "não foi possível autorizar"
+  echo OK
+}
+
+# "source android-root" (testes): só as funções
+[[ ${BASH_SOURCE[0]} != "$0" ]] && return 0
+
+case "${1-}" in
+  preparar) preparar "$@" ;;
+  desinstalar) desinstalar "${2-}" ;;
+  autorizar-adb) autorizar_adb ;;
+  estado) estado ;;
+  microg) migrar_microg "${2-}" ;;
+  # só o Widevine (máquinas preparadas antes dele); vale ao reiniciar o Android
+  widevine) [[ $EUID -eq 0 ]] || erro "precisa de root"; tem_widevine || ws_rodar install widevine || erro "Widevine não instalado"; tem_widevine && echo OK ;;
+  *) echo "uso: android-root preparar [idioma]|microg [--sem-reiniciar]|desinstalar <pacote>|autorizar-adb|estado|widevine" >&2; exit 2 ;;
+esac

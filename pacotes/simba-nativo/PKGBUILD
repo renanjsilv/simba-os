@@ -1,0 +1,34 @@
+# Simba OS — área de trabalho nativa, em Rust: compositor, barra (menu, painéis, avisos, bloqueio,
+# Configurações, papel de parede), portal de compartilhar tela e o simbactl que os scripts usam.
+# Fontes: fontes/simba-compositor e fontes/simba-barra (cópias feitas por ./atualizar-fontes).
+pkgname=simba-nativo
+pkgver=1.1.5
+pkgrel=1
+pkgdesc="Simba OS: área de trabalho nativa (compositor, barra e portal em Rust)"
+arch=('x86_64')
+url="https://github.com/SIMBA_GH_USER/simba-os"
+license=('MIT')
+makedepends=('rust' 'clang' 'pkgconf')
+# !lto: o C do Lua embutido com -flto não liga com o Rust
+options=('!debug' '!strip' '!lto')
+depends=('glibc' 'libgcc' 'libinput' 'libpipewire' 'libxkbcommon' 'mesa' 'pam' 'seatd' 'systemd-libs' 'pipewire'
+         'xorg-xwayland' 'xdg-desktop-portal' 'xdg-desktop-portal-gtk' 'fontconfig' 'jq'
+         'libnotify' 'wl-clipboard' 'wireplumber' 'ttf-jetbrains-mono-nerd')
+conflicts=('simba<1.2.0' 'simba-apps<1.2.0')
+install=simba-nativo.install
+
+build() {
+  local f="$startdir/fontes"
+  # procura primeiro em libs/ (vazia, a não ser que o sistema troque uma biblioteca: ver conferir-bibliotecas).
+  # disable-new-dtags: vale também para as bibliotecas que as bibliotecas pedem
+  export RUSTFLAGS="$RUSTFLAGS -Clink-arg=-Wl,-rpath,/usr/lib/simba/libs -Clink-arg=-Wl,--disable-new-dtags"
+  cargo build --release --locked --manifest-path "$f/simba-compositor/Cargo.toml" --target-dir "$srcdir/compositor"
+  cargo build --release --locked --manifest-path "$f/simba-compositor/portal/Cargo.toml" --target-dir "$srcdir/portal"
+  cargo build --release --locked --manifest-path "$f/simba-barra/Cargo.toml" --target-dir "$srcdir/barra"
+}
+
+package() {
+  COMPOSITOR="$srcdir/compositor/release" PORTAL="$srcdir/portal/release" BARRA="$srcdir/barra/release" \
+    sh "$startdir/fontes/simba-compositor/sessao/instalar" "$pkgdir"
+  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

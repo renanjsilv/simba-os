@@ -1,0 +1,47 @@
+# Pacotes do Simba OS (ISO oficial). Um por linha; # comenta. As dependências vêm sozinhas.
+# Tudo precisa existir nos repositórios oficiais do Arch ou no [simba-os].
+# A ISO vai para o SourceForge (ferramentas/lancar-iso).
+
+# base e boot
+base base-devel linux linux-firmware linux-headers intel-ucode amd-ucode sof-firmware
+btrfs-progs cryptsetup dosfstools exfatprogs ntfs-3g efibootmgr mkinitcpio
+limine limine-mkinitcpio-hook limine-snapper-sync snapper snap-pac plymouth zram-generator sbctl mokutil
+sudo man-db less inetutils whois unzip
+
+# rede, som, energia, Bluetooth, impressão
+networkmanager wireless-regdb nss-mdns avahi
+bluez bluez-utils
+pipewire pipewire-alsa pipewire-jack pipewire-pulse wireplumber gst-plugin-pipewire libpulse alsa-utils pamixer
+# codecs de áudio de alta definição Bluetooth (aptX, LDAC, AAC, LC3, SBC-XQ)
+libfreeaptx libldac liblc3 libfdk-aac sbc
+power-profiles-daemon brightnessctl ddcutil fwupd ufw
+cups cups-filters cups-pk-helper system-config-printer
+
+# vídeo (NVIDIA e microcódigo são ajustados pelo instalador conforme o computador)
+mesa vulkan-intel vulkan-radeon intel-media-driver
+
+# área de trabalho
+simba-nativo xorg-xwayland
+xdg-desktop-portal xdg-desktop-portal-gtk qt6-wayland qt6-imageformats gtk4-layer-shell webp-pixbuf-loader
+noto-fonts noto-fonts-emoji cantarell-fonts ttf-jetbrains-mono-nerd woff2-font-awesome
+gnome-themes-extra yaru-icon-theme gnome-keyring
+
+# aplicativos
+brave-bin nautilus nautilus-python sushi gnome-disk-utility gnome-text-editor evince imv mpv file-roller
+foot btop fastfetch flatpak bazaar mise rclone tesseract tesseract-data-eng webkitgtk-6.0
+gvfs-mtp gvfs-smb udiskie ffmpegthumbnailer xdg-terminal-exec
+
+# terminal
+git jq gum bat eza fd fzf ripgrep zoxide starship  neovim
+wl-clipboard grim slurp wtype imagemagick inotify-tools socat plocate yay-bin
+
+# jogos: Steam (oficial, multilib) com os drivers 32 bits que ele pede (sem isso o pacman
+# escolhe um provedor qualquer de lib32-vulkan-driver). o Spotify é instalado pelo
+# menu (Instalar) como Flatpak do Flathub, que baixa o programa direto do Spotify
+steam lib32-mesa lib32-vulkan-intel lib32-vulkan-radeon
+# compatibilidade Windows (.exe, .msi, jogos e aplicativos)
+wine-staging wine-mono wine-gecko umu-launcher gamemode mangohud icoutils
+
+# Simba
+simba simba-apps simba-draco simba-keyring simba-remoto opencode
+libayatana-appindicator

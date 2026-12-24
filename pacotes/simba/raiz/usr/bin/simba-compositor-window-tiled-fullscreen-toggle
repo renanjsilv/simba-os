@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# simba:summary=Toggle tiled fullscreen for the focused Simba window
+
+set -euo pipefail
+
+active=$(simbactl activewindow -j)
+fullscreen_client=$(jq -r '.fullscreenClient // 0' <<<"$active")
+
+if [[ $fullscreen_client == "2" ]]; then
+  simbactl dispatch 'simba.dsp.window.fullscreen_state({ internal = 0, client = 0 })' >/dev/null 2>&1 || \
+    simbactl dispatch fullscreenstate 0 0 >/dev/null
+else
+  simbactl dispatch 'simba.dsp.window.fullscreen_state({ internal = 0, client = 2 })' >/dev/null 2>&1 || \
+    simbactl dispatch fullscreenstate 0 2 >/dev/null
+fi

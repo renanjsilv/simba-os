@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = simba
+Target = simba-apps
+
+[Action]
+Description = Pausing Simba config auto-reload for Simba settings update...
+When = PreTransaction
+Depends = simba
+Exec = /usr/bin/simba-compositor-reload-guard pause

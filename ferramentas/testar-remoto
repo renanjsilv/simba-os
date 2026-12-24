@@ -1,0 +1,55 @@
+#!/bin/bash
+# testar-remoto [pacote.pkg.tar.zst] — testa o Simba Remoto COMO PACOTE INSTALADO, antes de publicar:
+#   1. extrai o pacote de dist/ numa pasta temporária (só as bibliotecas dele + as do sistema,
+#      sem o venv de desenvolvimento — foi assim que o defeito do DTLS com o OpenSSL 4.1 passou)
+#   2. teste mínimo de WebRTC (DTLS + canal de dados) dentro do próprio PC
+#   3. sobe o PC em modo servidor com tela de teste e conecta um cliente pela DHT (como o celular)
+#      exigindo receber quadros de vídeo
+# Sai com erro se qualquer etapa falhar. Chamado pelo ferramentas/publicar.
+set -euo pipefail
+R="$(cd "$(dirname "$0")/.." && pwd)"
+PKG=${1:-$(ls -t "$R"/dist/simba-remoto-*.pkg.tar.zst | head -1)}
+t=$(mktemp -d)
+host=""
+fim() { [[ -n $host ]] && kill "$host" 2>/dev/null; rm -rf "$t"; }
+trap fim EXIT
+echo "── testando $(basename "$PKG")"
+bsdtar -xf "$PKG" -C "$t" usr/lib/simba-remoto
+export PYTHONPATH="$t/usr/lib/simba-remoto/vendor:$t/usr/lib/simba-remoto"
+cd "$t"
+
+# 2. WebRTC mínimo
+python3 -I -c "import sys; sys.path[:0]='$PYTHONPATH'.split(':')
+import asyncio
+from aiortc import RTCPeerConnection
+async def main():
+    a, b = RTCPeerConnection(), RTCPeerConnection()
+    ch = a.createDataChannel('x'); ok = asyncio.Event()
+    @b.on('datachannel')
+    def _(c):
+        @c.on('message')
+        def m(msg): ok.set()
+    @ch.on('open')
+    def o(): ch.send('oi')
+    await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription)
+    await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription)
+    await asyncio.wait_for(ok.wait(), 15)
+    await a.close(); await b.close()
+asyncio.run(main())" || { echo "FALHOU: WebRTC (DTLS/canal de dados) não funciona com as bibliotecas do pacote"; exit 1; }
+echo "   ok: WebRTC (DTLS + canal de dados)"
+
+# 3. conexão de verdade pela DHT, com tela de teste
+mkdir -p "$t/cfg"
+SIMBA_REMOTO_TELA_TESTE=1 XDG_CONFIG_HOME="$t/cfg" python3 -m simba_remoto --servidor --aceitar-tudo --sem-lan >"$t/host.log" 2>&1 &
+host=$!
+for _ in $(seq 1 60); do grep -q "Código deste PC" "$t/host.log" && break; sleep 0.5; done
+codigo=$(grep -o "Código deste PC: [0-9]*" "$t/host.log" | grep -o "[0-9]*$" | head -1)
+[[ -n $codigo ]] || { echo "FALHOU: o PC não subiu"; tail -20 "$t/host.log"; exit 1; }
+if timeout 90 python3 "$R/testes/remoto/cliente_teste.py" "$codigo" --sem-lan >"$t/cliente.log" 2>&1 \
+   || grep -q "quadros recebidos" "$t/cliente.log"; then
+  grep -q "quadros recebidos" "$t/cliente.log" || { echo "FALHOU: conectou mas não recebeu vídeo"; tail -20 "$t/cliente.log"; exit 1; }
+  echo "   ok: $(grep -o '[0-9]* quadros recebidos ([0-9x]*)' "$t/cliente.log") pela DHT"
+else
+  echo "FALHOU: o cliente não conectou"; tail -15 "$t/cliente.log"; grep -v DEBUG "$t/host.log" | tail -10; exit 1
+fi
+echo "── Simba Remoto aprovado"

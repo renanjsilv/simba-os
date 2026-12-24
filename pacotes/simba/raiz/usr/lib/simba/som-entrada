@@ -1,0 +1,21 @@
+#!/bin/sh
+# Som de entrada do Simba OS ("Amanhecer"): toca uma vez por boot, quando a tela de
+# entrada aparece. Chamado pelo /usr/lib/simba/entrada/tela. O marcador fica
+# em /tmp, que é limpo a cada boot; trocar de usuário depois não toca de novo.
+# Na tela de entrada o PipeWire/WirePlumber do usuário dela sobem na hora (por socket):
+# espera a saída de som existir antes de tocar, senão o som sai para lugar nenhum.
+m=/tmp/.simba-som-entrada
+[ -e "$m" ] && exit 0
+: >"$m"
+exec >"$m" 2>&1
+i=0
+until wpctl inspect @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1; do
+  i=$((i + 1)); [ $i -ge 50 ] && { echo "sem saída de som após 10 s"; wpctl status; exit 1; }
+  sleep 0.2
+done
+echo "saída pronta após $i tentativas"
+wpctl set-mute @DEFAULT_AUDIO_SINK@ 0
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.55
+wpctl status | sed -n '/Sinks/,/Sources/p' | head -6
+pw-play /usr/share/sounds/simba/entrada.oga
+echo "pw-play saiu com $?"

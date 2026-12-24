@@ -1,0 +1,4 @@
+#!/bin/bash
+# Abre um app Android do Simba no modo tela única (ver /usr/share/simba-apps/apk/play.py lancar).
+# Os atalhos waydroid.<pacote>.desktop usam este comando no lugar de `waydroid app launch`.
+exec python3 -I /usr/share/simba-apps/apk/play.py lancar "$1"

@@ -1,0 +1,131 @@
+{
+  // Simba menu definition.
+  // JSONC is used for Neovim-friendly highlighting, comments, and trailing commas.
+  // IDs are object keys. Dotted IDs imply hierarchy: trigger.share.file belongs
+  // under trigger.share.
+  // Kind is inferred: action -> action, target -> link, otherwise submenu.
+  // Dotted IDs define the tree. Use provider:"name" only when the submenu
+  // calls provider_name() or a command named "name" to return JSON rows.
+  // Optional fields:
+  //   aliases        alternate `simba menu summon <name>` routes; also searchable.
+  //                  Reserved for established names users already type; new entries
+  //                  should not normally add any.
+  //   iconFont       font family used for the icon glyph, when it differs from the menu font
+  //   title          header text shown when the submenu is open; defaults to label
+  //   when           shell condition; hide row when it fails
+  //   checked        shell condition; append ✓ when it succeeds
+
+  // Root Menu
+  "apps": {"icon":"󰀻","label":"Apps","aliases":["app","applications"],"provider":"apps"},
+  "learn": {"icon":"󰧑","label":"Learn"},
+  "trigger": {"icon":"󱓞","label":"Trigger"},
+  "style": {"icon":"","label":"Style"},
+  "about": {"icon":"","label":"About","action":"simba-launch-about"},
+  "system": {"icon":"","label":"System","aliases":["power-menu"]},
+
+  // System
+  "system.screensaver": {"icon":"󱄄","label":"Screensaver","action":"simba-launch-screensaver force"},
+  "system.lock": {"icon":"","label":"Lock","action":"simba-system-lock"},
+  "system.suspend": {"icon":"󰒲","label":"Suspend","when":"! simba-toggle-enabled suspend-off","action":"systemctl suspend"},
+  "system.hibernate": {"icon":"󰤁","label":"Hibernate","when":"simba-hibernation-available","action":"systemctl hibernate"},
+  "system.logout": {"icon":"󰍃","label":"Logout","action":"simba-system-logout"},
+  "system.reboot": {"icon":"󰜉","label":"Reboot","action":"simba-system-reboot"},
+  "system.shutdown": {"icon":"󰐥","label":"Shutdown","action":"simba-system-shutdown"},
+
+  // Learn
+  "learn.keybindings": {"icon":"","label":"Keybindings","action":"simba-menu-keybindings"},
+
+  // Trigger
+  "trigger.emoji": {"icon":"","label":"Emoji","aliases":["emoji","emojis"],"action":"simba-menu-emoji"},
+  "trigger.reminder": {"icon":"󰢌","label":"Reminder","aliases":["reminder"]},
+  "trigger.capture": {"icon":"","label":"Capture","aliases":["capture","screenshot","screenrecord","screen-record","screenrecording"]},
+  "trigger.capture.screenshot": {"icon":"","label":"Screenshot","action":"simba-capture-screenshot"},
+  "trigger.capture.screenrecord.stop": {"icon":"","label":"Stop Screenrecording","when":"pgrep -f '^gpu-screen-recorder'","action":"simba-capture-screenrecording --stop-recording"},
+  "trigger.capture.screenrecord": {"icon":"","label":"Screenrecord"},
+  "trigger.capture.text": {"icon":"󰴑","label":"Text","action":"simba-capture-text"},
+  "trigger.capture.qr": {"icon":"󰐲","label":"QR Code","action":"simba-capture-qr"},
+  "trigger.capture.color": {"icon":"󰃉","label":"Color","action":"pkill simba-pipeta || simba-pipeta -a"},
+  "trigger.capture.screenrecord.no-audio": {"icon":"","label":"With no audio","action":"simba-capture-screenrecording"},
+  "trigger.capture.screenrecord.desktop-audio": {"icon":"","label":"With desktop audio","action":"simba-capture-screenrecording --with-desktop-audio"},
+  "trigger.capture.screenrecord.microphone": {"icon":"","label":"With desktop + microphone audio","action":"simba-capture-screenrecording --with-desktop-audio --with-microphone-audio"},
+  "trigger.capture.screenrecord.webcam": {"icon":"","label":"With desktop + microphone audio + webcam","when":"simba-hw-webcam","action":"simba-capture-screenrecording-with-webcam"},
+  "trigger.transcode": {"icon":"󰧸","label":"Transcode","action":"simba-transcode"},
+  "trigger.share": {"icon":"","label":"Share","aliases":["share"]},
+  "trigger.toggle": {"icon":"󰔎","label":"Toggle","aliases":["toggle","toggles"]},
+  "trigger.hardware": {"icon":"","label":"Hardware","aliases":["hardware","hw"]},
+  "trigger.tests": {"icon":"󰓅","label":"Speed Test"},
+  "trigger.hardware.laptop-display": {"icon":"󰛧","label":"Laptop Display","when":"simba-hw-laptop","action":"simba-compositor-monitor-internal toggle"},
+  "trigger.hardware.mirror-display": {"icon":"󰍹","label":"Mirror Display","when":"simba-hw-laptop","action":"simba-compositor-monitor-internal-mirror toggle"},
+  "trigger.hardware.hybrid-gpu": {"icon":"","label":"Hybrid GPU","when":"simba-hw-hybrid-gpu","action":"simba-launch-floating-terminal-with-presentation simba-toggle-hybrid-gpu"},
+  "trigger.hardware.touchpad": {"icon":"󰟸","label":"Touchpad","when":"simba-hw-touchpad","action":"simba-toggle-touchpad"},
+  "trigger.hardware.touchpad-haptics": {"icon":"󰌌","label":"Touchpad Haptics"},
+  "trigger.hardware.touchpad-haptics.low": {"icon":"󰌌","label":"low","when":"simba-hw-dell-xps-haptic-touchpad && simba-cmd-present dell-xps-touchpad-haptics","checked":"[[ \"$(dell-xps-touchpad-haptics get)\" == \"low\" ]]","action":"dell-xps-touchpad-haptics set low"},
+  "trigger.hardware.touchpad-haptics.mid": {"icon":"󰌌","label":"mid","when":"simba-hw-dell-xps-haptic-touchpad && simba-cmd-present dell-xps-touchpad-haptics","checked":"[[ \"$(dell-xps-touchpad-haptics get)\" == \"mid\" ]]","action":"dell-xps-touchpad-haptics set mid"},
+  "trigger.hardware.touchpad-haptics.high": {"icon":"󰌌","label":"high","when":"simba-hw-dell-xps-haptic-touchpad && simba-cmd-present dell-xps-touchpad-haptics","checked":"[[ \"$(dell-xps-touchpad-haptics get)\" == \"high\" ]]","action":"dell-xps-touchpad-haptics set high"},
+  "trigger.hardware.touchscreen": {"icon":"󰆽","label":"Touchscreen","when":"simba-hw-touchscreen","action":"simba-toggle-touchscreen"},
+  "trigger.reminder.set": {"icon":"󰢌","label":"Set one","aliases":["reminder-set","remind"],"action":"simba-reminder -i"},
+  "trigger.reminder.show": {"icon":"󰢌","label":"Show all","action":"simba-reminder show"},
+  "trigger.reminder.clear": {"icon":"󰢌","label":"Clear all","action":"simba-reminder clear"},
+  "trigger.share.clipboard": {"icon":"","label":"Clipboard","action":"simba-menu-share clipboard"},
+  "trigger.share.file": {"icon":"","label":"File","action":"simba-menu-share file"},
+  "trigger.share.folder": {"icon":"","label":"Folder","action":"simba-menu-share folder"},
+  "trigger.share.receive": {"icon":"󰥦","label":"Receive","action":"simba-app -- localsend"},
+  "trigger.toggle.idle-lock": {"icon":"󰅶","label":"Stay Awake","action":"simba-toggle-idle"},
+  "trigger.toggle.notifications": {"icon":"󰂛","label":"Notifications","action":"simba-toggle-notification-silencing"},
+  "trigger.toggle.crash-capture": {"icon":"󱚡","label":"Crash Capture","action":"simba-toggle-crash-capture"},
+  "trigger.toggle.screensaver": {"icon":"󱄄","label":"Screensaver","action":"simba-toggle-screensaver"},
+  "trigger.toggle.nightlight": {"icon":"󰔎","label":"Nightlight","action":"simba-toggle-nightlight"},
+  "trigger.toggle.top-bar": {"icon":"󰍜","label":"Menu Bar","action":"simba-toggle-bar"},
+  "trigger.toggle.battery-percentage": {"icon":"󰁹","label":"Battery Percentage","when":"simba-hw-laptop","action":"simba-shell simba.power togglePercentage"},
+  "trigger.toggle.window-gaps": {"icon":"","label":"Window Gaps","action":"simba-compositor-window-gaps-toggle"},
+  "trigger.tests.network-speedtest": {"icon":"󰓅","label":"Network Speed Test","action":"simba-shell shell summon simba.speedtest"},
+  "trigger.tests.disk-speedtest": {"icon":"󰋊","label":"Disk Speed Test","action":"simba-shell shell summon simba.disk-speedtest"},
+
+  // Style
+  "style.theme": {"icon":"󰸌","label":"Theme","aliases":["theme","themes"],"action":"theme=$(simba-theme-switcher); [[ -n $theme ]] && simba-theme-set \"$theme\""},
+  "style.background": {"icon":"","label":"Background","aliases":["background","wallpaper"],"action":"background=$(simba-theme-bg-switcher); [[ -n $background ]] && simba-theme-bg-set \"$background\""},
+  "style.unlock": {"icon":"󰟵","label":"Unlock","aliases":["unlock"],"action":"unlock=$(simba-plymouth-switcher); if [[ $unlock == default ]]; then simba-launch-floating-terminal-with-presentation simba-plymouth-reset; elif [[ -n $unlock ]]; then simba-launch-floating-terminal-with-presentation \"simba-plymouth-set-by-theme $(printf %q \"$unlock\")\"; fi"},
+  "style.font": {"icon":"","label":"Font","provider":"fonts"},
+  "style.bar": {"icon":"󰍜","label":"Menu Bar"},
+  "style.bar.position": {"icon":"","label":"Position"},
+  "style.bar.transparency": {"icon":"󰂵","label":"Transparency","action":"simba-bar transparent toggle"},
+  "style.compositor": {"icon":"","label":"Simba","action":"simba-launch-config-editor \"$HOME/.config/compositor/looknfeel.lua\""},
+  "style.screensaver": {"icon":"󱄄","label":"Screensaver"},
+  "style.about": {"icon":"","label":"About"},
+  "style.bar.position.top": {"icon":"󰁝","label":"Top","action":"simba-bar position top"},
+  "style.bar.position.bottom": {"icon":"󰁅","label":"Bottom","action":"simba-bar position bottom"},
+  "style.bar.position.left": {"icon":"󰁍","label":"Left","action":"simba-bar position left"},
+  "style.bar.position.right": {"icon":"󰁔","label":"Right","action":"simba-bar position right"},
+  "style.about.text": {"icon":"","label":"Edit Text","action":"simba-branding-about text"},
+  "style.about.image": {"icon":"","label":"Set From Image","action":"simba-branding-about image"},
+  "style.about.default": {"icon":"","label":"Restore Default","action":"simba-branding-about reset"},
+  "style.screensaver.text": {"icon":"","label":"Edit Text","action":"simba-branding-screensaver text"},
+  "style.screensaver.image": {"icon":"","label":"Set From Image","action":"simba-branding-screensaver image"},
+  "style.screensaver.default": {"icon":"","label":"Restore Default","action":"simba-branding-screensaver reset"},
+
+  // Setup
+
+  // Install
+
+  // Remove
+
+  // Update
+
+  // Default agent (used by simba-agent)
+  "setup": {"icon":"","label":"Setup","aliases":["settings"]},
+  "setup.default": {"icon":"","label":"Defaults","aliases":["default","defaults"]},
+  "setup.default.agent": {"icon":"󰚩","label":"Agent","title":"Default Agent"},
+  "setup.default.agent.claude": {"icon":"󰛄","label":"Claude","checked":"[[ \"$(simba-default-agent)\" == \"claude\" ]]","action":"simba-default-agent claude"},
+  "setup.default.agent.codex": {"icon":"","iconFont":"simba","label":"Codex","checked":"[[ \"$(simba-default-agent)\" == \"codex\" ]]","action":"simba-default-agent codex"},
+  "setup.default.agent.copilot": {"icon":"","label":"Copilot","checked":"[[ \"$(simba-default-agent)\" == \"copilot\" ]]","action":"simba-default-agent copilot"},
+  "setup.default.agent.crush": {"icon":"󰋑","label":"Crush","checked":"[[ \"$(simba-default-agent)\" == \"crush\" ]]","action":"simba-default-agent crush"},
+  "setup.default.agent.cursor-agent": {"icon":"","iconFont":"simba","label":"Cursor CLI","checked":"[[ \"$(simba-default-agent)\" == \"cursor-agent\" ]]","action":"simba-default-agent cursor-agent"},
+  "setup.default.agent.agy": {"icon":"󰫢","label":"Antigravity","checked":"[[ \"$(simba-default-agent)\" == \"agy\" ]]","action":"simba-default-agent agy"},
+  "setup.default.agent.grok": {"icon":"","iconFont":"simba","label":"Grok","checked":"[[ \"$(simba-default-agent)\" == \"grok\" ]]","action":"simba-default-agent grok"},
+  "setup.default.agent.hermes": {"icon":"","iconFont":"simba","label":"Hermes","checked":"[[ \"$(simba-default-agent)\" == \"hermes\" ]]","action":"simba-default-agent hermes"},
+  "setup.default.agent.muse": {"icon":"󰛤","label":"Muse Code","checked":"[[ \"$(simba-default-agent)\" == \"muse\" ]]","action":"simba-default-agent muse"},
+  "setup.default.agent.omp": {"icon":"","iconFont":"simba","label":"omp","checked":"[[ \"$(simba-default-agent)\" == \"omp\" ]]","action":"simba-default-agent omp"},
+  "setup.default.agent.openclaw": {"icon":"","iconFont":"simba","label":"OpenClaw","checked":"[[ \"$(simba-default-agent)\" == \"openclaw\" ]]","action":"simba-default-agent openclaw"},
+  "setup.default.agent.opencode": {"icon":"","iconFont":"simba","label":"OpenCode","checked":"[[ \"$(simba-default-agent)\" == \"opencode\" ]]","action":"simba-default-agent opencode"},
+  "setup.default.agent.pi": {"icon":"","iconFont":"simba","label":"Pi","checked":"[[ \"$(simba-default-agent)\" == \"pi\" ]]","action":"simba-default-agent pi"},
+}

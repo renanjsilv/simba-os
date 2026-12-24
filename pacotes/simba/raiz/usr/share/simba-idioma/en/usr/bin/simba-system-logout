@@ -1,0 +1,21 @@
+#!/bin/bash
+
+# simba:summary=Log out after closing application windows
+# simba:examples=simba logout | simba system logout
+# simba:aliases=simba logout
+
+simba-osd -i logout -m "Signing out…" -d 8000 2>/dev/null || true
+
+# Fecha todas as janelas abertas
+simba-compositor-window-close-all
+
+# Aguarda até 2 segundos para os aplicativos encerrarem
+for ((i = 0; i < 20; i++)); do
+  count=$(simbactl clients -j 2>/dev/null | jq 'length' 2>/dev/null || echo 0)
+  [[ "$count" -eq 0 ]] && break
+  sleep 0.1
+done
+
+sleep 0.5
+
+simba-sessao sair

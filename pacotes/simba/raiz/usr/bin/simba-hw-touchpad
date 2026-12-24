@@ -1,0 +1,6 @@
+#!/bin/bash
+
+# simba:summary=Print the detected Simba touchpad or trackpad device name
+
+device=$(simbactl devices -j | jq -r '[.mice[] | .name | select(test("touchpad|trackpad"; "i"))] | first // empty')
+[[ -n $device ]] && echo "$device"

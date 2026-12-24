@@ -1,0 +1,164 @@
+#!/bin/bash
+# raiz-atualizar — parte com poder de administrador do "Atualizar tudo" (janela simba-atualizador).
+#
+#   pkexec raiz-atualizar iniciar   começa a atualização como serviço do sistema (simba-atualizacao)
+#                                   e volta na hora; se já houver uma rodando, só volta
+#
+# Sem senha: a regra polkit com.simba.atualizar libera para quem é do grupo wheel e está na
+# sessão ativa da máquina (a pessoa já entrou com a senha dela). Só existem as ações acima e
+# nenhuma recebe pacote, caminho ou comando de quem chama.
+#
+# A atualização roda num serviço (systemd-run), não debaixo da janela: fechar a janela, o
+# chat ou o terminal não interrompe o pacman no meio. A saída vai para LOG, que a janela lê
+# (legível por todos; não tem segredo). Linhas que começam com @@ são para a janela:
+#   @@ETAPA <n> <total> <nome>    @@REINICIAR <motivo>    @@FALHOU <etapa>    @@FIM <ok|avisos>
+#   @@BAIXADO <bytes>  (durante o download do sistema)
+set -uo pipefail
+LOG=/var/log/simba-atualizar.log
+UNIT=simba-atualizacao
+AUR_USUARIO=simba-aur
+AUR_HOME=/var/lib/simba-aur
+
+[[ $EUID == 0 ]] || { echo "raiz-atualizar: precisa rodar como root (pkexec)" >&2; exit 1; }
+
+iniciar() {
+  local uid=${PKEXEC_UID:-}
+  [[ $uid =~ ^[0-9]+$ ]] || { echo "raiz-atualizar: chame pelo pkexec" >&2; exit 1; }
+  systemctl is-active -q "$UNIT" && exit 0
+  systemctl reset-failed "$UNIT" >/dev/null 2>&1 || true
+  install -m 644 /dev/null "$LOG"
+  systemd-run --unit="$UNIT" --collect --quiet \
+    --description="Simba OS: Atualizar tudo" \
+    -p StandardOutput="append:$LOG" -p StandardError="append:$LOG" \
+    -p Nice=5 -p IOSchedulingClass=idle \
+    -E LANG=C.UTF-8 -E SIMBA_UPDATE_UNATTENDED=1 -E TERM=dumb \
+    -- systemd-inhibit --what=sleep:shutdown:idle:handle-lid-switch --who="Simba OS" \
+         --why="Atualizando o sistema" --mode=block \
+         "$0" executar "$uid"
+}
+
+etapa() { echo "@@ETAPA $1 7 $2"; }
+avisos=0
+falhou() { echo "@@FALHOU $1"; avisos=1; }
+
+executar() {
+  local uid=$1 casa
+  # só o serviço criado por "iniciar" chega aqui (o pkexec limpa o ambiente; INVOCATION_ID é do systemd)
+  [[ -n ${INVOCATION_ID:-} && $uid =~ ^[0-9]+$ ]] || exit 1
+  casa=$(getent passwd "$uid" | cut -d: -f6)
+  echo "Início: $(date '+%d/%m/%Y %H:%M:%S')"
+
+  etapa 1 "Preparando"
+  if ! simba-update-requires-free-space; then
+    falhou "Espaço livre"
+    echo "@@FIM erro"; return 1
+  fi
+  simba-update-pkg-prune
+  simba-snapshot create || (($? == 127)) || echo "Continuando sem um ponto de restauração."
+  simba-update-keyring || true
+
+  etapa 2 "Sistema"
+  # pacman com saída em inglês (LC_ALL=C dentro do script): a janela conta "upgrading …"
+  # o pacman não mostra o download sem terminal: a cada 2 s, quanto já chegou (pastas de download
+  # do pacman, só o root lê, + pacotes que já foram para o cache depois do início)
+  local marca; marca=$(mktemp)
+  ( while sleep 2; do
+      echo "@@BAIXADO $( { du -sbc /var/cache/pacman/pkg/download-* 2>/dev/null | tail -1 | cut -f1
+                           find /var/cache/pacman/pkg -maxdepth 1 -name '*.pkg.tar.*' ! -name '*.sig' -cnewer "$marca" -printf '%s\n'
+                         } | awk '{s += $1} END {print s + 0}')"
+    done ) &
+  local vigia=$!
+  sistema_falhou=0
+  # baixa tudo antes de instalar: sem o limite de "1 byte em 10 s" do pacman (internet que trava
+  # uns segundos derrubava a atualização inteira) e com novas tentativas; o que já chegou fica no
+  # cache, então cada tentativa continua de onde parou
+  local t
+  for t in 1 2 3 4 5; do
+    SIMBA_UPDATE_PACMAN=1 LC_ALL=C pacman -Syuw --noconfirm --disable-download-timeout && break
+    ((t < 5)) && { echo "Download incompleto; tentando de novo ($((t + 1))/5)…"; sleep $((t * 10)); }
+  done
+  simba-update-system-pkgs || { falhou "Sistema"; sistema_falhou=1; }
+  kill "$vigia" 2>/dev/null; rm -f "$marca"
+
+  etapa 3 "Programas do AUR"
+  if ((sistema_falhou)); then
+    # sem o sistema em dia, o yay instalaria dependências novas por cima de um sistema velho
+    # (atualização parcial) e o driver NVIDIA seria compilado para o kernel antigo
+    echo "Pulado: o sistema não foi atualizado."
+  elif pacman -Qqem >/dev/null 2>&1 && [[ -n $(pacman -Qqem) ]]; then
+    aur "$casa" "$uid" || falhou "Programas do AUR"
+  else
+    echo "Nenhum programa do AUR instalado."
+  fi
+
+  etapa 4 "Apps da Loja"
+  if command -v flatpak >/dev/null; then
+    flatpak update --system -y --noninteractive || falhou "Apps da Loja"
+    flatpak uninstall --system -y --noninteractive --unused >/dev/null 2>&1 || true
+  fi
+
+  etapa 5 "Escritório"
+  if [[ -x /usr/bin/simba-craft-atualizar ]] && /usr/bin/simba-craft-atualizar --verificar 2>/dev/null | grep -q '→'; then
+    /usr/bin/simba-craft-atualizar || falhou "Escritório"
+  else
+    echo "Escritório em dia."
+  fi
+
+  etapa 6 "Firmware"
+  if command -v fwupdmgr >/dev/null; then
+    fwupdmgr refresh --force >/dev/null 2>&1 || true
+    fwupdmgr update -y --no-reboot-check --no-unreported-check 2>&1 | grep -v '^$'
+    rc=${PIPESTATUS[0]}
+    [[ $rc == 0 || $rc == 2 ]] || falhou "Firmware"
+  fi
+
+  etapa 7 "Concluindo"
+  # a área de trabalho ainda abre com as bibliotecas novas? (o gancho do pacman já pôs as de reserva em uso)
+  [[ ! -x /usr/lib/simba/conferir-bibliotecas ]] || /usr/lib/simba/conferir-bibliotecas || falhou "Área de trabalho"
+  kernel_novo
+  echo "Fim: $(date '+%d/%m/%Y %H:%M:%S')"
+  ((avisos)) && echo "@@FIM avisos" || echo "@@FIM ok"
+}
+
+# AUR: compila como o usuário de sistema simba-aur (o makepkg não roda como root, e assim nada
+# da sessão da pessoa entra no build). O sudoers deixa só ele rodar o pacman sem senha.
+aur() {
+  local casa=$1 uid=$2
+  id "$AUR_USUARIO" >/dev/null 2>&1 || { echo "Usuário $AUR_USUARIO não existe (reinstale simba-apps)."; return 1; }
+  # a pasta do simba-aur roda código do AUR: dentro dela o root não cria nem escreve nada (um link
+  # simbólico plantado ali redirecionaria a escrita); tudo lá dentro é feito como simba-aur
+  install -d -m 750 -o "$AUR_USUARIO" -g "$AUR_USUARIO" "$AUR_HOME"
+  como_aur() {
+    setpriv --reuid="$AUR_USUARIO" --regid="$AUR_USUARIO" --init-groups --reset-env -- \
+      env HOME="$AUR_HOME" USER="$AUR_USUARIO" LOGNAME="$AUR_USUARIO" \
+      PATH=/usr/local/bin:/usr/bin LANG=C.UTF-8 TERM=dumb "$@"
+  }
+  # versões que a pessoa mandou ignorar (Configurações › Sistema): lidas COM O USUÁRIO dela (um link
+  # simbólico ali não faz o root ler arquivo alheio), só passam se forem {"pacote": "versão"}
+  local ignoradas='{}'
+  if [[ -n $casa && $uid =~ ^[0-9]+$ ]]; then
+    ignoradas=$(setpriv --reuid="$uid" --regid="$(id -g "$uid")" --clear-groups --reset-env -- \
+      cat "$casa/.config/simba/atualizacoes-ignoradas.json" 2>/dev/null |
+      jq -c 'if type == "object" then with_entries(select(.value | type == "string")) else {} end' 2>/dev/null)
+    [[ -n $ignoradas ]] || ignoradas='{}'
+  fi
+  printf '%s\n' "$ignoradas" | como_aur sh -c \
+    'mkdir -p "$HOME/.config/simba" && cat >"$HOME/.config/simba/atualizacoes-ignoradas.json"'
+  # setpriv e não runuser: runuser abre uma sessão PAM, o logind põe o build em outra fatia e
+  # "parar" o serviço deixava o yay rodando sozinho
+  (cd "$AUR_HOME" && como_aur simba-update-aur-pkgs)
+}
+
+kernel_novo() {
+  local k
+  for k in /usr/lib/modules/*/vmlinuz; do
+    [[ -f $k ]] && pacman -Qo "$k" &>/dev/null && [[ $(basename "$(dirname "$k")") == "$(uname -r)" ]] && return 0
+  done
+  echo "@@REINICIAR kernel"
+}
+
+case "${1:-}" in
+  iniciar) iniciar ;;
+  executar) executar "${2:-}" ;;
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

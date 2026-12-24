@@ -1,0 +1,141 @@
+#!/bin/bash
+# simba-usuarios — contas de pessoas nesta máquina (Configurações › Contas › Usuários,
+# tela de bloqueio e tela de entrada).
+#   simba-usuarios listar                     JSON [{login, nome, admin, atual, sessao}]
+#   simba-usuarios trocar <login>             vai para a sessão aberta dele ou para a tela de entrada
+#   simba-usuarios publicar <fundo> [nome]    papel de parede, foto e nome para a tela de entrada
+#   simba-usuarios foto <imagem>|--remover     foto da conta (~/.face), também para contas locais
+#   simba-usuarios troca-rapida [sim|nao]     entrar na minha sessão aberta sem senha pela troca
+#   simba-usuarios criar <login> <nome> <admin:sim|nao>   [root] senha pela entrada padrão
+#   simba-usuarios remover <login> [--manter-arquivos]    [root]
+#   simba-usuarios entrada                    [root] login automático só com uma pessoa
+set -uo pipefail
+
+AUTO=/etc/simba/entrada-automatica  # o login de quem entra sem senha ao ligar
+GUARDADO=/var/lib/simba/entrada-automatica.guardada
+PUB=/var/lib/simba/entrada          # 1777 (tmpfiles): <login>.fundo/.foto/.nome, lidos pela tela de entrada
+
+# pessoas: UID 1000–59999 com shell de verdade
+pessoas() {
+  getent passwd | awk -F: '$3>=1000 && $3<60000 && $7 !~ /(nologin|false)$/ {print $1}'
+}
+erro() { echo "$*" >&2; exit 1; }
+raiz() { (( EUID == 0 )) || erro "precisa de administrador"; }
+
+# Com mais de uma pessoa a máquina abre na tela de escolha; voltando a uma, o login
+# automático que existia antes volta.
+entrada() {
+  local n; n=$(pessoas | wc -l)
+  if (( n > 1 )) && [[ -f $AUTO ]]; then
+    mkdir -p "${GUARDADO%/*}" && mv -f "$AUTO" "$GUARDADO"
+  elif (( n == 1 )) && [[ -f $GUARDADO && ! -f $AUTO ]]; then
+    local u; u=$(grep -v '^#' "$GUARDADO" | head -1)
+    if [[ $u == "$(pessoas)" ]]; then mv -f "$GUARDADO" "$AUTO"; else rm -f "$GUARDADO"; fi
+  fi
+  return 0
+}
+
+case "${1:-}" in
+  listar)
+    sess=$(loginctl list-sessions --json=short 2>/dev/null || echo '[]')
+    admins=$(getent group wheel | cut -d: -f4)
+    for u in $(pessoas); do
+      g=$(getent passwd "$u" | cut -d: -f5 | cut -d, -f1)
+      jq -nc --arg l "$u" --arg g "$g" --arg eu "$USER" --arg adm ",$admins," --argjson s "$sess" '{
+        login: $l, nome: (if $g == "" then ($l[:1] | ascii_upcase) + $l[1:] else $g end),
+        admin: ($adm | contains("," + $l + ",")), atual: ($l == $eu),
+        sessao: ([ $s[] | select(.user == $l and .seat == "seat0" and .class == "user") | .session ] | first // ""),
+        foto: ($l + ".foto")
+      }'
+    done | jq -sc . ;;
+
+  trocar)
+    u=${2:-}; getent passwd "$u" >/dev/null || erro "usuário não existe: $u"
+    # O serviço da tela de entrada faz tudo: sessão aberta dela, ou o pedido de senha noutro vídeo.
+    # Se a tela não aparecer, ele mesmo devolve o vídeo para cá.
+    exec simba-entrada trocar "$u" ;;
+
+  publicar)
+    fundo=${2:-}; nome=${3:-}
+    [[ -d $PUB && -w $PUB ]] || exit 0
+    t=$(mktemp -p "$PUB" ".${USER}.XXXX") || exit 0
+    if [[ -f $fundo ]]; then
+      { magick "$fundo" -resize '2560x1600>' -quality 88 "jpg:$t" 2>/dev/null || cp -f "$fundo" "$t"; } &&
+        chmod 644 "$t" && mv -f "$t" "$PUB/$USER.fundo"
+    fi
+    foto=$HOME/.face
+    if [[ -f $foto ]]; then cp -f "$foto" "$t" && chmod 644 "$t" && mv -f "$t" "$PUB/$USER.foto"
+    else rm -f "$PUB/$USER.foto"; fi
+    if [[ -n $nome ]]; then printf '%s' "$nome" >"$t" && chmod 644 "$t" && mv -f "$t" "$PUB/$USER.nome"; fi
+    if [[ -e $HOME/.config/simba/troca-rapida ]]; then : >"$t" && chmod 644 "$t" && mv -f "$t" "$PUB/$USER.troca-rapida"
+    else rm -f "$PUB/$USER.troca-rapida"; fi
+    rm -f "$t"; exit 0 ;;
+
+  criar)
+    raiz
+    u=${2:-}; nome=${3:-}; adm=${4:-nao}
+    [[ $u =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || erro "nome de usuário inválido: use letras minúsculas, números, - e _"
+    getent passwd "$u" >/dev/null && erro "já existe um usuário $u"
+    getent group "$u" >/dev/null && erro "já existe um grupo $u"
+    [[ $nome == *[:,]* ]] && erro "o nome não pode ter : nem ,"
+    IFS= read -r senha || true
+    [[ -n $senha ]] || erro "senha vazia"
+    grupos=(); [[ $adm == sim ]] && grupos=(-G wheel)
+    useradd -m -s /bin/bash "${grupos[@]}" ${nome:+-c "$nome"} "$u" || erro "não foi possível criar"
+    if ! printf '%s:%s\n' "$u" "$senha" | chpasswd; then
+      userdel -r "$u" 2>/dev/null; erro "senha recusada"
+    fi
+    entrada
+    echo "ok" ;;
+
+  remover)
+    raiz
+    u=${2:-}; uid=$(id -u "$u" 2>/dev/null) || erro "usuário não existe: $u"
+    (( uid >= 1000 && uid < 60000 )) || erro "não é uma conta de pessoa"
+    (( $(pessoas | wc -l) > 1 )) || erro "é a única conta da máquina"
+    [[ $u == "${PKEXEC_UID:+$(id -nu "$PKEXEC_UID")}" ]] && erro "não dá para apagar a conta em uso"
+    # Não deixa a máquina sem administrador
+    if id -nG "$u" | grep -qw wheel; then
+      outros=$(getent group wheel | cut -d: -f4 | tr , '\n' | grep -vx "$u" | grep -c .)
+      (( outros > 0 )) || erro "é o único administrador"
+    fi
+    loginctl terminate-user "$u" 2>/dev/null; sleep 1
+    pkill -KILL -u "$u" 2>/dev/null; sleep 0.5
+    if [[ ${3:-} == --manter-arquivos ]]; then userdel "$u"; else userdel -r "$u" 2>/dev/null || userdel "$u"; fi
+    getent passwd "$u" >/dev/null && erro "não foi possível apagar"
+    rm -f "/var/lib/AccountsService/users/$u" "/var/lib/AccountsService/icons/$u" "$PUB/$u".{fundo,foto,nome}
+    [[ $(cat /var/lib/simba/ultima-entrada 2>/dev/null) == "$u" ]] && rm -f /var/lib/simba/ultima-entrada
+    entrada
+    echo "ok" ;;
+
+  foto)
+    local_=$HOME/.local/state/simba/foto.jpg
+    google=$HOME/.local/state/conta/foto.jpg
+    if [[ ${2:-} == --remover ]]; then
+      rm -f "$HOME/.face" "$local_"
+      [[ -f $google ]] && ln -s "$google" "$HOME/.face"      # volta para a foto do Google, se houver
+    else
+      [[ -f ${2:-} ]] || erro "imagem não encontrada"
+      mkdir -p "${local_%/*}"
+      # quadrada, centralizada, 512 px
+      magick "$2[0]" -auto-orient -thumbnail '512x512^' -gravity center -extent 512x512 -quality 90 "jpg:$local_.tmp" \
+        || erro "não consegui ler a imagem"
+      mv -f "$local_.tmp" "$local_"
+      rm -f "$HOME/.face"; ln -s "$local_" "$HOME/.face"
+    fi
+    f=$(readlink -f "$HOME/.local/state/simba/current/background" 2>/dev/null)
+    exec "$0" publicar "${f:-}" ;;
+
+  troca-rapida)
+    m=$HOME/.config/simba/troca-rapida
+    case ${2:-} in
+      sim) mkdir -p "${m%/*}"; : >"$m" ;;
+      nao) rm -f "$m" ;;
+      *) [[ -e $m ]] && echo sim || echo nao; exit 0 ;;
+    esac
+    "$0" publicar "" ;;
+
+  entrada) raiz; entrada ;;
+
+  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

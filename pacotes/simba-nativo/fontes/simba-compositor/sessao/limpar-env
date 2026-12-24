@@ -1,0 +1,14 @@
+#!/bin/sh
+# ExecStopPost do simba-compositor.service: devolve o ambiente do gerenciador do systemd ao que era antes da sessão.
+D=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/simba-sessao
+[ -f "$D/exportadas" ] || exit 0
+novas=""
+for v in $(cat "$D/exportadas") WAYLAND_DISPLAY DISPLAY SIMBA_INSTANCIA SIMBA_COMPOSITOR_CMD; do
+  grep -q "^$v=" "$D/env-antes" 2>/dev/null || novas="$novas $v"
+done
+[ -n "$novas" ] && systemctl --user unset-environment $novas
+# as que já existiam voltam ao valor antigo (só valores simples, sem $'...')
+grep -E "^($(tr '\n' '|' <"$D/exportadas" | sed 's/|$//'))=" "$D/env-antes" 2>/dev/null | grep -v "=\\$'" |
+  while IFS= read -r l; do systemctl --user set-environment "$l"; done
+rm -rf "$D"
+exit 0

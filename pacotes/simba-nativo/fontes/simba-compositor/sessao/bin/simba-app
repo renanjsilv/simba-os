@@ -1,0 +1,15 @@
+#!/bin/sh
+# simba:summary=Launch an app in its own systemd scope, outside the caller
+# simba:args=[--] <command|app.desktop> [args...]
+# simba:examples=simba app -- foot
+# Cada app fica num escopo em app.slice: se faltar memória, só ele é encerrado, nunca a sessão.
+[ "$1" = -- ] && shift
+[ $# -gt 0 ] || { echo "Uso: simba-app [--] <comando|app.desktop> [argumentos]" >&2; exit 2; }
+case $1 in
+  */*.desktop) a=$1; shift; set -- gio launch "$a" "$@" ;;
+  *.desktop) a=${1%.desktop}; shift; set -- gtk-launch "$a" "$@" ;;
+esac
+command -v "$1" >/dev/null || { echo "simba-app: não achei \"$1\"" >&2; exit 127; }
+n=$(printf %s "${a:-${1##*/}}" | tr -c 'A-Za-z0-9_.' _)
+systemctl --user is-active -q basic.target 2>/dev/null || exec "$@"   # sem systemd de usuário: abre direto
+exec systemd-run --user --scope --quiet --collect --slice=app.slice --unit="app-simba-$n-$$.scope" -- "$@"

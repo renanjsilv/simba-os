@@ -1,0 +1,21 @@
+[Unit]
+Description=Área de trabalho do Simba
+Documentation=file:///usr/share/simba/default/agents/skills/simba/SKILL.md
+BindsTo=graphical-session.target
+Before=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+Wants=xdg-desktop-autostart.target
+Before=xdg-desktop-autostart.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+Slice=session.slice
+EnvironmentFile=-%t/simba-sessao/login.conf
+ExecStart=/usr/lib/simba/sessao/sessao
+ExecStopPost=/usr/lib/simba/sessao/limpar-env
+TimeoutStartSec=40
+TimeoutStopSec=8
+OOMScoreAdjust=-500
+SyslogIdentifier=simba-compositor

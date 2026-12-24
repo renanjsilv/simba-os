@@ -1,0 +1,9 @@
+#!/bin/bash
+# Copia para cá as fontes do compositor e da barra (~/Work por padrão), sem os compilados nem os testes.
+set -e
+aqui=$(dirname "$(readlink -f "$0")"); de=${1:-$HOME/Work}
+for p in simba-compositor simba-barra; do
+  mkdir -p "$aqui/fontes/$p"
+  rsync -a --delete --exclude .git --exclude target --exclude testes --exclude __pycache__ --exclude '*.bak*' "$de/$p/" "$aqui/fontes/$p/"
+done
+du -sh "$aqui/fontes"

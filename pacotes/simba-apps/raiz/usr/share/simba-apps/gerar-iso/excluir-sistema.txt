@@ -1,0 +1,54 @@
+# Caminhos excluídos do clone do sistema (relativos a /, curingas permitidos).
+
+# Gerados de novo na máquina de destino
+swap/swapfile
+.snapshots/*
+etc/machine-id
+var/lib/dbus/machine-id
+var/lib/systemd/random-seed
+var/lib/systemd/credential.secret
+# Estado preso ao TPM/credential.secret deste PC: o systemd e o libvirt recriam no 1º boot
+var/lib/systemd/tpm2-srk-public-key.*
+var/lib/systemd/nvpcr/*
+var/lib/libvirt/secrets/secrets-encryption-key
+etc/ssh/ssh_host_*
+var/lib/NetworkManager/secret_key
+
+# root
+root/.ssh
+root/.bash_history
+root/.zsh_history
+root/.cache
+
+# Temporários, caches e logs
+tmp/*
+var/tmp/*
+var/cache/pacman/pkg/*
+var/log/*
+var/lib/systemd/coredump/*
+
+# Documentação e índices (o pacman do Simba OS já não extrai a documentação)
+usr/share/doc/*
+usr/share/gtk-doc/*
+var/lib/plocate/*
+var/cache/simba-craft/*
+
+# símbolos de depuração e restos do sistema antigo
+usr/lib/debug/*
+var/lib/omarchy
+var/cache/omarchy
+var/lib/simba-idioma-4.5
+var/lib/simba/*.omarchy
+var/lib/simba/migracao-pacotes-*
+
+# Chave mestra PRIVADA do pacman (o instalador cria um chaveiro novo)
+etc/pacman.d/gnupg/private-keys-v1.d/*
+etc/pacman.d/gnupg/openpgp-revocs.d/*
+
+# root: caches
+root/.npm
+
+# NetworkManager: concessões de IP, redes vistas e horários (refeitos sozinhos)
+var/lib/NetworkManager/*.lease
+var/lib/NetworkManager/seen-bssids
+var/lib/NetworkManager/timestamps

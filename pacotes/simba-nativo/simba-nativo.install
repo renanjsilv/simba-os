@@ -1,0 +1,38 @@
+# A tela de entrada do Simba assume o lugar da anterior; vale na próxima vez que ligar o computador.
+_simba_entrada() {
+  local v=/var/lib/simba a=/etc/sddm.conf.d/autologin.conf u
+  mkdir -p $v /etc/simba
+  # quem entrava sozinho ao ligar continua entrando, e a última pessoa continua sendo a primeira a aparecer
+  if [ -f $a ] && [ ! -e /etc/simba/entrada-automatica ]; then
+    u=$(sed -n 's/^User=//p' $a | tail -1)
+    [ -n "$u" ] && printf '%s\n' "$u" >/etc/simba/entrada-automatica
+  fi
+  if [ -f $v/autologin.conf.guardado ] && [ ! -e $v/entrada-automatica.guardada ]; then
+    u=$(sed -n 's/^User=//p' $v/autologin.conf.guardado | tail -1)
+    [ -n "$u" ] && printf '%s\n' "$u" >$v/entrada-automatica.guardada
+  fi
+  if [ -f /var/lib/sddm/state.conf ] && [ ! -e $v/ultima-entrada ]; then
+    u=$(sed -n 's/^User=//p' /var/lib/sddm/state.conf | tail -1)
+    [ -n "$u" ] && printf '%s' "$u" >$v/ultima-entrada
+  fi
+  case $(readlink /etc/systemd/system/display-manager.service 2>/dev/null) in
+    */simba-entrada.service) ;;
+    ''|*/sddm.service) systemctl enable --force simba-entrada.service >/dev/null 2>&1 || true ;;
+    *) echo ":: Outra tela de entrada está ligada; para usar a do Simba: systemctl enable --force simba-entrada" ;;
+  esac
+}
+post_install() {
+  # cópia de teste instalada à mão antes de existir o pacote (sessao/instalar): fica só a do pacote
+  local l=/usr/local
+  if [ -d $l/lib/simba-novo ]; then
+    rm -rf $l/lib/simba-novo $l/share/wayland-sessions/simba-novo.desktop \
+      $l/share/dbus-1/services/org.freedesktop.impl.portal.desktop.simba_tela.service $l/lib/systemd/user/simba-portal.service \
+      $l/lib/systemd/user/wayland-wm@simba-novo.desktop.service.d $l/lib/systemd/user/wayland-wm-env@simba-novo.desktop.service.d
+  fi
+  _simba_entrada
+}
+post_upgrade() {
+  # 1.1.0: tela de entrada própria (uma vez só: quem trocar depois não é mexido)
+  if (( $(vercmp "$2" 1.1.0) < 0 )); then _simba_entrada; fi
+}
+pre_remove() { rm -f /usr/lib/simba/libs/*; systemctl disable simba-entrada.service >/dev/null 2>&1 || true; }

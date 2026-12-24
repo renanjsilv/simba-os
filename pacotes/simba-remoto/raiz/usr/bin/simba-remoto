@@ -1,0 +1,8 @@
+#!/bin/sh
+# Início com o sistema (--segundo-plano sozinho): o simba-remoto-vigia (Rust, poucos MB) escuta os
+# pedidos e abre o app Python só quando chega um. SIMBA_REMOTO_SEM_VIGIA=1 volta ao modo antigo.
+if [ "$*" = "--segundo-plano" ] && [ -z "$SIMBA_REMOTO_SEM_VIGIA" ] && command -v simba-remoto-vigia >/dev/null 2>&1; then
+  exec simba-remoto-vigia
+fi
+export PYTHONPATH="/usr/lib/simba-remoto/vendor:/usr/lib/simba-remoto${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m simba_remoto "$@"

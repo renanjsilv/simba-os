@@ -1,0 +1,18 @@
+#!/bin/bash
+# atualizar-instalador <iso> <nova-iso> — copia a ISO trocando o instalador (/clone/instalar-clone)
+# e o pacote da marca (/clone/marca) pelas versões atuais. Não precisa de root.
+set -euo pipefail
+SRC="$(dirname "$(readlink -f "$0")")"
+in=${1:?iso} out=${2:?nova iso}
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+xorriso -osirrox on -indev "$in" -extract /clone/clone.env "$tmp/clone.env" >/dev/null 2>&1
+NOME=$(. "$tmp/clone.env"; echo "${NOME_SISTEMA:-Simba OS}")
+"$SRC/marca/gerar-pacote" "$NOME" "$(cat "$SRC/marca/estilo" 2>/dev/null || echo caricatura-escura)" "$tmp/marca" >/dev/null
+# o retrato das telas de texto é desenhado pelo próprio jogo (marca/jogo --logo)
+install -m755 "$SRC/marca/aplicar" "$tmp/marca/aplicar"
+rm -f "$tmp/marca/nome.png"
+VOLID=$(xorriso -indev "$in" -pvd_info 2>/dev/null | awk -F': ' '/^Volume Id/ {print $2}')
+xorriso -indev "$in" -outdev "$out" -volid "$VOLID" -compliance iso_9660_level=3 \
+  -rm_r /clone/marca -- -map "$tmp/marca" /clone/marca \
+  -map "$SRC/instalar-clone" /clone/instalar-clone -boot_image any replay 2>&1 | grep -E "^xorriso : (FAILURE|SORRY)" || true
+echo "$out"

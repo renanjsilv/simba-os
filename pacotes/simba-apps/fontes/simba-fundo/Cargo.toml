@@ -1,0 +1,18 @@
+[package]
+name = "simba-fundo"
+version = "0.1.0"
+edition = "2021"
+description = "Planos de fundo animados em pixel art (e vídeo) para o Simba OS"
+
+[dependencies]
+smithay-client-toolkit = { version = "0.21", default-features = false }
+libc = "0.2"
+wayland-client = "0.31"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

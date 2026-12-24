@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Simba
+Comment=Área de trabalho do Simba OS
+Exec=/usr/lib/simba/sessao/iniciar
+TryExec=/usr/bin/simba-compositor
+Type=Application
+DesktopNames=Simba

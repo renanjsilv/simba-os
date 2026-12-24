@@ -1,0 +1,18 @@
+#!/bin/sh
+# ExecStart do simba-compositor.service: avisa o systemd quando a área de trabalho está de pé.
+eu=$$
+(
+  i=0
+  while [ $i -lt 600 ]; do
+    e=$(systemctl --user show-environment 2>/dev/null)
+    case $e in *WAYLAND_DISPLAY=*SIMBA_INSTANCIA=*|*SIMBA_INSTANCIA=*WAYLAND_DISPLAY=*)
+      systemd-notify --ready --pid="$eu"
+      # de pé há 15 s: esta entrada deu certo (ver "iniciar")
+      sleep 15; kill -0 "$eu" 2>/dev/null && rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/simba/entrada-tentando"
+      exit ;;
+    esac
+    i=$((i + 1)); sleep 0.05
+  done
+) &
+# SIMBA_SEGUNDOS=n: volta sozinho ao login depois de n segundos (testes)
+exec simba-compositor --tela ${SIMBA_SEGUNDOS:+--por "$SIMBA_SEGUNDOS"} --barra /usr/bin/simba-barra

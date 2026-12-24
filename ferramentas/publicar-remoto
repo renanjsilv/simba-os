@@ -1,0 +1,14 @@
+#!/bin/bash
+# publicar-remoto <versão> <arquivo…> — troca o Simba-Remoto.apk e/ou o SimbaRemoto.exe do release fixo "simba-remoto".
+# O endereço não muda nunca (site, Boas-vindas e QR code apontam para ele); só a versão no título.
+set -euo pipefail
+R="$(cd "$(dirname "$0")/.." && pwd)"
+source "$R/ferramentas/config.sh"
+V=${1:?uso: publicar-remoto <versão> <Simba-Remoto.apk|SimbaRemoto.exe>…}; shift
+for f in "$@"; do case ${f##*/} in Simba-Remoto.apk|SimbaRemoto.exe) ;; *) echo "nome inesperado: $f" >&2; exit 1 ;; esac; done
+[[ $# -gt 0 ]] || { echo "falta o arquivo" >&2; exit 1; }
+r=(-R "$GH_USER/$GH_REPO")
+gh release view simba-remoto "${r[@]}" >/dev/null 2>&1 ||
+  gh release create simba-remoto "${r[@]}" --title "Simba Remoto" --latest=false --notes "Acesso remoto do Simba OS para Android e Windows. No Simba OS ele já vem instalado."
+gh release upload simba-remoto "${r[@]}" --clobber "$@"
+gh release edit simba-remoto "${r[@]}" --title "Simba Remoto $V" --latest=false

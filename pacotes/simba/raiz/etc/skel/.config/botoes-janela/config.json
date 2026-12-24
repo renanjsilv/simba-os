@@ -1,0 +1,14 @@
+{
+  "mostrar": [
+    "^imv$",
+    "^waydroid\\..*$",
+    "^Waydroid$"
+  ],
+  "ocultar": [
+    "^com\\.simba\\.Configuracoes$"
+  ],
+  "cliente": [
+    "^foot$",
+    "^footclient$"
+  ]
+}

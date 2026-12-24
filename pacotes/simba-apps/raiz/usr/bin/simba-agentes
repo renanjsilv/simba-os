@@ -1,0 +1,53 @@
+#!/bin/bash
+# Agentes de IA do Simba OS (Frontend unificado GTK4/libadwaita).
+
+# Caminho rápido (simba-residente fala direto com o socket do compositor, ~2 ms em vez de bash +
+# 5 simbactl/jq): 0 = feito, 1 = não está aberto (abre), 3 = sem Simba/binário (bash abaixo).
+R=/usr/lib/simba-residente/simba-residente
+if [[ -x $R && ( "$1" == "--toggle" || $# -eq 0 ) ]]; then
+  if [[ "$1" == "--toggle" ]]; then
+    "$R" janela com.simba.Agentes alternar special:agentes
+  else
+    "$R" janela com.simba.Agentes trazer
+  fi
+  case $? in
+    0) exit 0 ;;
+    1) [[ "$1" == "--toggle" ]] && shift
+       exec /usr/bin/python3 /usr/share/simba-apps/agentes/app.py "$@" ;;
+  esac
+fi
+
+# Suporte ao modo toggle (ex.: atalho global de teclado):
+if [[ "$1" == "--toggle" ]]; then
+  info=$(simbactl clients -j 2>/dev/null | jq -r '.[] | select(.class=="com.simba.Agentes") | "\(.address) \(.workspace.name) \(.fullscreen)"' | head -1)
+  if [[ -n $info ]]; then
+    read -r addr ws fs <<<"$info"
+    focado=$(simbactl activewindow -j 2>/dev/null | jq -r .address)
+    atual=$(simbactl activeworkspace -j 2>/dev/null | jq -r .name)
+    if [[ "$addr" == "$focado" ]]; then
+      simbactl dispatch movetoworkspacesilent "special:agentes,address:$addr" >/dev/null 2>&1
+      exit 0
+    else
+      [[ -n $atual && $ws != "$atual" ]] && simbactl dispatch "simba.dsp.window.move({ workspace = \"$atual\", follow = false, window = \"address:$addr\" })" >/dev/null 2>&1
+      [[ ${fs:-0} == 0 ]] && simbactl dispatch "janelas.maximizar(\"$addr\")" >/dev/null 2>&1
+      simbactl dispatch "foco.janela(\"$addr\")" >/dev/null 2>&1
+      exit 0
+    fi
+  fi
+  shift
+fi
+
+# Já aberto e sem argumentos novos: traz a janela para a área de trabalho atual, maximiza e foca.
+if [[ $# -eq 0 ]]; then
+  info=$(simbactl clients -j 2>/dev/null | jq -r '.[] | select(.class=="com.simba.Agentes") | "\(.address) \(.workspace.name) \(.fullscreen)"' | head -1)
+  if [[ -n $info ]]; then
+    read -r addr ws fs <<<"$info"
+    atual=$(simbactl activeworkspace -j 2>/dev/null | jq -r .name)
+    [[ -n $atual && $ws != "$atual" ]] && simbactl dispatch "simba.dsp.window.move({ workspace = \"$atual\", follow = false, window = \"address:$addr\" })" >/dev/null 2>&1
+    [[ ${fs:-0} == 0 ]] && simbactl dispatch "janelas.maximizar(\"$addr\")" >/dev/null 2>&1
+    simbactl dispatch "foco.janela(\"$addr\")" >/dev/null 2>&1
+    exit 0
+  fi
+fi
+
+exec /usr/bin/python3 /usr/share/simba-apps/agentes/app.py "$@"

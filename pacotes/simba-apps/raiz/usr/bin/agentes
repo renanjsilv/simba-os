@@ -1,0 +1,1163 @@
+#!/usr/bin/env python3
+"""agentes — vários agentes de IA em sequência: quando o limite de um acaba, o próximo
+continua o trabalho com o contexto (Configurações › Agentes de IA).
+
+    agentes                      abre o primeiro agente disponível da lista (neste terminal)
+    agentes --prompt "texto"     idem, já com um pedido
+    agentes abrir                abre num terminal novo (atalho / barra)
+    agentes estado               JSON para a página de Configurações
+    agentes ordem <id>...        define a ordem
+    agentes ativar <id> 0|1      liga/desliga um agente na lista
+    agentes modelo <id> <nome>   escolhe o modelo do agente ("" usa o padrão dele)
+    agentes modelos              JSON com os modelos disponíveis em cada agente
+    agentes opcao <chave> <json> trocaAutomatica (bool), esperar (segundos)
+    agentes entrar <id>          abre o login do agente num terminal
+    agentes instalar <id>        baixa e instala o agente (sem terminal; avisa ao terminar)
+    agentes atualizar <id>       atualiza o agente para a versão mais recente
+    agentes remover <id>         desinstala o agente
+    agentes estado --rapido      idem a estado, sem rodar as CLIs (login/versão do cache)
+    agentes padrao               1º uso: instala os agentes padrão que faltam (Claude Code)
+
+Como troca: o agente roda num pseudo-terminal; a saída passa direto para a tela e é
+vigiada. Ao aparecer o aviso de limite atingido ("usage limit reached", "quota
+exceeded"…), mostra uma contagem (Enter troca já, Esc continua), encerra o agente,
+monta um arquivo de passagem (~/.local/state/agentes/passagem-*.md) com o pedido,
+a conversa, os comandos e o estado do Git, e abre o próximo agente pedindo que leia
+esse arquivo e continue de onde parou.
+"""
+import fcntl
+import glob
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+import tty
+from datetime import datetime, timezone
+from pathlib import Path
+import sys as _sys, os as _os  # noqa: E401
+_sys.path.insert(0, _os.path.expanduser("/usr/share/simba-apps/idiomas"))
+from simba_i18n import t as _t  # noqa: E402  (traduções: /usr/share/simba-apps/idiomas)
+
+# Catálogo/flag de modelos compartilhado com o chat gráfico. AGENTES_LIB permite
+# testar o código do repositório sem instalar (aponta para a pasta agentes/).
+_sys.path.insert(0, _os.environ.get("AGENTES_LIB", "/usr/share/simba-apps/agentes"))
+try:
+    import motor as _M  # noqa: E402
+except Exception:  # noqa: BLE001  (pacote antigo, sem o catálogo de modelos)
+    _M = None
+
+
+def _modelos(a, atualizar=False):
+    return _M.modelos(a, atualizar) if _M and hasattr(_M, "modelos") else []
+
+
+def _modelos_estaticos(a):
+    return _M.modelos_estaticos(a) if _M and hasattr(_M, "modelos_estaticos") else []
+
+
+def _modelo(a, cfg):
+    return _M.modelo_escolhido(a, cfg) if _M and hasattr(_M, "modelo_escolhido") else ""
+
+
+def _aplicar_modelo(a, cmd, modelo):
+    if _M and hasattr(_M, "aplicar_modelo"):
+        return _M.aplicar_modelo(a, cmd, modelo, interativo=True)
+    return cmd
+
+HOME = Path.home()
+CONFIG = HOME / ".config/agentes/config.json"
+ESTADO = HOME / ".local/state/agentes"
+USO = HOME / ".local/state/simba/agents/usage"
+SIMBA_PADRAO = HOME / ".config/simba/defaults/agent"
+SIMBA_CONHECE = {"pi", "omp", "opencode", "claude", "codex", "grok", "agy", "openclaw", "hermes", "copilot",
+                   "crush", "cursor-agent", "muse"}
+
+# id → nome, comando (as mesmas opções que o simba-agent usa), como passar o pedido,
+# login e arquivo que indica login feito
+AGENTES = {
+    "claude":   {"nome": "Claude Code", "cmd": ["claude", "--permission-mode", "auto"], "prompt": ["--", "{p}"],
+                 "login": ["claude", "auth", "login"], "conta": [".claude/.credentials.json"]},
+    "codex":    {"nome": "Codex", "cmd": ["codex", "--approve-for-me"], "prompt": ["--", "{p}"],
+                 "login": ["codex", "login"], "conta": [".codex/auth.json"]},
+    # Antigravity CLI (Google), substituto do Gemini CLI (desativado em jun/2026); login pela conta Google
+    "agy":      {"nome": "Antigravity", "cmd": ["agy", "--dangerously-skip-permissions"],
+                 "prompt": ["-p", "{p}"], "login": ["agy"], "conta": [],
+                 # o token não fica num arquivo conhecido: `agy models` falha ("Please sign in") sem login
+                 "verifica": ["agy", "models"], "env": "GEMINI_API_KEY"},
+    "opencode": {"nome": "OpenCode", "cmd": ["opencode", "--auto"], "prompt": ["--prompt", "{p}"],
+                 "login": ["opencode", "auth", "login"], "conta": [".local/share/opencode/auth.json"],
+                 # OpenCode 2 guarda a conta no banco (opencode.db), não em auth.json; a lista
+                 # de credenciais abaixo é a fonte oficial (auth.json fica só como reserva)
+                 "verifica": ["opencode", "auth", "list", "--format", "json"], "verificaJson": "connections"},
+    "copilot":  {"nome": "GitHub Copilot", "cmd": ["copilot", "--allow-all"], "prompt": ["--interactive", "{p}"],
+                 "login": ["copilot", "login"], "conta": [".copilot/config.json"]},
+    "cursor-agent": {"nome": "Cursor", "cmd": ["cursor-agent", "--yolo", "--trust"], "prompt": ["agent", "--", "{p}"],
+                     "login": ["cursor-agent", "login"], "conta": [".cursor/cli-config.json"]},
+    "grok":     {"nome": "Grok", "cmd": ["grok", "--permission-mode", "bypassPermissions"], "prompt": ["--", "{p}"],
+                 "login": ["grok", "login"], "conta": [".grok/auth.json"],
+                 # `grok models` sempre sai com 0; o texto é que diz se entrou ("You are not authenticated.")
+                 "verifica": ["grok", "models"], "verificaSaida": r"\byou are logged in\b",
+                 "verificaSaidaNegada": r"\bnot (authenticated|logged in)\b|\bsign in\b"},
+    # contributor mode (a Meta treina com o que for enviado) sempre desligado
+    "muse":     {"nome": "Muse Code", "cmd": ["muse", "--approval-mode", "never", "--contributor-mode", "off"],
+                 "prompt": ["{p}"], "login": ["muse", "login"], "conta": [".config/muse/auth.json"],
+                 "contaJson": "providers", "env": "META_API_KEY"},
+    "crush":    {"nome": "Crush", "cmd": ["crush", "--yolo"], "prompt": None, "login": ["crush"], "conta": []},
+    "pi":       {"nome": "Pi", "cmd": ["pi"], "prompt": ["{p}"], "login": ["pi"], "conta": []},
+}
+
+# Como instalar cada um (Configurações › Agentes de IA › Instalar): pelo mise, com o valor
+# que vai em [tools] do ~/.config/mise/config.toml, ou pelo instalador oficial (Antigravity).
+INSTALAR = {
+    "claude": {"mise": '"latest"', "sobre": "Anthropic · conta Claude ou chave de API"},
+    "agy": {"script": "https://antigravity.google/cli/install.sh", "bin": HOME / ".local/bin/agy",
+            "sobre": "Google · conta Google"},
+    "codex": {"mise": '"latest"', "sobre": "OpenAI · conta ChatGPT"},
+    "copilot": {"mise": '"latest"', "sobre": "GitHub · conta GitHub com Copilot"},
+    "cursor-agent": {"mise": r"""{ version = "latest", bin_path = "bin", strip_components = 0, url = 'https://downloads.cursor.com/lab/{{ version }}/{{ os(macos="darwin") }}/{{ arch(x64="x64", arm64="arm64") }}/agent-cli-package.tar.gz', version_date_expr = 'map(versions, { [#, replace(#[:10], ".", "-")] })', version_list_url = "https://cursor.com/install", version_regex = 'downloads\.cursor\.com/lab/([0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+)/', postinstall = 'mkdir -p "$MISE_TOOL_INSTALL_PATH/bin" && ln -sfn ../dist-package/cursor-agent "$MISE_TOOL_INSTALL_PATH/bin/cursor-agent"' }""",
+                     "sobre": "Cursor · conta Cursor"},
+    "grok": {"mise": """{ version = "latest", bin = "grok", url = 'https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-{{ version }}-{{ os() }}-{{ arch(x64="x86_64", arm64="aarch64") }}', version_list_url = "https://x.ai/cli/stable" }""",
+             "sobre": "xAI · conta do Grok"},
+    "muse": {"mise": '"latest"', "sobre": "Meta · pago (assinatura ou chave de API)"},
+    "opencode": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
+    "crush": {"mise": '"latest"', "sobre": "Charm · vários provedores"},
+    "pi": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
+}
+MISE_CONFIG = HOME / ".config/mise/config.toml"
+
+# Aviso de limite: uma frase inequívoca, ou um termo de limite e um de "acabou/volta às…"
+# na mesma linha curta.
+FORTES = re.compile(r"(usage limit reached|you'?ve (hit|reached) your (usage |session |weekly )?limit|"
+                    r"limit reached.{0,40}reset|out of (extra )?usage|quota exceeded|resource_exhausted|"
+                    r"exhausted your (daily )?quota|insufficient_quota|credit balance is too low|"
+                    r"limite de uso (atingido|alcançado)|você atingiu (o|seu) limite)", re.I)
+LIMITE = re.compile(r"\b(limit|limits|quota|limite|cota|rate.?limit(ed)?)\b", re.I)
+ACABOU = re.compile(r"(\breset|\bresets\b|\bupgrade\b|try again|exceeded|\breached\b|exhausted|esgot|atingid)", re.I)
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]|\r")
+
+
+# ── configuração ────────────────────────────────────────────────────────────
+def _achar(a):
+    """O comando do agente, mesmo antes de o PATH desta sessão ter os atalhos novos."""
+    cmd = AGENTES[a]["cmd"][0]
+    return shutil.which(cmd) or shutil.which(cmd, path=f"{HOME}/.local/share/mise/shims:{HOME}/.local/bin")
+
+
+def ler_config(verificar=True):
+    instalados = [a for a in AGENTES if _achar(a)]
+    existe = CONFIG.exists()
+    try:
+        c = json.loads(CONFIG.read_text())
+        if not isinstance(c, dict):
+            c = {}
+    except (OSError, ValueError):
+        c = {}
+    # Configuração já existente: a lista e os inativos são a fonte da verdade.
+    # Não consulta o login de cada agente (subprocessos de até 20 s) a cada
+    # execução — era o que atrasava o terminal e a página de Configurações.
+    if not existe or not c:
+        c["ordem"] = list(instalados)
+        c["inativos"] = [a for a in instalados if verificar and conectado(a) is not True and not _gratis(a)]
+    else:
+        c.setdefault("ordem", list(instalados))
+        c.setdefault("inativos", [])
+    c.setdefault("trocaAutomatica", True)
+    c.setdefault("esperar", 8)
+    c.setdefault("modelos", {})
+    # agentes instalados depois entram no fim da lista, desligados até você ligar
+    for a in instalados:
+        if a not in c["ordem"]:
+            c["ordem"].append(a)
+            if a not in c["inativos"]:
+                c["inativos"].append(a)
+    return c
+
+
+def gravar_config(c):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps(c, ensure_ascii=False, indent=1))
+    # o "agente padrão" do Simba (diagnóstico de travamentos etc.) acompanha o 1º da lista
+    # (só agentes que o simba-default-agent conhece: o Antigravity, por exemplo, ele não aceita)
+    lista = [a for a in c["ordem"] if a not in c["inativos"] and a in SIMBA_CONHECE
+             and _achar(a)]
+    if lista:
+        SIMBA_PADRAO.parent.mkdir(parents=True, exist_ok=True)
+        SIMBA_PADRAO.write_text(lista[0] + "\n")
+
+
+def _verificar(a, info):
+    """True/False para "conta conectada"; None quando não deu para concluir.
+
+    Além do código de saída (padrão), aceita checar o texto (`verificaSaida`) ou um
+    campo do JSON impresso (`verificaJson`), porque alguns CLIs saem com 0 mesmo
+    quando não há login.
+    """
+    try:
+        r = subprocess.run(info["verifica"], cwd=HOME, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    saida = (r.stdout or b"").decode("utf-8", "replace")
+    if info.get("verificaJson"):
+        texto = saida.strip()
+        corte = min([i for i in (texto.find("["), texto.find("{")) if i >= 0] or [-1])
+        try:
+            dados = json.loads(texto[corte:]) if corte >= 0 else None
+        except ValueError:
+            return None
+        if isinstance(dados, list):
+            return any(isinstance(x, dict) and bool(x.get(info["verificaJson"])) for x in dados)
+        return bool(dados.get(info["verificaJson"])) if isinstance(dados, dict) else None
+    if info.get("verificaSaida"):
+        if re.search(info["verificaSaida"], saida, re.I):
+            return True
+        if info.get("verificaSaidaNegada") and re.search(info["verificaSaidaNegada"], saida, re.I):
+            return False
+        return None
+    return r.returncode == 0
+
+
+def _tem_conta(info):
+    """O arquivo de login existe e tem algo dentro. `contaJson`: campo que precisa ter conteúdo
+    (o `muse logout` esvazia "providers", mas deixa o arquivo)."""
+    for f in info["conta"]:
+        f = HOME / f
+        try:
+            if f.stat().st_size <= 2:
+                continue
+            if not info.get("contaJson"):
+                return True
+            dados = json.loads(f.read_text())
+        except OSError:
+            continue
+        except ValueError:
+            return True   # formato novo: na dúvida, conta como conectado
+        if not isinstance(dados, dict) or dados.get(info["contaJson"]):
+            return True
+    return False
+
+
+def conectado(a, verificar=True):
+    info = AGENTES[a]
+    if info.get("env") and os.environ.get(info["env"]):
+        return True
+    if info.get("verifica") and shutil.which(info["verifica"][0]):
+        # consulta rápida (local): guarda a resposta (1 dia se logado, 5 min se não)
+        marca = ESTADO / f"login-{a}"
+        try:
+            quando, ok = marca.read_text().split()
+            if time.time() - float(quando) < (86400 if ok == "1" else 300):
+                return ok == "1"
+        except (OSError, ValueError):
+            pass
+        if not verificar:
+            # Caminho rápido: não executa a CLI agora.
+            if not info["conta"]:
+                return None
+            return _tem_conta(info)
+        ok = _verificar(a, info)
+        if ok is not None:
+            ESTADO.mkdir(parents=True, exist_ok=True)
+            marca.write_text(f"{time.time()} {int(ok)}")
+            return ok
+    if not info["conta"]:
+        return None  # não dá para saber
+    return _tem_conta(info)
+
+
+def uso(a):
+    """{sessao, semana, *Volta} a partir do registro do widget de agentes do Simba."""
+    try:
+        d = json.loads((USO / f"{a}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for l in d.get("limits") or []:
+        rot = (l.get("label") or "").lower()
+        chave = "sessao" if "session" in rot or "5-hour" in rot else "semana" if "week" in rot else None
+        if chave and l.get("percent") is not None:
+            out[chave] = l["percent"]
+            out[chave + "Volta"] = l.get("resetsAt")
+    return out
+
+
+def _futuro(iso):
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")) > datetime.now(timezone.utc)
+    except (AttributeError, ValueError):
+        return False
+
+
+def esgotado_ate(a):
+    """Quando o agente volta (ISO) se está sem limite agora; None se está disponível."""
+    u = uso(a)
+    for k in ("sessao", "semana"):
+        if u.get(k, 0) >= 0.99 and _futuro(u.get(k + "Volta")):
+            return u[k + "Volta"]
+    try:
+        marcas = json.loads((ESTADO / "esgotados.json").read_text())
+    except (OSError, ValueError):
+        marcas = {}
+    ate = marcas.get(a)
+    if ate and _futuro(ate):
+        return ate
+    return None
+
+
+def marcar_esgotado(a):
+    u = uso(a)
+    ate = next((u.get(k + "Volta") for k in ("sessao", "semana") if u.get(k, 0) >= 0.9 and _futuro(u.get(k + "Volta"))), None)
+    if not ate:
+        ate = datetime.fromtimestamp(time.time() + 3600, timezone.utc).isoformat()
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    f = ESTADO / "esgotados.json"
+    try:
+        marcas = json.loads(f.read_text())
+    except (OSError, ValueError):
+        marcas = {}
+    marcas[a] = ate
+    f.write_text(json.dumps(marcas))
+
+
+def _gratis(a):
+    """Agente que funciona sem conta (OpenCode: modelos grátis), igual ao app Agentes de IA."""
+    try:
+        return bool(_M and _M.AGENTES.get(a, {}).get("gratis"))
+    except Exception:  # noqa: BLE001
+        return a == "opencode"
+
+
+def candidatos(c, pular=(), verificar=True):
+    return [a for a in c["ordem"] if a in AGENTES and a not in c["inativos"] and a not in pular
+            and _achar(a)
+            and (not verificar or _gratis(a) or conectado(a) is not False)]
+
+
+def hora(iso):
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
+    except (AttributeError, ValueError):
+        return "?"
+
+
+# ── contexto (arquivo de passagem) ──────────────────────────────────────────
+def _corta(t, n):
+    t = str(t)
+    return t if len(t) <= n else t[:n] + " […]"
+
+
+def transcricao_claude(cwd, desde):
+    pasta = HOME / ".claude/projects" / re.sub(r"[/.]", "-", str(cwd))
+    arqs = [p for p in pasta.glob("*.jsonl") if p.stat().st_mtime >= desde - 5]
+    if not arqs:
+        return None
+    arq = max(arqs, key=lambda p: p.stat().st_mtime)
+    linhas = []
+    for l in arq.read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(l)
+        except ValueError:
+            continue
+        msg = e.get("message") or {}
+        cont = msg.get("content")
+        if e.get("type") == "user":
+            if isinstance(cont, str):
+                linhas.append(_t("**Usuário:** %1", cont))
+            elif isinstance(cont, list):
+                for b in cont:
+                    if b.get("type") == "text":
+                        linhas.append(_t("**Usuário:** %1", b.get('text', '')))
+        elif e.get("type") == "assistant" and isinstance(cont, list):
+            for b in cont:
+                if b.get("type") == "text" and b.get("text", "").strip():
+                    linhas.append(f"**Agente:** {b['text']}")
+                elif b.get("type") == "tool_use":
+                    inp = b.get("input") or {}
+                    alvo = inp.get("command") or inp.get("file_path") or inp.get("path") or inp.get("pattern") or ""
+                    linhas.append(f"- ferramenta `{b.get('name')}`: {_corta(alvo, 300)}")
+    return linhas
+
+
+def transcricao_codex(cwd, desde):
+    arqs = [Path(p) for p in glob.glob(str(HOME / ".codex/sessions/**/rollout-*.jsonl"), recursive=True)]
+    arqs = [p for p in arqs if p.stat().st_mtime >= desde - 5]
+    if not arqs:
+        return None
+    arq = max(arqs, key=lambda p: p.stat().st_mtime)
+    linhas = []
+    for l in arq.read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(l)
+        except ValueError:
+            continue
+        p = e.get("payload") or {}
+        if p.get("type") == "message":
+            quem = _t("Usuário") if p.get("role") == "user" else _t("Agente")
+            for b in p.get("content") or []:
+                t = b.get("text", "")
+                if t.strip() and not t.startswith("<environment_context>"):
+                    linhas.append(f"**{quem}:** {t}")
+        elif p.get("type") in ("function_call", "local_shell_call", "custom_tool_call"):
+            linhas.append(f"- ferramenta `{p.get('name', p.get('type'))}`: {_corta(p.get('arguments') or p.get('input') or '', 300)}")
+    return linhas
+
+
+def transcricao_agy(cwd, desde):
+    brain = HOME / ".gemini/antigravity-cli/brain"
+    if not brain.exists():
+        return None
+    arqs = [p for p in brain.glob("*/.system_generated/logs/transcript.jsonl") if p.stat().st_mtime >= desde - 5]
+    if not arqs:
+        arqs = [p for p in brain.glob("*/transcript.jsonl") if p.stat().st_mtime >= desde - 5]
+    if not arqs:
+        return None
+    arq = max(arqs, key=lambda p: p.stat().st_mtime)
+    linhas = []
+    for l in arq.read_text(errors="replace").splitlines():
+        try:
+            e = json.loads(l)
+        except ValueError:
+            continue
+        tipo = e.get("type")
+        if tipo == "USER_INPUT":
+            cont = e.get("content", "")
+            if isinstance(cont, str):
+                m = re.search(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", cont, re.DOTALL)
+                txt = m.group(1).strip() if m else cont.strip()
+                if txt:
+                    linhas.append(f"**Usuário:** {txt}")
+        elif tipo == "PLANNER_RESPONSE":
+            txt = (e.get("content") or "").strip()
+            if txt:
+                linhas.append(f"**Agente:** {txt}")
+            for tc in e.get("tool_calls") or []:
+                nome_ferr = tc.get("name", "ferramenta")
+                args = tc.get("args") or {}
+                cmd = args.get("CommandLine") or args.get("Path") or args.get("query") or ""
+                linhas.append(f"- ferramenta `{nome_ferr}`: {_corta(str(cmd), 300)}")
+    return linhas or None
+
+
+def transcricao_opencode(cwd, desde):
+    db_path = HOME / ".local/share/opencode/opencode.db"
+    if not db_path.exists():
+        return None
+    try:
+        import sqlite3
+        with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
+            cur = conn.cursor()
+            limite_ms = int((desde - 5) * 1000)
+            cur.execute(
+                "SELECT id FROM session_v2 WHERE time_created >= ? OR time_updated >= ? ORDER BY time_updated DESC LIMIT 1",
+                (limite_ms, limite_ms),
+            )
+            row = cur.fetchone()
+            if not row:
+                cur.execute("SELECT id FROM session_v2 ORDER BY time_updated DESC LIMIT 1")
+                row = cur.fetchone()
+            if not row:
+                return None
+            session_id = row[0]
+            cur.execute(
+                "SELECT type, data FROM session_message WHERE session_id = ? ORDER BY seq ASC",
+                (session_id,),
+            )
+            linhas = []
+            for m_type, m_data in cur.fetchall():
+                try:
+                    d = json.loads(m_data)
+                except ValueError:
+                    continue
+                if m_type == "user":
+                    txt = d.get("text", "").strip()
+                    if txt:
+                        linhas.append(f"**Usuário:** {txt}")
+                elif m_type == "assistant":
+                    conteudos = d.get("content") or []
+                    if isinstance(conteudos, list):
+                        for b in conteudos:
+                            if not isinstance(b, dict):
+                                continue
+                            if b.get("type") == "text" and b.get("text", "").strip():
+                                linhas.append(f"**Agente:** {b['text'].strip()}")
+                            elif b.get("type") == "tool_use":
+                                nome_ferr = b.get("name", "ferramenta")
+                                inp = b.get("input") or {}
+                                alvo = inp.get("command") or inp.get("path") or ""
+                                linhas.append(f"- ferramenta `{nome_ferr}`: {_corta(str(alvo), 300)}")
+            return linhas or None
+    except Exception:
+        return None
+
+
+def tela_limpa(buf):
+    """Texto do terminal sem códigos de cor/cursor, sem linhas repetidas seguidas."""
+    t = ANSI.sub("", buf.decode("utf-8", "replace"))
+    out, ant = [], None
+    for l in t.splitlines():
+        l = l.rstrip()
+        if l and l != ant:
+            out.append(l)
+        ant = l
+    return out
+
+
+def _limpar_avisos_de_limite(linhas):
+    """Remove do contexto as mensagens de limite de uso.
+
+    O próximo agente lê o arquivo de passagem; se ele contiver o aviso
+    "You've hit your weekly limit" do agente anterior, a detecção de limite
+    dispara de novo e troca de agente sem necessidade.
+    """
+    if not linhas:
+        return linhas
+    def aviso(l):
+        s = str(l)
+        return bool(FORTES.search(s)) or (
+            len(s.strip()) < 220 and LIMITE.search(s) and ACABOU.search(s)
+            and not PARCIAL.search(s)
+        )
+    return [l for l in linhas if not aviso(l)]
+
+
+def passagem(agente, cwd, desde, tela, anterior=None):
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    linhas = None
+    try:
+        if agente == "claude":
+            linhas = transcricao_claude(cwd, desde)
+        elif agente == "codex":
+            linhas = transcricao_codex(cwd, desde)
+        elif agente == "agy":
+            linhas = transcricao_agy(cwd, desde)
+        elif agente == "opencode":
+            linhas = transcricao_opencode(cwd, desde)
+    except Exception:  # noqa: BLE001
+        linhas = None
+    fonte = _t("transcrição da sessão")
+    if not linhas:
+        linhas = tela_limpa(tela)[-1500:]
+        fonte = _t("texto que passou pelo terminal")
+    linhas = _limpar_avisos_de_limite(linhas)
+    texto = "\n\n".join(linhas) if fonte.startswith("transcrição") else "```\n" + "\n".join(linhas) + "\n```"
+    # mantém o começo (o pedido) e o fim (onde parou)
+    if len(texto) > 90000:
+        texto = texto[:15000] + "\n\n[… parte do meio omitida …]\n\n" + texto[-70000:]
+    git = ""
+    if shutil.which("git"):
+        r = subprocess.run(["git", "-C", str(cwd), "status", "--short"], capture_output=True, text=True, timeout=10)
+        if r.returncode == 0:
+            d = subprocess.run(["git", "-C", str(cwd), "diff", "--stat"], capture_output=True, text=True, timeout=10).stdout
+            git = f"\n## Estado do Git em {cwd}\n\n```\n{r.stdout.strip() or '(sem mudanças)'}\n{d.strip()}\n```\n"
+    ant = ""
+    if anterior and Path(anterior).exists():
+        ant = (f"\n## Passagem anterior\n\nEste trabalho já tinha passado por outro agente antes; o arquivo da passagem "
+               f"anterior é `{anterior}` (leia se precisar do começo da história).\n")
+    nome = AGENTES[agente]["nome"]
+    arq = ESTADO / f"passagem-{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
+    arq.write_text(f"""# Passagem de trabalho entre agentes
+
+O {nome} estava fazendo este trabalho e **atingiu o limite de uso**. Você vai continuar.
+
+- Pasta de trabalho: `{cwd}`
+- Começou em: {datetime.fromtimestamp(desde).strftime('%d/%m/%Y %H:%M')}
+- Fonte desta conversa: {fonte}
+{ant}{git}
+## Como continuar
+
+1. Leia a conversa abaixo inteira: o primeiro pedido do usuário é a tarefa; as últimas
+   mensagens mostram onde parou.
+2. Confira no disco o que já foi feito (arquivos, comandos) antes de refazer qualquer coisa.
+3. Continue exatamente de onde parou, no mesmo idioma do usuário, sem pedir para ele repetir.
+
+## Conversa até agora
+
+{texto}
+""")
+    return arq
+
+
+# ── terminal ────────────────────────────────────────────────────────────────
+def tamanho_terminal(fd):
+    try:
+        return fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
+    except OSError:
+        return struct.pack("HHHH", 40, 120, 0, 0)
+
+
+def escrever(t):
+    os.write(sys.stdout.fileno(), t.encode() if isinstance(t, str) else t)
+
+
+def aviso(t, cor="1;33"):
+    escrever(f"\r\n\x1b[0m\x1b[{cor}m▌ {t}\x1b[0m\r\n")
+
+
+# Avisos de "quase lá" ("You've used 78% of your weekly limit · resets …") não são limite atingido
+PARCIAL = re.compile(r"(used|usou|utilizou)\s+\d{1,2}(\.\d+)?\s*%|approaching|perto do limite|\b\d{1,2}% (of|do|da)\b", re.I)
+
+
+def detectar_limite(texto):
+    if FORTES.search(texto):
+        return True
+    return any(len(l.strip()) < 220 and LIMITE.search(l) and ACABOU.search(l) and not PARCIAL.search(l)
+               for l in texto.splitlines())
+
+
+def rodar(agente, pedido, cfg):
+    """Roda o agente num pty. Devolve ("limite", tela, inicio) ou ("fim", codigo, inicio)."""
+    info = AGENTES[agente]
+    cmd = list(info["cmd"])
+    if pedido:
+        if info["prompt"]:
+            cmd += [x.replace("{p}", pedido) for x in info["prompt"]]
+        elif agente == "crush":
+            cmd = ["crush", "run", pedido]
+    modelo = _modelo(agente, cfg)
+    cmd = _aplicar_modelo(agente, cmd, modelo)
+    inicio = time.time()
+    pid, mestre = pty.fork()
+    if pid == 0:
+        os.environ["AGENTES_ATUAL"] = agente
+        # O OpenCode escolhe o modelo pelo próprio config; passamos um conteúdo
+        # mesclado para não perder o que já está em ~/.config/opencode/opencode.json.
+        if agente == "opencode" and modelo:
+            try:
+                base = json.loads((HOME / ".config/opencode/opencode.json").read_text())
+                if not isinstance(base, dict):
+                    base = {}
+            except (OSError, ValueError):
+                base = {}
+            base["model"] = modelo
+            os.environ["OPENCODE_CONFIG_CONTENT"] = json.dumps(base)
+        try:
+            os.execvp(cmd[0], cmd)
+        except OSError as e:
+            print(_t("não foi possível abrir %1: %2", cmd[0], e))
+            os._exit(127)
+    fcntl.ioctl(mestre, termios.TIOCSWINSZ, tamanho_terminal(sys.stdin.fileno()))
+
+    def redimensionar(*_):
+        try:
+            fcntl.ioctl(mestre, termios.TIOCSWINSZ, tamanho_terminal(sys.stdin.fileno()))
+            os.kill(pid, signal.SIGWINCH)
+        except OSError:
+            pass
+    signal.signal(signal.SIGWINCH, redimensionar)
+
+    tela = bytearray()
+    cauda = ""
+    ignorar_ate = 0.0
+    entrada = sys.stdin.fileno()
+    while True:
+        try:
+            r, _, _ = select.select([mestre, entrada], [], [], 0.5)
+        except InterruptedError:
+            continue
+        if mestre in r:
+            try:
+                dados = os.read(mestre, 65536)
+            except OSError:
+                dados = b""
+            if not dados:
+                break
+            escrever(dados)
+            tela += dados
+            if len(tela) > 400000:
+                del tela[:100000]
+            if cfg["trocaAutomatica"] and time.time() >= ignorar_ate and time.time() - inicio > 2:
+                novo = ANSI.sub("", dados.decode("utf-8", "replace"))
+                cauda = (cauda + novo)[-600:]
+                if detectar_limite(cauda):
+                    if confirmar_troca(agente, cfg, entrada):
+                        encerrar(pid)
+                        os.close(mestre)
+                        return "limite", bytes(tela), inicio
+                    ignorar_ate = time.time() + 120
+                    cauda = ""
+        if entrada in r:
+            try:
+                d = os.read(entrada, 4096)
+            except OSError:
+                d = b""
+            if d:
+                os.write(mestre, d)
+    _, st = os.waitpid(pid, 0)
+    os.close(mestre)
+    return "fim", os.waitstatus_to_exitcode(st), inicio
+
+
+def confirmar_troca(agente, cfg, entrada):
+    proximo = [a for a in candidatos(cfg, pular={agente}) if not esgotado_ate(a)]
+    nome = AGENTES[agente]["nome"]
+    if not proximo:
+        aviso(_t("Parece que o limite do %1 acabou, mas não há outro agente disponível na lista (Configurações › Agentes de IA).", nome))
+        return False
+    seg = max(0, int(cfg.get("esperar", 8)))
+    alvo = AGENTES[proximo[0]]["nome"]
+    for s in range(seg, -1, -1):
+        escrever(_t("\r\u001b[0m\u001b[2K\u001b[1;33m▌ Limite do %1 atingido — trocando para o %2 com o contexto em %3 s \u001b[0m(Enter troca já · Esc continua no %4)", nome, alvo, s, nome))
+        if s == 0:
+            break
+        r, _, _ = select.select([entrada], [], [], 1)
+        if entrada in r:
+            d = os.read(entrada, 64)
+            if d in (b"\r", b"\n"):
+                break
+            if d.startswith(b"\x1b") or d.lower() in (b"n", b"c"):
+                escrever("\r\x1b[2K")
+                aviso(_t("Continuando no %1.", nome), "2")
+                return False
+    escrever("\r\n")
+    return True
+
+
+def encerrar(pid):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(os.getpgid(pid), sig)
+        except OSError:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                return
+        for _ in range(20):
+            p, _ = os.waitpid(pid, os.WNOHANG)
+            if p:
+                return
+            time.sleep(0.1)
+
+
+def sessao(pedido):
+    cfg = ler_config()
+    cwd = Path.cwd()
+    if cwd == HOME and (HOME / "Work").is_dir():
+        os.chdir(HOME / "Work")
+        cwd = HOME / "Work"
+    lista = candidatos(cfg)
+    if not lista:
+        print(_t("Nenhum agente de IA disponível. Abra Configurações › Agentes de IA para escolher e entrar nas contas."))
+        return 1
+    pulados = []
+    for a in list(lista):
+        ate = esgotado_ate(a)
+        if ate and len(lista) > 1:
+            pulados.append(_t("%1 (sem limite até %2)", AGENTES[a]['nome'], hora(ate)))
+            lista.remove(a)
+    antigo = termios.tcgetattr(sys.stdin.fileno()) if sys.stdin.isatty() else None
+    usados, anterior = set(), None
+    agente = lista[0]
+    if pulados:
+        aviso(_t("Pulando: ") + ", ".join(pulados), "2")
+    try:
+        if antigo:
+            tty.setraw(sys.stdin.fileno())
+        while True:
+            usados.add(agente)
+            resultado, extra, inicio = rodar(agente, pedido, cfg)
+            if resultado != "limite":
+                return extra
+            marcar_esgotado(agente)
+            arq = passagem(agente, cwd, inicio, extra, anterior)
+            anterior = arq
+            seguintes = [a for a in candidatos(cfg, pular=usados) if not esgotado_ate(a)]
+            if not seguintes:
+                aviso(_t("Todos os agentes da lista estão sem limite agora. O contexto ficou salvo em ") + str(arq))
+                return 1
+            novo = seguintes[0]
+            aviso(_t("%1 → %2: contexto salvo em %3", AGENTES[agente]['nome'], AGENTES[novo]['nome'], arq), "1;36")
+            subprocess.run(["notify-send", "-a", _t("Agentes de IA"), "-i", "dialog-information",
+                            _t("Trocando para o %1", AGENTES[novo]['nome']),
+                            _t("O limite do %1 acabou; o trabalho continua com o contexto.", AGENTES[agente]['nome'])],
+                           capture_output=True)
+            pedido = (_t("Você vai continuar um trabalho que outro agente de IA (%1) começou e não terminou porque o limite de uso dele acabou. Leia primeiro, por inteiro, o arquivo %2 (pedido do usuário, conversa, comandos e estado do Git). Depois confira o que já foi feito e continue exatamente de onde parou, sem pedir para o usuário repetir nada.", AGENTES[agente]['nome'], arq))
+            agente = novo
+    finally:
+        if antigo:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, antigo)
+
+
+# ── comandos para a página de Configurações ─────────────────────────────────
+# ── instalar / remover ──────────────────────────────────────────────────────
+def _mise_linha(ferramenta, valor):
+    """Põe (ou troca) `ferramenta = valor` em [tools] do config.toml global do mise."""
+    linhas = MISE_CONFIG.read_text(encoding="utf-8").splitlines() if MISE_CONFIG.exists() else []
+    nova = f"{ferramenta} = {valor}"
+    secao, ini, fim, achou = None, None, None, False
+    for i, l in enumerate(linhas):
+        t = l.strip()
+        if t.startswith("["):
+            if secao == "[tools]" and fim is None:
+                fim = i
+            secao = t.replace(" ", "")
+            if secao == "[tools]":
+                ini = i
+            continue
+        if secao == "[tools]" and "=" in t and t.split("=", 1)[0].strip().strip('"') == ferramenta:
+            linhas[i], achou = nova, True
+    if not achou:
+        if ini is None:
+            linhas = ["[tools]", nova, ""] + linhas
+        else:
+            if fim is None:
+                fim = len(linhas)
+            while fim > ini + 1 and not linhas[fim - 1].strip():
+                fim -= 1
+            linhas.insert(fim, nova)
+    MISE_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MISE_CONFIG.with_suffix(".toml.tmp")
+    tmp.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+    tmp.replace(MISE_CONFIG)
+
+
+def _avisar(titulo, texto, erro=False):
+    subprocess.run(["notify-send", "-a", _t("Agentes de IA"), "-i", "dialog-error" if erro else "emblem-ok-symbolic",
+                    titulo, texto], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _instalando(a):
+    """Instalação em andamento (a marca existe e o processo que a criou ainda roda)."""
+    marca = ESTADO / f"instalando-{a}"
+    try:
+        os.kill(int(marca.read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        marca.unlink(missing_ok=True)
+        return False
+
+
+def instalar(a, avisar=True):
+    """Baixa e instala sem perguntar nada; o arquivo instalando-<id> mostra o progresso na página."""
+    info, nome = INSTALAR[a], AGENTES[a]["nome"]
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    marca = ESTADO / f"instalando-{a}"
+    marca.write_text(str(os.getpid()))
+    log = ESTADO / f"instalar-{a}.log"
+    ok = False
+    try:
+        with open(log, "w") as saida:
+            if "mise" in info:
+                _mise_linha(a, info["mise"])
+                env = dict(os.environ, MISE_YES="1")
+                ok = subprocess.run(["mise", "install", a], stdout=saida, stderr=subprocess.STDOUT, env=env,
+                                    stdin=subprocess.DEVNULL).returncode == 0
+                subprocess.run(["mise", "reshim"], stdout=saida, stderr=subprocess.STDOUT)
+            else:
+                script = ESTADO / f"instalar-{a}.sh"
+                ok = subprocess.run(["curl", "-fsSL", "-o", str(script), info["script"]], stdout=saida,
+                                    stderr=subprocess.STDOUT).returncode == 0
+                ok = ok and subprocess.run(["bash", str(script)], stdout=saida, stderr=subprocess.STDOUT,
+                                           stdin=subprocess.DEVNULL).returncode == 0
+                script.unlink(missing_ok=True)
+                ok = ok and Path(info["bin"]).exists()
+        ok = ok and bool(_achar(a))
+    finally:
+        marca.unlink(missing_ok=True)
+    if ok:
+        c = ler_config()
+        if a not in c["ordem"]:
+            c["ordem"].append(a)
+        if a in c["inativos"]:
+            c["inativos"].remove(a)
+        gravar_config(c)
+        if avisar:
+            _avisar(_t("Agente instalado"), nome + " " + _t("está pronto. Clique em Entrar para conectar sua conta."))
+    elif avisar:
+        _avisar(_t("Não deu para instalar") + " " + nome, _t("Verifique a internet e tente de novo."), erro=True)
+    return 0 if ok else 1
+
+
+def _atualizando(a):
+    marca = ESTADO / f"atualizando-{a}"
+    try:
+        os.kill(int(marca.read_text()), 0)
+        return True
+    except (OSError, ValueError):
+        marca.unlink(missing_ok=True)
+        return False
+
+
+def atualizar(a):
+    """Atualiza o agente para a versão mais recente."""
+    if a not in AGENTES:
+        return 1
+    nome = AGENTES[a]["nome"]
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    marca = ESTADO / f"atualizando-{a}"
+    marca.write_text(str(os.getpid()))
+    log = ESTADO / f"atualizar-{a}.log"
+    ok = False
+    try:
+        with open(log, "w") as saida:
+            if a == "agy":
+                ok = subprocess.run(["agy", "update"], stdout=saida, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL).returncode == 0
+            elif a in INSTALAR and "mise" in INSTALAR[a] and not _do_mise(a):
+                # veio do pacote do sistema (OpenCode na ISO): a versão nova entra pelo mise, na
+                # conta da pessoa e sem senha; os atalhos do mise vêm antes de /usr/bin no PATH
+                _mise_linha(a, INSTALAR[a]["mise"])
+                env = dict(os.environ, MISE_YES="1")
+                ok = subprocess.run(["mise", "install", a], stdout=saida, stderr=subprocess.STDOUT, env=env,
+                                    stdin=subprocess.DEVNULL).returncode == 0
+                subprocess.run(["mise", "reshim"], stdout=saida, stderr=subprocess.STDOUT)
+            elif a in INSTALAR and "mise" in INSTALAR[a]:
+                # normaliza a linha do config do mise: versões antigas gravaram opções que o
+                # mise atual recusa (ex.: allow_builds no OpenCode, que agora usa o backend github)
+                _mise_linha(a, INSTALAR[a]["mise"])
+                env = dict(os.environ, MISE_YES="1")
+                ok = subprocess.run(["mise", "upgrade", "--global", a], stdout=saida, stderr=subprocess.STDOUT, env=env,
+                                    stdin=subprocess.DEVNULL).returncode == 0
+                subprocess.run(["mise", "reshim"], stdout=saida, stderr=subprocess.STDOUT)
+            else:
+                ok = False
+    finally:
+        marca.unlink(missing_ok=True)
+        (ESTADO / "atualizacoes.json").unlink(missing_ok=True)
+
+    if ok:
+        _avisar(_t("Agente atualizado"), nome + " " + _t("foi atualizado para a versão mais recente."))
+    else:
+        _avisar(_t("Não deu para atualizar") + " " + nome, _t("Verifique a internet e tente de novo."), erro=True)
+    return 0 if ok else 1
+
+
+def _do_mise(a):
+    """O agente instalado é o do mise (e não o do pacote do sistema)?"""
+    try:
+        r = subprocess.run(["mise", "which", AGENTES[a]["cmd"][0]], capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip() != ""
+
+
+def removivel(a):
+    """Dá para desinstalar daqui? O que veio do pacote do sistema (OpenCode na ISO) não."""
+    if a not in INSTALAR:
+        return False
+    cam = _achar(a) or ""
+    return cam.startswith(str(HOME))
+
+
+def remover(a):
+    """Desinstala de verdade (tira do config do mise e apaga as versões baixadas)."""
+    info = INSTALAR[a]
+    if not removivel(a):
+        return 3
+    if "mise" in info:
+        env = dict(os.environ, MISE_YES="1")
+        ok = subprocess.run(["mise", "unuse", "-g", a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL, env=env).returncode == 0
+        # sem isto o atalho continuava existindo e o agente seguia "instalado"
+        subprocess.run(["mise", "uninstall", "--all", a], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       stdin=subprocess.DEVNULL, env=env)
+        subprocess.run(["mise", "reshim"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ok = ok or not _achar(a)
+    else:
+        try:
+            Path(info["bin"]).unlink(missing_ok=True)
+            ok = True
+        except OSError:
+            ok = False
+    for marca in (f"login-{a}", f"instalar-{a}.log", f"atualizar-{a}.log"):
+        (ESTADO / marca).unlink(missing_ok=True)
+    (ESTADO / "atualizacoes.json").unlink(missing_ok=True)
+    if ok:
+        c = ler_config(verificar=False)
+        if a in c["ordem"]:
+            c["ordem"].remove(a)
+        if a in c["inativos"]:
+            c["inativos"].remove(a)
+        gravar_config(c)
+    return 0 if ok else 1
+
+
+PADRAO = ("claude",)     # além do OpenCode (vem no pacote): instalados no 1º uso
+
+
+def padrao():
+    """1º uso: instala os agentes padrão que faltam (uma vez só; o login fica para depois)."""
+    marca = ESTADO / "padrao-instalado"
+    if marca.exists():
+        return 0
+    ESTADO.mkdir(parents=True, exist_ok=True)
+    marca.write_text(str(time.time()))
+    r = 0
+    ordem = []
+    if CONFIG.exists():
+        try:
+            ordem = json.loads(CONFIG.read_text()).get("ordem") or []
+        except (OSError, ValueError, AttributeError):
+            ordem = []
+    for a in PADRAO:
+        # quem já usa o app e tirou o agente da lista (ou o removeu) não o recebe de volta
+        if CONFIG.exists() and ordem and a not in ordem:
+            continue
+        if not _achar(a) and not _instalando(a):
+            r |= instalar(a, avisar=False)
+    return r
+
+
+_PCT = re.compile(r"(\d{1,3}(?:\.\d+)?)\s*%")
+
+
+def progresso(a, tipo):
+    """Última linha útil do registro da instalação/atualização (e a % quando houver)."""
+    try:
+        bruto = (ESTADO / f"{tipo}-{a}.log").read_bytes()[-4096:].decode("utf-8", "replace")
+    except OSError:
+        return {}
+    linhas = [ANSI.sub("", x).strip() for x in re.split(r"[\r\n]+", bruto)]
+    linhas = [x for x in linhas if x and not x.startswith(("mise WARN", "warn"))]
+    if not linhas:
+        return {}
+    ult = linhas[-1]
+    m = _PCT.search(ult)
+    if re.search(r"download", ult, re.I):
+        texto = _t("Baixando…")
+    elif re.search(r"extract|unpack|instal", ult, re.I):
+        texto = _t("Instalando…")
+    elif re.search(r"npm|node|build|compil", ult, re.I):
+        texto = _t("Preparando…")
+    else:
+        texto = ult[:80]
+    return {"texto": texto, "pct": min(100.0, float(m.group(1))) if m else None}
+
+
+CACHE_ESTADO = ESTADO / "estado.json"
+
+
+def estado(rapido=False):
+    """JSON da Central. rapido: sem rodar nenhuma CLI de agente (login/versão só do cache)."""
+    c = ler_config(verificar=False)
+    ids = [a for a in c["ordem"] + [x for x in AGENTES if x not in c["ordem"]] if a in AGENTES]
+    inst = {a: bool(_achar(a)) for a in ids}
+
+    def um(a):
+        i = inst[a]
+        if rapido:
+            con = conectado(a, verificar=False) if i else False
+            up = (_M.verificar_atualizacao(a, so_cache=True) or {}) if _M and i else {}
+        else:
+            con = conectado(a) if i else False
+            up = (_M.verificar_atualizacao(a) or {}) if _M and i else {}
+        return a, con, up
+
+    # login e versão de cada agente rodam CLIs de até 20 s: em paralelo, não um atrás do outro
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        res = {a: (con, up) for a, con, up in ex.map(um, ids)}
+    out = []
+    for a in ids:
+        i = inst[a]
+        con, up_info = res[a]
+        ate = esgotado_ate(a) if i else None
+        icone = f"/usr/share/simba/ajudantes/agentes/{a}.svg"
+        login_st = _M.status_login(a) if _M and hasattr(_M, "status_login") else {}
+        instalando, atualizando = _instalando(a), _atualizando(a)
+        prog = progresso(a, "instalar") if instalando else progresso(a, "atualizar") if atualizando else {}
+        out.append({"id": a, "nome": AGENTES[a]["nome"], "instalado": i, "conectado": con,
+                    "instalavel": a in INSTALAR, "removivel": i and removivel(a),
+                    "sobre": _t(INSTALAR.get(a, {}).get("sobre", "")),
+                    "instalando": instalando, "atualizando": atualizando, "progresso": prog,
+                    "versao": up_info.get("versao_atual", ""),
+                    "atualizacao": up_info, "loginStatus": login_st, "modelo": _modelo(a, c),
+                    "modelos": _modelos_estaticos(a) if i else [],
+                    "ativo": a not in c["inativos"] and a in c["ordem"], "uso": uso(a), "esgotadoAte": ate,
+                    "esgotadoTexto": hora(ate) if ate else "", "icone": icone if os.path.exists(icone) else ""})
+    dados = {"agentes": out, "trocaAutomatica": c["trocaAutomatica"], "esperar": c["esperar"]}
+    if not rapido:
+        try:
+            ESTADO.mkdir(parents=True, exist_ok=True)
+            tmp = CACHE_ESTADO.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dados, ensure_ascii=False))
+            tmp.replace(CACHE_ESTADO)
+        except OSError:
+            pass
+    return dados
+
+
+def main():
+    a = sys.argv[1:]
+    if a and a[0] in ("-h", "--help", "ajuda"):
+        print(__doc__)
+        return 0
+    if not a:
+        return sessao(None)
+    if a[0] == "--prompt" and len(a) > 1:
+        return sessao(" ".join(a[1:]))
+    if a[0] == "abrir":
+        if shutil.which("simba-agentes"):
+            os.execvp("simba-agentes", ["simba-agentes"])
+        local_app = Path(__file__).resolve().parent.parent / "share" / "simba-apps" / "agentes" / "app.py"
+        if local_app.exists():
+            os.execvp("python3", ["python3", str(local_app)])
+        os.execvp("simba-launch-tui", ["simba-launch-tui", "--app-id=org.simba.agent", str(Path(__file__).resolve())])
+    c = ler_config(verificar=False)
+    if a[0] == "estado":
+        print(json.dumps(estado(rapido="--rapido" in a), ensure_ascii=False))
+    elif a[0] == "padrao":
+        return padrao()
+    elif a[0] == "ordem":
+        c["ordem"] = [x for x in a[1:] if x in AGENTES] + [x for x in c["ordem"] if x not in a[1:]]
+        gravar_config(c)
+    elif a[0] == "ativar" and len(a) == 3:
+        if a[2] == "1":
+            c["inativos"] = [x for x in c["inativos"] if x != a[1]]
+            if a[1] not in c["ordem"]:
+                c["ordem"].append(a[1])
+        elif a[1] not in c["inativos"]:
+            c["inativos"].append(a[1])
+        gravar_config(c)
+    elif a[0] == "modelo" and len(a) == 3 and a[1] in AGENTES:
+        mods = c.get("modelos")
+        if not isinstance(mods, dict):
+            mods = {}
+            c["modelos"] = mods
+        if a[2]:
+            mods[a[1]] = a[2]
+        else:
+            mods.pop(a[1], None)
+        gravar_config(c)
+    elif a[0] == "modelos":
+        catalogo = _M.modelos_todos() if _M and hasattr(_M, "modelos_todos") else {}
+        print(json.dumps(catalogo, ensure_ascii=False))
+    elif a[0] == "opcao" and len(a) == 3:
+        c[a[1]] = json.loads(a[2])
+        gravar_config(c)
+    elif a[0] == "instalar" and len(a) == 2 and a[1] in INSTALAR:
+        return instalar(a[1])
+    elif a[0] == "versao" and len(a) == 2 and a[1] in AGENTES:
+        # {instalado, versao_atual, versao_nova, pendente, texto} (boas-vindas: 1ª inicialização)
+        info = _M.verificar_atualizacao(a[1], forcar=True) if _M and hasattr(_M, "verificar_atualizacao") else {}
+        print(json.dumps(info or {"instalado": bool(_achar(a[1]))}, ensure_ascii=False))
+    elif a[0] == "atualizar" and len(a) == 2 and a[1] in AGENTES:
+        return atualizar(a[1])
+    elif a[0] == "remover" and len(a) == 2 and a[1] in INSTALAR:
+        r = remover(a[1])
+        if r == 3:
+            print(_t("Vem com o Simba OS e não pode ser removido."), file=sys.stderr)
+        return r
+    elif a[0] == "entrar" and len(a) == 2 and a[1] in AGENTES:
+        login = " ".join(AGENTES[a[1]]["login"])
+        nome = AGENTES[a[1]]["nome"]
+        subprocess.Popen(["simba-launch-tui", "--app-id=org.simba.agent", "bash", "-c",
+                          f"echo 'Entrar no {nome}…'; {login}; rm -f '{ESTADO}/login-{a[1]}'; echo; "
+                          "read -n1 -rsp '" + _t("Pronto. Tecle algo para fechar.") + "'"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

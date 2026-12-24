@@ -1,0 +1,80 @@
+{
+  "bar": {
+    "layout": {
+      "center": [],
+      "left": [
+        {
+          "id": "botaoiniciar",
+          "type": "qml"
+        },
+        {
+          "abertos": true,
+          "cliqueMinimiza": true,
+          "estiloIcones": "coloridos",
+          "fixados": [
+            "brave-browser",
+            "com.simba.Explorador",
+            "simba-loja"
+          ],
+          "id": "tarefas",
+          "rotulos": false,
+          "soEstaTela": false,
+          "tamanho": 18,
+          "type": "qml"
+        }
+      ],
+      "right": [
+        {
+          "apps": [],
+          "id": "bandeja",
+          "ocultos": [
+            {
+              "id": "simba.agents"
+            },
+            {
+              "id": "simba.bluetooth"
+            },
+            {
+              "id": "simba.monitor"
+            }
+          ],
+          "type": "qml"
+        },
+        {
+          "id": "atualizacoes",
+          "type": "qml"
+        },
+        {
+          "id": "central",
+          "type": "qml"
+        },
+        {
+          "format": "HH:mm",
+          "formatAlt": "dddd, d 'de' MMMM 'de' yyyy",
+          "id": "simba.clock",
+          "partes": {
+            "data": "dd/MM",
+            "h12": false,
+            "segundos": false
+          },
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ]
+    },
+    "position": "bottom",
+    "transparency": 90,
+    "transparent": true
+  },
+  "cloneSourceRestores": [
+    "simbaos.bloqueio"
+  ],
+  "disabledPlugins": [
+    "simba.lock"
+  ],
+  "plugins": [
+    {
+      "id": "simbaos.bloqueio"
+    }
+  ],
+  "version": 1
+}

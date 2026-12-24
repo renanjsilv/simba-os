@@ -1,0 +1,5 @@
+#!/bin/bash
+
+# simba:summary=Reload compositor configuration (used by the Simba theme switching).
+
+simbactl reload >/dev/null

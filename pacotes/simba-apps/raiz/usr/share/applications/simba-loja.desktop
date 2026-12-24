@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=App Store
+Name[pt_BR]=Loja de Apps
+GenericName=App store
+GenericName[pt_BR]=Loja de aplicativos
+Comment=Install and update Linux apps (Flathub) and Android apps (F-Droid, Google Play, APK)
+Comment[pt_BR]=Instale e atualize apps para Linux (Flathub) e Android (F-Droid, Google Play, APK)
+Keywords=store;apps;install;software;flathub;flatpak;android;apk;fdroid;f-droid;google play;play store;
+Keywords[pt_BR]=loja;store;apps;aplicativos;instalar;programas;flathub;flatpak;android;apk;fdroid;f-droid;google play;play store;
+Exec=simba-loja %U
+Icon=simba-loja
+Categories=System;PackageManager;
+MimeType=x-scheme-handler/appstream;
+StartupWMClass=com.simba.Loja
+StartupNotify=true
+Actions=atualizacoes;instalados;
+
+[Desktop Action atualizacoes]
+Name=Updates
+Name[pt_BR]=Atualizações
+Exec=simba-loja atualizacoes
+
+[Desktop Action instalados]
+Name=Installed apps
+Name[pt_BR]=Apps instalados
+Exec=simba-loja instalados

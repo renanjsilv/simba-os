@@ -1,0 +1,16 @@
+# Changes require a restart to take effect.
+
+# The session doesn't source /etc/profile.d, so pull the env bootstrap in directly.
+[ -r /usr/share/simba/default/bash/env-bootstrap ] && . /usr/share/simba/default/bash/env-bootstrap
+
+# Simba session defaults. Users can override these in ~/.config/simba/ambiente
+# or, preferably, ~/.config/simba/ambiente.d/*.
+if [ -f "${SIMBA_PATH%/}/default/ambiente/padrao" ]; then
+  . "${SIMBA_PATH%/}/default/ambiente/padrao"
+else
+  export TERMINAL=xdg-terminal-exec
+  export EDITOR="simba-launch-editor --inline"
+fi
+
+# Activate mise if present on the system
+simba-cmd-present mise && eval "$(mise activate bash --shims)"

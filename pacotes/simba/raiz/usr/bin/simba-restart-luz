@@ -1,0 +1,5 @@
+#!/bin/bash
+
+# simba:summary=Re-apply the night light schedule (~/.config/compositor/luz.conf).
+
+simba-shell -q nightlight refresh

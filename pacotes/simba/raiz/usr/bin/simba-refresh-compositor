@@ -1,0 +1,14 @@
+#!/bin/bash
+
+# simba:summary=Overwrite all the user Simba Lua configs in ~/.config/compositor with the Simba defaults.
+
+simba-refresh-config compositor/.luarc.json
+simba-refresh-config compositor/autostart.lua
+simba-refresh-config compositor/bindings.lua
+simba-refresh-config compositor/input.lua
+simba-refresh-config compositor/looknfeel.lua
+simba-refresh-config compositor/compositor.lua
+simba-refresh-config compositor/monitors.lua
+
+mkdir -p ~/.local/state/simba/toggles/compositor
+cp "$SIMBA_PATH/default/compositor/toggles/flags.lua" ~/.local/state/simba/toggles/compositor/

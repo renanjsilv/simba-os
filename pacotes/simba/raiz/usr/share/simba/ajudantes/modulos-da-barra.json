@@ -1,0 +1,452 @@
+[
+  {
+    "id": "simba.active-window",
+    "name": "Active window",
+    "description": "Title of the focused window",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Active window",
+      "description": "Title of the focused window",
+      "category": "Compositor",
+      "allowMultiple": false,
+      "defaultSection": "left"
+    }
+  },
+  {
+    "id": "simba.agents",
+    "name": "Agents",
+    "description": "Claude Code, Codex, and Fireworks usage, limits, and pace in a native Simba bar panel.",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Agents",
+      "description": "One bar icon and one panel: rate-limit meters with pace, today, the last week, and the all-time model breakdown for every subscription.",
+      "category": "AI",
+      "aliases": [
+        "agents",
+        "model-usage"
+      ],
+      "allowMultiple": false,
+      "defaults": {
+        "providers": {
+          "claude": {
+            "enabled": true
+          },
+          "codex": {
+            "enabled": true
+          },
+          "fireworks": {
+            "enabled": true
+          }
+        },
+        "refreshIntervalSec": 900,
+        "syncMode": "Off",
+        "syncDir": "",
+        "syncFileName": "",
+        "syncDeviceId": ""
+      },
+      "schema": [
+        {
+          "key": "refreshIntervalSec",
+          "type": "integer",
+          "label": "Refresh interval (seconds)",
+          "min": 30,
+          "max": 3600,
+          "step": 30,
+          "defaultValue": 900
+        },
+        {
+          "key": "syncMode",
+          "type": "enum",
+          "label": "Synced aggregation",
+          "options": [
+            "Off",
+            "On"
+          ],
+          "defaultValue": "Off",
+          "description": "When On, write this machine's local usage snapshot and merge snapshots from other machines."
+        },
+        {
+          "key": "syncDir",
+          "type": "path",
+          "label": "Sync folder",
+          "defaultValue": "",
+          "description": "A folder synced by Syncthing, Dropbox, rsync, etc."
+        },
+        {
+          "key": "syncFileName",
+          "type": "string",
+          "label": "Snapshot file name",
+          "defaultValue": "",
+          "description": "Optional. Defaults to <hostname>.json. Use a different file name on each machine, such as laptop.json or desktop.json."
+        },
+        {
+          "key": "syncDeviceId",
+          "type": "string",
+          "label": "Device id",
+          "defaultValue": "",
+          "description": "Optional stable device name used inside synced aggregate snapshots."
+        }
+      ]
+    }
+  },
+  {
+    "id": "simba.audio",
+    "name": "Audio",
+    "description": "Volume slider, output picker, per-app mixer",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Audio",
+      "description": "Volume slider, output picker, per-app mixer",
+      "category": "Audio",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.bluetooth",
+    "name": "Bluetooth",
+    "description": "Bluetooth device list with connect/disconnect",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Bluetooth",
+      "description": "Bluetooth device list with connect/disconnect",
+      "category": "Network",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.clock",
+    "name": "Clock",
+    "description": "Date/time label with a calendar popup",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Clock",
+      "description": "Date/time label with a calendar popup",
+      "category": "Time",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.dropbox",
+    "name": "Dropbox",
+    "description": "Dropbox status, storage usage, login, and recent synced files in the Simba bar.",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Dropbox",
+      "description": "Log in to Dropbox, view storage usage, and open recent synced files.",
+      "category": "Files",
+      "allowMultiple": false,
+      "defaultSection": "right",
+      "defaults": {
+        "refreshIntervalSec": 60
+      },
+      "schema": [
+        {
+          "key": "refreshIntervalSec",
+          "type": "integer",
+          "label": "Refresh interval (seconds)",
+          "min": 10,
+          "max": 3600,
+          "step": 5,
+          "defaultValue": 60
+        }
+      ]
+    }
+  },
+  {
+    "id": "simba.indicators",
+    "name": "Indicators",
+    "description": "Manual state indicators",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Indicators",
+      "description": "Manual state indicators",
+      "category": "Status",
+      "allowMultiple": true,
+      "schema": [
+        {
+          "key": "items",
+          "type": "multiselect",
+          "label": "Indicators",
+          "description": "Choose which indicators this widget instance should show. Leave empty to show all indicators.",
+          "noSelectionText": "All indicators",
+          "placeholderText": "Search indicators...",
+          "emptyText": "No indicators",
+          "options": [
+            {
+              "value": "Dictation",
+              "label": "Dictation",
+              "description": "Voice typing status"
+            },
+            {
+              "value": "ScreenRecording",
+              "label": "Screen recording",
+              "description": "GPU screen recorder status"
+            },
+            {
+              "value": "Reminder",
+              "label": "Reminder",
+              "description": "Queued reminder status"
+            },
+            {
+              "value": "NightLight",
+              "label": "Night light",
+              "description": "Blue-light filter"
+            },
+            {
+              "value": "Dnd",
+              "label": "Do not disturb",
+              "description": "Notification silencing"
+            },
+            {
+              "value": "StayAwake",
+              "label": "Stay awake",
+              "description": "Idle lock and screensaver override"
+            }
+          ]
+        },
+        {
+          "key": "alwaysShow",
+          "type": "boolean",
+          "label": "Always Show",
+          "description": "Show inactive indicators without waiting for hover.",
+          "defaultValue": false
+        }
+      ]
+    }
+  },
+  {
+    "id": "simba.keyboard-layout",
+    "name": "Keyboard layout",
+    "description": "Current xkb layout, click cycles",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Keyboard layout",
+      "description": "Current xkb layout, click cycles",
+      "category": "Compositor",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.media",
+    "name": "Media",
+    "description": "MPRIS media control service",
+    "kinds": [
+      "service",
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Media",
+      "description": "MPRIS now-playing with playback controls",
+      "category": "Media",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.menu",
+    "name": "Simba menu",
+    "description": "Simba command menu",
+    "kinds": [
+      "menu",
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Simba menu",
+      "description": "Launches the Simba menu",
+      "category": "Compositor",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.microphone",
+    "name": "Microphone",
+    "description": "Mic input state and mute toggle",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Microphone",
+      "description": "Mic input state and mute toggle",
+      "category": "Audio",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.monitor",
+    "name": "Display",
+    "description": "Brightness slider and laptop display controls",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Display",
+      "description": "Brightness slider and laptop display controls",
+      "category": "System",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.network",
+    "name": "Network",
+    "description": "Wi-Fi list and connection state",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Network",
+      "description": "Wi-Fi list and connection state",
+      "category": "Network",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.power",
+    "name": "Power",
+    "description": "Battery, power profile, and system stats",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Power",
+      "description": "Battery, power profile, and system stats",
+      "category": "System",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.spacer",
+    "name": "Spacer",
+    "description": "Configurable blank space",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Spacer",
+      "description": "Configurable blank space",
+      "category": "Layout",
+      "allowMultiple": true,
+      "settingsForm": "spacerSettings"
+    }
+  },
+  {
+    "id": "simba.system-update",
+    "name": "Simba update",
+    "description": "Indicates available Simba updates",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Simba update",
+      "description": "Indicates available Simba updates",
+      "category": "System",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.tailscale",
+    "name": "Tailscale",
+    "description": "Tailscale status, connection switching, machine browsing, and quick copy actions in the Simba bar.",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Tailscale",
+      "description": "Toggle Tailscale, switch connections, browse machines, and copy machine IPs or names.",
+      "category": "Network",
+      "allowMultiple": false,
+      "defaultSection": "right",
+      "defaults": {
+        "refreshIntervalSec": 30
+      },
+      "schema": [
+        {
+          "key": "refreshIntervalSec",
+          "type": "integer",
+          "label": "Refresh interval (seconds)",
+          "min": 5,
+          "max": 3600,
+          "step": 5,
+          "defaultValue": 30
+        }
+      ]
+    }
+  },
+  {
+    "id": "simba.tray",
+    "name": "System tray",
+    "description": "Status notifier items",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "System tray",
+      "description": "Status notifier items",
+      "category": "Status",
+      "allowMultiple": false
+    }
+  },
+  {
+    "id": "simba.weather",
+    "name": "Weather",
+    "description": "Weather pill with detail popup",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Weather",
+      "description": "Weather pill with detail popup",
+      "category": "Info",
+      "allowMultiple": false,
+      "settingsForm": "weatherSettings"
+    }
+  },
+  {
+    "id": "simba.workspaces",
+    "name": "Workspaces",
+    "description": "Workspace number indicators",
+    "kinds": [
+      "bar-widget"
+    ],
+    "firstParty": true,
+    "barWidget": {
+      "displayName": "Workspaces",
+      "description": "Workspace number indicators",
+      "category": "Compositor",
+      "allowMultiple": false
+    }
+  }
+]

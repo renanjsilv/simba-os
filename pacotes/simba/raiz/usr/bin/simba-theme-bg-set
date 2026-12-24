@@ -1,0 +1,47 @@
+#!/bin/bash
+
+# simba:summary=Set the current background image
+# simba:args=<path-to-image>
+# simba:examples=simba theme bg set ~/Pictures/background.png
+
+if [[ -z $1 ]]; then
+  echo "Usage: simba-theme-bg-set <path-to-image>" >&2
+  exit 1
+fi
+
+BACKGROUND="$(realpath "$1")"
+CURRENT_BACKGROUND_LINK="$HOME/.local/state/simba/current/background"
+
+if [[ ! -f $BACKGROUND ]]; then
+  echo "File does not exist: $BACKGROUND" >&2
+  exit 1
+fi
+
+# Simba: vídeo como plano de fundo. Gera uma capa <nome>.video.png (1º quadro) com o link
+# <nome>.video para o vídeo ao lado; o fundo do simba-shell vê a capa e toca o vídeo com o
+# simba-fundo (pausa quando a tela está coberta).
+case ${BACKGROUND,,} in
+  *.mp4|*.mkv|*.webm|*.mov|*.avi|*.m4v|*.gif)
+    command -v ffmpeg >/dev/null || { echo "Instale o ffmpeg para usar vídeo como plano de fundo" >&2; exit 1; }
+    dir="$HOME/.local/share/simba/fundos-video"
+    mkdir -p "$dir"
+    base=$(basename "$BACKGROUND"); base=${base%.*}-$(printf '%s' "$BACKGROUND" | md5sum | cut -c1-6)
+    ln -nsf "$BACKGROUND" "$dir/$base.video"
+    if [[ ! -s $dir/$base.video.png ]]; then
+      ffmpeg -loglevel error -y -ss 0.5 -i "$BACKGROUND" -frames:v 1 -update 1 "$dir/$base.video.png" ||
+        ffmpeg -loglevel error -y -i "$BACKGROUND" -frames:v 1 -update 1 "$dir/$base.video.png" || exit 1
+    fi
+    BACKGROUND="$dir/$base.video.png"
+    ;;
+esac
+
+# Create symlink to the new background
+ln -nsf "$BACKGROUND" "$CURRENT_BACKGROUND_LINK"
+
+# Lembra a escolha: simba-theme-set mantém este papel ao trocar de tema.
+mkdir -p "$HOME/.local/state/simba"
+printf '%s\n' "$BACKGROUND" >"$HOME/.local/state/simba/papel-definido"
+
+# Update the live shell background immediately when it is running. The
+# background plugin also polls this symlink, but IPC avoids the visible delay.
+simba-shell -q background set "$BACKGROUND"

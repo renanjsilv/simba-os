@@ -1,0 +1,96 @@
+# Só no modo "Distribuível": tira o que identifica você (além do pessoal e dos logins).
+.gitconfig
+.config/git
+.face
+.config/tigervnc
+.local/share/tigervnc
+.config/obsidian
+.config/opencode
+.config/xournalpp
+.config/explorador/config.json
+.config/explorador/nuvens.json
+.local/state/simba/current/background
+.local/state/simba/papel-definido
+.local/share/draco/*.bak*
+.local/share/draco/workdir/memoria*
+# Base de falas para retreinar o "Draco" (~600 MB): o modelo treinado já vai junto
+.local/share/draco/wake-train/fala-pt
+.local/share/draco/wake-train/clips-cache.npz
+.local/share/draco/wake-train/cache
+
+# Ferramentas de desenvolvimento e cópias de trabalho de quem gerou a ISO
+go
+simba-os
+node_modules
+.npm
+.cargo/registry
+.gemini
+.codex
+.local/share/simba/independencia
+.local/share/simba/rollback-*
+.local/share/simba/idioma-correcoes
+# cache de pacotes dos apps Craft (já instalados no sistema)
+.local/share/simba/craft-cache
+# Claude Code: vai o do mise (o Draco usa ele); a instalação nativa duplicada fica fora
+.local/share/claude
+.local/bin/claude
+# Antigravity CLI: baixado pelo usuário em Configurações › Agentes de IA com 1 clique
+.local/bin/agy
+# Draco: vai o que ele precisa para funcionar sem baixar nada (venv, modelo de ativação
+# treinado, voz padrão em português e em inglês); o resto ele baixa se precisar
+.local/share/draco/wake-train
+.local/share/draco/models/whisper
+.local/share/draco/models/*.npz.*
+.local/share/draco/voices/pt_BR-cadu-*
+.local/share/draco/voices/pt_BR-edresson-*
+.local/share/draco/voices/pt_BR-jeff-*
+# Identidades de dispositivo (quem instalasse se passaria por este PC)
+.config/Moonlight Game Streaming Project
+.local/share/org.localsend.localsend_app
+# Scripts soltos de quem gerou
+ativar-sudo-sem-senha.sh
+gerar-iso.sh
+instalar.sh
+package.json
+package-lock.json
+
+# Chaves privadas, certificados e segredos na home
+*.asc
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Ponto de montagem de nuvem (FUSE)
+Nuvem
+Nuvem/*
+
+# Agentes de IA: históricos, bancos e sessões locais
+.local/share/opencode
+.local/state/opencode
+.local/share/crush
+.local/share/aube
+.local/state/claude
+.local/state/gh
+.local/state/Simba
+.agents
+.hermes
+.pi
+
+# Ambientes, builds e caches de desenvolvimento locais
+.cargo
+.npm-global
+.npmrc
+.fltk
+.nv
+.pulse-cookie
+.steampath
+.steampid
+.local/share/simba-migracao
+.local/share/temas-boot
+.local/share/whisper-venv
+.local/share/aether
+.config/go
+.config/Omacom
+.config/aether
+.config/libvirt

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Compositor da tela de entrada (SDDM): o mesmo do Simba, com uma configuração mínima.
+if [ -r /etc/vconsole.conf ]; then
+  eval "$(sed -n 's/^\(XKBLAYOUT\|XKBMODEL\|XKBVARIANT\|XKBOPTIONS\)=\(.*\)/\1=\2/p' /etc/vconsole.conf)"
+  export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-}" XKB_DEFAULT_MODEL="${XKBMODEL:-}" \
+    XKB_DEFAULT_VARIANT="${XKBVARIANT:-}" XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
+fi
+/usr/lib/simba/som-entrada &
+export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24
+abrir() {
+  simba-compositor --tela --config /usr/share/sddm/compositor.lua & p=$!
+  trap 'kill -TERM $p 2>/dev/null; wait $p; exit 0' TERM INT HUP
+  wait $p
+}
+inicio=$(date +%s)
+abrir; rc=$?
+[ $rc -eq 0 ] || [ $(( $(date +%s) - inicio )) -gt 5 ] && exit $rc
+# caiu sozinho logo no começo: a placa de vídeo não ajudou; tenta desenhando pelo processador
+echo "tela-entrada: o compositor falhou ($rc); tentando sem aceleração de vídeo" >&2
+export LIBGL_ALWAYS_SOFTWARE=1
+abrir

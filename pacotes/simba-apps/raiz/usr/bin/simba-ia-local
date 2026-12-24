@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+"""IA local do Simba (Ollama + modelos do Hugging Face).
+
+Conversa (usada pelo chat dos Agentes; saída no formato stream-json do Claude Code):
+  simba-ia-local [--livre] [--seguro] [--model NOME] [--resume SESSAO] -p "pedido"
+  (com ferramentas Bash/Read/Write/Edit na pasta atual; --seguro = só leitura)
+
+Gerência:
+  simba-ia-local hardware            o que esta máquina aguenta (JSON)
+  simba-ia-local recomendar [--forcar]   melhores modelos para esta máquina (JSON)
+  simba-ia-local buscar TERMO [--livre]  busca no Hugging Face (JSON)
+  simba-ia-local detalhes USUARIO/REPO   arquivos GGUF com nota (JSON)
+  simba-ia-local baixar NOME         ex.: hf.co/usuario/repo:Q4_K_M
+  simba-ia-local listar | remover NOME | servidor
+
+Nuvem grátis (GPU do Kaggle; ver ia_nuvem.py):
+  simba-ia-local --nuvem [--livre] ... -p "pedido"    conversa usando a GPU da nuvem
+  simba-ia-local nuvem estado|ligar [MODELO]|desligar|cota|recomendar|usuario NOME
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import uuid
+
+sys.path.insert(0, os.environ.get("AGENTES_LIB", "/usr/share/simba-apps/agentes"))
+import ia_local as L  # noqa: E402
+
+
+def emitir(**d):
+    sys.stdout.write(json.dumps(d, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def delta(tipo, texto):
+    campo = "text" if tipo == "text_delta" else "thinking"
+    emitir(type="stream_event", event={"type": "content_block_delta", "index": 0,
+                                       "delta": {"type": tipo, campo: texto}})
+
+
+def erro(msg, sid=""):
+    emitir(type="result", subtype="error", is_error=True, result=msg, session_id=sid)
+    sys.exit(1)
+
+
+class SeparaPensamento:
+    """Modelos que escrevem <think>…</think> no texto: o raciocínio vai para o bloco "Pensando"."""
+
+    def __init__(self):
+        self.dentro = False
+        self.buf = ""
+
+    def __call__(self, texto):
+        self.buf += texto
+        while self.buf:
+            marca = "</think>" if self.dentro else "<think>"
+            i = self.buf.find(marca)
+            if i < 0:
+                # guarda um pedaço que pode ser o começo da marca
+                corte = len(self.buf)
+                for k in range(1, len(marca)):
+                    if self.buf.endswith(marca[:k]):
+                        corte = len(self.buf) - k
+                        break
+                if corte:
+                    delta("thinking_delta" if self.dentro else "text_delta", self.buf[:corte])
+                self.buf = self.buf[corte:]
+                return
+            if i:
+                delta("thinking_delta" if self.dentro else "text_delta", self.buf[:i])
+            self.buf = self.buf[i + len(marca):]
+            self.dentro = not self.dentro
+
+    def fim(self):
+        if self.buf:
+            delta("thinking_delta" if self.dentro else "text_delta", self.buf)
+            self.buf = ""
+
+
+# ── ferramentas (mesmos nomes do Claude Code: o chat mostra os passos nos cartões) ──
+SAIDA_MAX = 6000
+FERRAMENTAS = [
+    {"type": "function", "function": {
+        "name": "Bash",
+        "description": "Executa um comando no bash (Arch Linux) na pasta de trabalho e devolve a saída. "
+                       "Para administrador use `sudo -A <comando>` (o sistema pede a senha numa janela).",
+        "parameters": {"type": "object", "required": ["command"], "properties": {
+            "command": {"type": "string", "description": "o comando"},
+            "description": {"type": "string", "description": "o que o comando faz, em poucas palavras"},
+            "timeout": {"type": "integer", "description": "limite em segundos (padrão 120, máximo 600)"}}}}},
+    {"type": "function", "function": {
+        "name": "Read",
+        "description": "Lê um arquivo de texto (com números de linha).",
+        "parameters": {"type": "object", "required": ["file_path"], "properties": {
+            "file_path": {"type": "string", "description": "caminho do arquivo"},
+            "offset": {"type": "integer", "description": "linha inicial (1 = começo)"},
+            "limit": {"type": "integer", "description": "quantas linhas (padrão 400)"}}}}},
+    {"type": "function", "function": {
+        "name": "Write",
+        "description": "Cria ou substitui um arquivo inteiro com o conteúdo dado.",
+        "parameters": {"type": "object", "required": ["file_path", "content"], "properties": {
+            "file_path": {"type": "string"}, "content": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "Edit",
+        "description": "Troca um trecho exato (e único) de um arquivo por outro.",
+        "parameters": {"type": "object", "required": ["file_path", "old_string", "new_string"], "properties": {
+            "file_path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"}}}}},
+]
+SO_LEITURA = {"Read"}
+
+
+def _caminho(p):
+    return os.path.abspath(os.path.expanduser(str(p or "")))
+
+
+def _cortar(t):
+    return t if len(t) <= SAIDA_MAX else t[:SAIDA_MAX // 2] + "\n…(cortado)…\n" + t[-SAIDA_MAX // 2:]
+
+
+def executar(nome, a, seguro=False):
+    """(saída, erro?) de uma ferramenta."""
+    import subprocess
+    if seguro and nome not in SO_LEITURA:
+        return "Modo somente leitura: esta ferramenta está bloqueada.", True
+    try:
+        if nome == "Bash":
+            cmd = str(a.get("command") or "").strip()
+            if not cmd:
+                return "Comando vazio.", True
+            lim = max(5, min(600, int(a.get("timeout") or 120)))
+            # o `cd` de um comando vale para os seguintes (sem isso o modelo repetia o mesmo
+            # comando na pasta errada sem entender por quê)
+            import tempfile
+            with tempfile.NamedTemporaryFile("r", prefix="simba-ia-pwd-") as pwd:
+                envolto = f"trap 'pwd -P > {pwd.name}' EXIT\n{cmd}"
+                try:
+                    r = subprocess.run(["bash", "-lc", envolto], stdin=subprocess.DEVNULL, capture_output=True,
+                                       text=True, errors="replace", timeout=lim)
+                except subprocess.TimeoutExpired as e:
+                    parcial = (e.stdout or "") if isinstance(e.stdout, str) else ""
+                    return _cortar(parcial + f"\n(parou: passou de {lim} s)"), True
+                nova = pwd.read().strip()
+            if nova and os.path.isdir(nova) and nova != os.getcwd():
+                os.chdir(nova)
+            out = (r.stdout or "") + (("\n" if r.stdout and r.stderr else "") + r.stderr if r.stderr else "")
+            out = out.strip() or "(sem saída)"
+            if r.returncode:
+                out += f"\n(código de saída {r.returncode})"
+            return _cortar(out), r.returncode != 0
+        if nome == "Read":
+            caminho = _caminho(a.get("file_path"))
+            ini = max(1, int(a.get("offset") or 1))
+            lim = max(1, min(2000, int(a.get("limit") or 400)))
+            with open(caminho, encoding="utf-8", errors="replace") as f:
+                linhas = f.readlines()
+            trecho = linhas[ini - 1:ini - 1 + lim]
+            out = "".join(f"{ini + i:>5}\t{l}" for i, l in enumerate(trecho)) or "(arquivo vazio)"
+            if ini - 1 + lim < len(linhas):
+                out += f"\n…(mais {len(linhas) - (ini - 1 + lim)} linhas; use offset)"
+            return _cortar(out), False
+        if nome == "Write":
+            caminho = _caminho(a.get("file_path"))
+            os.makedirs(os.path.dirname(caminho) or ".", exist_ok=True)
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write(str(a.get("content") or ""))
+            return f"Arquivo gravado: {caminho}", False
+        if nome == "Edit":
+            caminho = _caminho(a.get("file_path"))
+            with open(caminho, encoding="utf-8") as f:
+                texto = f.read()
+            velho, novo = str(a.get("old_string") or ""), str(a.get("new_string") or "")
+            n = texto.count(velho) if velho else 0
+            if n != 1:
+                return ("Trecho não encontrado." if n == 0 else f"Trecho aparece {n} vezes; inclua mais contexto."), True
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write(texto.replace(velho, novo, 1))
+            return f"Arquivo editado: {caminho}", False
+    except (OSError, ValueError, TypeError) as e:
+        return f"Erro: {e}", True
+    return f"Ferramenta desconhecida: {nome}", True
+
+
+def instrucao_sistema(livre, seguro, cfg, com_ferramentas=True):
+    base = L.SISTEMA_LIVRE if livre else L.SISTEMA_PADRAO
+    if com_ferramentas:
+        base += "\n\n" + (L.FERRAMENTAS_SEGURO if seguro else L.FERRAMENTAS_LIVRE).format(
+            pasta=os.getcwd(), data=time.strftime("%d/%m/%Y"))
+    else:
+        base += "\n\n" + L.SEM_FERRAMENTAS
+    if livre and cfg.get("sistemaLivre", "").strip():
+        base += "\n\n" + cfg["sistemaLivre"].strip()
+    return base
+
+
+def conversar(args):
+    livre = "--livre" in args
+    seguro = "--seguro" in args
+    modelo = sid = pedido = ""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--model", "-m") and i + 1 < len(args):
+            modelo, i = args[i + 1], i + 1
+        elif a in ("--resume", "-r") and i + 1 < len(args):
+            sid, i = args[i + 1], i + 1
+        elif a == "-p" and i + 1 < len(args):
+            pedido, i = args[i + 1], i + 1
+        elif a == "--":
+            pedido = " ".join(args[i + 1:])
+            break
+        i += 1
+    if not pedido and not sys.stdin.isatty():
+        pedido = sys.stdin.read()
+
+    sessao = (L.ler_sessao(sid) if sid else None) or {}
+    # o app retoma pelo id que recebeu no 1º evento: mesmo sem arquivo, o id continua o mesmo
+    sid = sid or str(uuid.uuid4())
+    if sessao.get("cwd") and os.path.isdir(sessao["cwd"]):
+        os.chdir(sessao["cwd"])
+    livre_sessao = livre
+    msgs = sessao.get("mensagens") or []
+    msgs.append({"role": "user", "content": pedido})
+    modelo_sessao = [sessao.get("modelo") or ""]
+
+    def salvar():
+        L.gravar_sessao(sid, {"modelo": modelo_sessao[0], "livre": livre_sessao, "mensagens": msgs,
+                              "cwd": os.getcwd(), "atualizada": time.time()})
+
+    def falhar(msg):
+        salvar()     # o pedido fica na sessão: "continue" depois da falha sabe o que era
+        erro(msg, sid)
+
+    def _parar(*_):
+        raise KeyboardInterrupt
+    import signal
+    signal.signal(signal.SIGTERM, _parar)
+    nuvem = "--nuvem" in args
+    if nuvem:
+        import ia_nuvem as N
+        emitir(type="system", subtype="status", status="Ligando a GPU grátis na nuvem…", session_id=sid)
+        ultimo = [""]
+
+        def avisar(etapa, pct=None):
+            txt = etapa + (f" {pct}%" if pct is not None else "")
+            if txt != ultimo[0]:
+                ultimo[0] = txt
+                emitir(type="system", subtype="status", status=txt, session_id=sid)
+        try:
+            modelo = N.ligar(modelo if modelo.startswith("hf.co/") else "", avisar)["modelo"]
+            N.usar()
+        except N.ErroNuvem as e:
+            falhar(str(e))
+    else:
+        emitir(type="system", subtype="status", status="Ligando a IA local…", session_id=sid)
+    if nuvem:
+        pass
+    elif not L.ollama_instalado():
+        falhar("O motor da IA local (Ollama) não está instalado. Abra “IA local” na Central de agentes.")
+    if not L.iniciar_servidor():
+        falhar("O Ollama não ligou. Tente de novo em alguns segundos.")
+    inst = {m["nome"] for m in L.instalados()} if not nuvem else {modelo}
+    if not modelo or modelo not in inst:
+        modelo = (sessao.get("modelo") if sessao.get("modelo") in inst else "") or L.melhor_instalado(livre)
+    if not modelo:
+        falhar("Nenhum modelo baixado. Abra “IA local” na Central de agentes e baixe um recomendado.")
+
+    cfg = L.config()
+    com_ferramentas = L.suporta_ferramentas(modelo)
+    modelo_sessao[0] = modelo
+    emitir(type="system", subtype="init", session_id=sid, model=L.rotulo(modelo),
+           tools=[f["function"]["name"] for f in FERRAMENTAS] if com_ferramentas else [])
+    if not nuvem:
+        emitir(type="system", subtype="status", status="Carregando o modelo na memória (a 1ª resposta demora mais)…",
+               session_id=sid)
+
+    inicio, uso = time.time(), {"entrada": 0, "saida": 0}
+    resposta_final = []
+    em_curso = [[]]   # texto da rodada atual (para guardar o que já saiu se ela falhar)
+
+    def fechar_rodada(motivo):
+        """Falhou/parou no meio: a sessão guarda o que já tinha saído, para o "continue" seguir dali."""
+        ultimo = msgs[-1] if msgs else {}
+        if ultimo.get("role") == "assistant" and ultimo.get("tool_calls"):
+            for c in ultimo["tool_calls"]:
+                msgs.append({"role": "tool", "tool_name": (c.get("function") or {}).get("name", ""),
+                             "content": f"(não executado: {motivo})"})
+        texto = re.sub(r"(?s)<think>.*?(</think>|$)", "", "".join(em_curso[0])).strip()
+        if texto or msgs[-1].get("role") != "assistant":
+            msgs.append({"role": "assistant", "content": (texto + "\n\n" if texto else "") + f"[resposta {motivo}]"})
+    n_ferr = 0
+
+    def rodada():
+        """Uma chamada ao modelo. Devolve (texto, chamadas de ferramenta)."""
+        corpo = {"model": modelo, "stream": True, "keep_alive": "15m",
+                 "messages": [{"role": "system", "content": instrucao_sistema(livre, seguro, cfg, com_ferramentas)}]
+                 + L.janela_mensagens(msgs),
+                 "options": {"num_ctx": int(cfg.get("contexto") or 16384)},
+                 "think": bool(cfg.get("raciocinio"))}
+        if com_ferramentas:
+            corpo["tools"] = FERRAMENTAS
+        partes, chamadas, separa = [], [], SeparaPensamento()
+        em_curso[0] = partes
+
+        def ler(c):
+            with L._req("/api/chat", c, timeout=1800) as r:
+                primeiro = True
+                for linha in r:
+                    try:
+                        ev = json.loads(linha)
+                    except ValueError:
+                        continue
+                    if ev.get("error"):
+                        raise RuntimeError(ev["error"])
+                    m = ev.get("message") or {}
+                    if primeiro and (m.get("content") or m.get("thinking")):
+                        primeiro = False
+                        emitir(type="stream_event", event={"type": "content_block_start", "index": 0,
+                                                           "content_block": {"type": "text", "text": ""}})
+                    if m.get("thinking"):
+                        delta("thinking_delta", m["thinking"])
+                    if m.get("content"):
+                        partes.append(m["content"])
+                        separa(m["content"])
+                    for tc in m.get("tool_calls") or []:
+                        chamadas.append(tc.get("function") or {})
+                    if ev.get("done"):
+                        uso["entrada"] += int(ev.get("prompt_eval_count") or 0)
+                        uso["saida"] += int(ev.get("eval_count") or 0)
+
+        try:
+            ler(corpo)
+        except (urllib.error.HTTPError, RuntimeError) as e:
+            texto = str(e)
+            if isinstance(e, urllib.error.HTTPError):
+                try:
+                    texto = json.loads(e.read()).get("error") or texto
+                except (ValueError, OSError):
+                    pass
+            if partes or chamadas:
+                raise RuntimeError(texto) from e
+            if "think" in texto.lower():
+                corpo.pop("think", None)      # modelo sem raciocínio separado
+            elif "tool" in texto.lower():
+                corpo.pop("tools", None)      # modelo sem ferramentas
+            else:
+                raise RuntimeError(texto) from e
+            ler(corpo)
+        separa.fim()
+        texto = re.sub(r"(?s)<think>.*?(</think>|$)", "", "".join(partes)).strip()
+        return texto, chamadas
+
+    try:
+        for _volta in range(40):
+            texto, chamadas = rodada()
+            if texto:
+                resposta_final.append(texto)
+            if not chamadas:
+                msgs.append({"role": "assistant", "content": texto})
+                break
+            msgs.append({"role": "assistant", "content": texto, "tool_calls": [{"function": c} for c in chamadas]})
+            blocos = []
+            for c in chamadas:
+                n_ferr += 1
+                nome = str(c.get("name") or "")
+                entrada = c.get("arguments") or {}
+                if isinstance(entrada, str):
+                    try:
+                        entrada = json.loads(entrada)
+                    except ValueError:
+                        entrada = {"command": entrada} if nome == "Bash" else {}
+                blocos.append((f"local_{n_ferr}", nome, entrada))
+            emitir(type="assistant", session_id=sid,
+                   message={"model": L.rotulo(modelo), "content": [
+                       {"type": "tool_use", "id": i_, "name": n_, "input": e_} for i_, n_, e_ in blocos]})
+            for i_, n_, e_ in blocos:
+                saida, falhou = executar(n_, e_, seguro)
+                emitir(type="user", session_id=sid, message={"content": [
+                    {"type": "tool_result", "tool_use_id": i_, "content": saida, "is_error": falhou}]})
+                msgs.append({"role": "tool", "tool_name": n_, "content": saida})
+            emitir(type="system", subtype="status", status="Pensando no resultado…", session_id=sid)
+        else:
+            resposta_final.append("\n\n(Parei depois de muitas etapas seguidas. Diga se devo continuar.)")
+            delta("text_delta", resposta_final[-1])
+    except KeyboardInterrupt:
+        fechar_rodada("interrompida pelo usuário")
+    except Exception as e:  # noqa: BLE001
+        msg = str(getattr(e, "reason", "") or e)
+        fechar_rodada(f"interrompida por um erro: {msg[:200]}")
+        if re.search(r"memory|alloc|oom", msg, re.I):
+            msg = "Sem memória para esse modelo. Feche programas pesados ou use um modelo menor."
+        else:
+            msg = L.traduzir_erro(msg)
+        salvar()
+        if not resposta_final:
+            erro(msg, sid)
+    final = "\n\n".join(t for t in resposta_final if t).strip()
+    salvar()
+    emitir(type="result", subtype="success", is_error=False, result=final, session_id=sid,
+           usage={"input_tokens": uso["entrada"], "output_tokens": uso["saida"]},
+           total_cost_usd=0, duration_ms=int((time.time() - inicio) * 1000))
+
+def main():
+    args = sys.argv[1:]
+    cmd = args[0] if args and (not args[0].startswith("-") or args[0] in ("-v", "--version", "-h", "--help")) else ""
+    j = lambda d: print(json.dumps(d, ensure_ascii=False, indent=1))  # noqa: E731
+    if cmd == "hardware":
+        hw = L.hardware()
+        j(dict(hw, resumo=L.resumo_hardware(hw), faixa=L.faixa_recomendada(hw)))
+    elif cmd == "recomendar":
+        j(L.recomendados(forcar="--forcar" in args))
+    elif cmd == "buscar":
+        termo = " ".join(a for a in args[1:] if not a.startswith("--"))
+        j(L.buscar(termo, livre="--livre" in args))
+    elif cmd == "detalhes" and len(args) > 1:
+        j(L.detalhes(args[1]))
+    elif cmd == "baixar" and len(args) > 1:
+        def mostrar(e):
+            if sys.stderr.isatty():
+                pct = f" {e['feito'] * 100 // e['total']}%" if e.get("total") else ""
+                sys.stderr.write(f"\r{e['status']}{pct}      ")
+        ok = L.baixar(args[1], mostrar)
+        if not ok:
+            print("\n" + (L.downloads().get(args[1], {}).get("erro") or "falhou"), file=sys.stderr)
+        sys.exit(0 if ok else 1)
+    elif cmd == "listar":
+        j(L.instalados())
+    elif cmd == "remover" and len(args) > 1:
+        sys.exit(0 if L.remover(args[1]) else 1)
+    elif cmd == "servidor":
+        sys.exit(0 if L.iniciar_servidor() else 1)
+    elif cmd == "nuvem":
+        import ia_nuvem as N
+        sub = args[1] if len(args) > 1 else "estado"
+        try:
+            if sub == "estado":
+                j(dict(N.estado(), configurado=N.configurado(), usuario=N.config().get("usuario", "")))
+            elif sub == "ligar":
+                def mostrar(etapa, pct=None):
+                    print(etapa + (f" {pct}%" if pct is not None else ""), file=sys.stderr, flush=True)
+                j(N.ligar(args[2] if len(args) > 2 else "", mostrar))
+            elif sub == "desligar":
+                sys.exit(0 if N.desligar() else 1)
+            elif sub == "cota":
+                j(N.cota())
+            elif sub == "recomendar":
+                j(N.recomendados(forcar="--forcar" in args))
+            elif sub == "usuario" and len(args) > 2:
+                c = N.config()
+                c["usuario"] = args[2]
+                N.gravar_config(c)
+            elif sub == "modelo" and len(args) > 2:
+                c = N.config()
+                c["modelo"] = args[2]
+                N.gravar_config(c)
+            else:
+                print(__doc__)
+                sys.exit(2)
+        except N.ErroNuvem as e:
+            print(e, file=sys.stderr)
+            sys.exit(1)
+    elif cmd in ("-v", "--version") or (args[:1] == ["--version"]):
+        v = ""
+        if L.ollama_instalado():
+            import subprocess
+            r = subprocess.run(["ollama", "--version"], capture_output=True, text=True)
+            v = (re.findall(r"\d+\.\d+\.\d+", r.stdout + r.stderr) or [""])[-1]
+        print(v or "0")
+    elif cmd in ("-h", "--help", "ajuda"):
+        print(__doc__)
+    else:
+        conversar(args)
+
+
+if __name__ == "__main__":
+    main()

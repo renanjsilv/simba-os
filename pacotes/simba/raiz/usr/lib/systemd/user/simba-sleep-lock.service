@@ -1,0 +1,19 @@
+[Unit]
+Description=Lock Simba before suspend
+# The monitor calls into the running Simba shell. The compositor unit is ready
+# once SIMBA_PATH and WAYLAND_DISPLAY are imported; keep the default target ordering so the
+# monitor starts before graphical-session.target is reached.
+After=dbus.socket simba-compositor.service
+Requires=dbus.socket
+PartOf=graphical-session.target
+ConditionEnvironment=SIMBA_PATH
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/simba-system-sleep-monitor
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,13 @@
+#!/bin/sh
+# simba:summary=Restart the Simba bar and panels
+# O compositor traz a barra de volta sozinho.
+case $(simba-barra bloqueio-estado 2>/dev/null) in *'"locked":true'*) echo "A tela está bloqueada: nada a reabrir agora." >&2; exit 1 ;; esac
+pid() { simbactl -j layers | jq -r '[.. | objects | select(.namespace? == "simba-barra") | .pid][0] // empty'; }
+antes=$(pid)
+[ -n "$antes" ] && kill "$antes"
+i=0
+while [ $i -lt 100 ]; do
+  sleep 0.1; i=$((i + 1)); p=$(pid)
+  [ -n "$p" ] && [ "$p" != "$antes" ] && exit 0
+done
+echo "A barra não voltou." >&2; exit 1

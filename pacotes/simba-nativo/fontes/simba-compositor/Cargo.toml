@@ -1,0 +1,38 @@
+[package]
+name = "simba-compositor"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Compositor Wayland nativo do Simba OS"
+
+default-run = "simba-compositor"
+
+[dependencies]
+smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend", "desktop", "backend_winit", "backend_egl", "backend_gbm", "backend_drm", "backend_libinput", "backend_udev", "backend_session_libseat", "renderer_gl", "xwayland"] }
+mlua = { version = "0.11", features = ["lua54", "vendored", "serialize"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+xcursor = "0.3"
+png = "0.18"
+ab_glyph = "0.2"   # título das abas dos grupos
+libc = "0.2"
+# já vinham com o smithay; aqui geram os protocolos do compositor em protocolos/*.xml
+bitflags = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+strip = true
+
+# smithay 0.7.1 com uma correção (procurar "SIMBA:" em vendor/smithay): teclados virtuais dividiam o mapa de teclas
+[patch.crates-io]
+smithay = { path = "vendor/smithay" }

@@ -1,0 +1,16 @@
+[Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema) não precisa disso
+ConditionUser=!@system
+Description=Papel de parede igual em todas as máquinas da conta (conta fundo vigiar)
+After=graphical-session.target
+
+[Service]
+Type=simple
+# Vigia nativo (simba-residente): lê o link e o fundo.json e só chama o conta quando há o que fazer
+ExecStart=/usr/lib/simba-residente/simba-residente fundo-vigiar
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

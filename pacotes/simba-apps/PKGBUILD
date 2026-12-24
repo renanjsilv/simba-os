@@ -1,0 +1,66 @@
+# Simba OS — apps próprios: Configurações, Menu Iniciar, Explorador de Arquivos, Gerenciador de
+# Tarefas, Transcrever, Boas-vindas, Gerar ISO, Conta (backup no Drive), módulos da barra, tela de
+# bloqueio, sistema de idiomas (catálogos), atualização ("Atualizar tudo") e utilitários.
+pkgname=simba-apps
+pkgver=1.2.1
+pkgrel=6
+pkgdesc="Simba OS: apps e ferramentas próprios (Configurações, Explorador, Gerenciador de Tarefas…)"
+arch=('x86_64')   # mini game do instalador (simba-jogo-telhados) é compilado aqui
+url="https://github.com/SIMBA_GH_USER/simba-os"
+license=('MIT')
+makedepends=('gcc' 'glib2' 'pkgconf' 'rust')
+options=('!debug' '!strip')
+depends=('simba>=1.2.1' 'libpulse' 'simba-remoto' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'libayatana-appindicator' 'jq' 'curl' 'yay' 'bazaar' 'mise'
+         # Agentes de IA: OpenCode vem instalado (modo grátis, sem conta); versão nova pelo mise
+         'opencode'
+         'pacman-contrib' 'wl-clipboard' 'libnotify'
+         # navegador embutido no chat dos Agentes de IA (simba-navegador)
+         'webkitgtk-6.0'
+         # realce de código nas respostas e no painel de código do chat
+         'gtksourceview5'
+         # tela de login de cada agente (terminal embutido no chat dos Agentes)
+         'vte4')
+optdepends=('rclone: nuvens no Explorador e backup da Conta no Google Drive'
+            'flatpak: Loja de Apps (apps Linux do Flathub; os Android vêm do F-Droid/Google Play pelo waydroid)'
+            'fwupd: atualização de firmware em "Atualizar tudo"'
+            'localsend: enviar arquivos para o celular'
+            'simba-draco: assistente de voz Draco'
+            'wine-staging: execução de programas Windows (.exe, .msi)'
+            'umu-launcher: execução de jogos Windows com Proton e DXVK'
+            'waydroid: apps Android (.apk) com dois cliques (simba-apk; instalado sob demanda)'
+            'android-tools: escala e tamanho das janelas dos apps Android (instalado sob demanda)'
+            'ollama: IA local e sessão sem censura nos Agentes (instalado sob demanda)'
+            'ffmpeg: vídeo como plano de fundo (simba-fundo video)')
+install=simba-apps.install
+
+build() {
+  # mini game do instalador (Simba nos Telhados, desenhado no framebuffer). Estático: roda
+  # no sistema do pendrive (archiso) seja qual for a glibc dele.
+  gcc -O2 -Wall -static -o "$srcdir/simba-jogo-telhados" \
+    "$startdir/raiz/usr/share/simba-apps/gerar-iso/jogo/simba-jogo.c"
+  # simba-residente (Rust): ícones da bandeja (Conta, Simba Remoto) e portal de wallpaper,
+  # que eram Python + GTK de 15–60 MB cada e agora ocupam ~1–2 MB
+  cargo build --release --locked --manifest-path "$startdir/fontes/simba-residente/Cargo.toml" \
+    --target-dir "$srcdir/residente"
+  # simba-fundo (Rust): planos de fundo animados em pixel art e vídeo como fundo (~2 MB de RAM)
+  cargo build --release --locked --manifest-path "$startdir/fontes/simba-fundo/Cargo.toml" \
+    --target-dir "$srcdir/fundo"
+}
+
+package() {
+  cp -a "$startdir/raiz/." "$pkgdir/"
+  find "$pkgdir" -name "*.bak*" -delete  # backups locais (ignorados no git) não entram no pacote
+  # caches do Python dos testes no repositório (inclusive em /usr/bin) não entram: refaz limpo
+  find "$pkgdir" -name __pycache__ -type d -prune -exec rm -rf {} +
+  python -m compileall -q -s "$pkgdir" -p / "$pkgdir/usr/share/simba-apps" >/dev/null 2>&1 || true
+  chmod 750 "$pkgdir/etc/sudoers.d"
+  chmod 440 "$pkgdir"/etc/sudoers.d/*
+  install -Dm755 "$srcdir/simba-jogo-telhados" "$pkgdir/usr/share/simba-apps/gerar-iso/simba-jogo-telhados"
+  install -Dm755 "$srcdir/residente/release/simba-residente" "$pkgdir/usr/lib/simba-residente/simba-residente"
+  install -Dm755 "$srcdir/fundo/release/simba-fundo" "$pkgdir/usr/bin/simba-fundo"
+  for n in simba-sync-tray simba-remoto-bandeja simba-remoto-vigia xdg-desktop-portal-simba-wallpaper; do
+    ln -s /usr/lib/simba-residente/simba-residente "$pkgdir/usr/bin/$n"
+  done
+  install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/../../LICENSES/lobe-icons-MIT.txt" "$pkgdir/usr/share/licenses/$pkgname/lobe-icons-MIT.txt"
+}

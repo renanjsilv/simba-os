@@ -1,0 +1,68 @@
+{"type": "system", "subtype": "status", "status": "Ligando a IA local…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "system", "subtype": "init", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "model": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive · Q4_K_M", "tools": ["Bash", "Read", "Write", "Edit"]}
+{"type": "system", "subtype": "status", "status": "Carregando o modelo na memória (a 1ª resposta demora mais)…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "assistant", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"model": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive · Q4_K_M", "content": [{"type": "tool_use", "id": "local_1", "name": "Bash", "input": {"command": "ls -1 *.txt 2>/dev/null | wc -l", "description": "Contar arquivos .txt na pasta"}}]}}
+{"type": "user", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"content": [{"type": "tool_result", "tool_use_id": "local_1", "content": "2", "is_error": false}]}}
+{"type": "system", "subtype": "status", "status": "Pensando no resultado…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "assistant", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"model": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive · Q4_K_M", "content": [{"type": "tool_use", "id": "local_2", "name": "Bash", "input": {"command": "cat nota.txt", "description": "Ler o conteúdo atual do arquivo nota.txt"}}]}}
+{"type": "user", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"content": [{"type": "tool_result", "tool_use_id": "local_2", "content": "linha um", "is_error": false}]}}
+{"type": "system", "subtype": "status", "status": "Pensando no resultado…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "assistant", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"model": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive · Q4_K_M", "content": [{"type": "tool_use", "id": "local_3", "name": "Edit", "input": {"file_path": "/tmp/ia-teste-ULWJ/nota.txt", "old_string": "linha um", "new_string": "linha um\nlinha dois"}}]}}
+{"type": "user", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"content": [{"type": "tool_result", "tool_use_id": "local_3", "content": "Arquivo editado: /tmp/ia-teste-ULWJ/nota.txt", "is_error": false}]}}
+{"type": "system", "subtype": "status", "status": "Pensando no resultado…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "assistant", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"model": "Qwen3.5-4B-Uncensored-HauhauCS-Aggressive · Q4_K_M", "content": [{"type": "tool_use", "id": "local_4", "name": "Bash", "input": {"command": "cat nota.txt", "description": "Mostrar o conteúdo final do arquivo nota.txt"}}]}}
+{"type": "user", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "message": {"content": [{"type": "tool_result", "tool_use_id": "local_4", "content": "linha um\nlinha dois", "is_error": false}]}}
+{"type": "system", "subtype": "status", "status": "Pensando no resultado…", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb"}
+{"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "**"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Res"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "umo"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ":**"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n-"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " Cont"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ei"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "2"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " arquivos"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " `."}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "txt"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "`"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " na"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " pasta"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "."}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n-"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " Ad"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "icione"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "i"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " a"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " linha"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " \""}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "linha"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " dois"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\""}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " ao"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " arquivo"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " `"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "nota"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ".txt"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "`."}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n-"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " Conte"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "údo"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " final"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " de"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " `"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "nota"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ".txt"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "`:"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " ```"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " linha"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " um"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " linha"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " dois"}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\n "}}}
+{"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " ```"}}}
+{"type": "result", "subtype": "success", "is_error": false, "result": "**Resumo:**\n- Contei 2 arquivos `.txt` na pasta.\n- Adicionei a linha \"linha dois\" ao arquivo `nota.txt`.\n- Conteúdo final de `nota.txt`:\n  ```\n  linha um\n  linha dois\n  ```", "session_id": "e9cb80f9-9614-4809-8f65-da4f8bf198fb", "usage": {"input_tokens": 5795, "output_tokens": 279}, "total_cost_usd": 0, "duration_ms": 143000}

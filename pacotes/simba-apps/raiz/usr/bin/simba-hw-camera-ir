@@ -1,0 +1,14 @@
+#!/bin/bash
+# simba-hw-camera-ir — sai 0 (e imprime /dev/videoN) se houver câmera infravermelha, a do
+# reconhecimento facial (Windows Hello). Webcam comum não serve: foto engana.
+for d in /sys/class/video4linux/video*; do
+  [[ -e $d ]] || continue
+  dev=/dev/${d##*/}
+  nome=$(<"$d/name")
+  # câmeras IR se apresentam como "... IR Camera"/"Infrared" ou só entregam imagem em cinza (GREY)
+  if [[ ${nome,,} =~ (^|[^a-z])ir([^a-z]|$)|infrared ]] ||
+     v4l2-ctl -d "$dev" --list-formats 2>/dev/null | grep -q "'GREY'"; then
+    echo "$dev"; exit 0
+  fi
+done
+exit 1

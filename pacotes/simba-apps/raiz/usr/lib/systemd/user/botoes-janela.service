@@ -1,0 +1,13 @@
+[Unit]
+Description=Botões de janela do Simba (ligados)
+# Só uma marca de "ligado": quem desenha é o compositor. Ligar/desligar: Configurações › Janelas.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+
+[Install]
+WantedBy=graphical-session.target

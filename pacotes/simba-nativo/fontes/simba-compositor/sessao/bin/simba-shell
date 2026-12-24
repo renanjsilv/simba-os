@@ -1,0 +1,36 @@
+#!/bin/sh
+# simba:summary=Send a request to the Simba bar and panels
+# simba:args=[-q] <target> <method> [args...]
+# simba:examples=simba shell shell ping | simba-shell shell toggle simba.menu '{"menu":"root"}'
+b=${SIMBA_BARRA_BIN:-/usr/bin/simba-barra}
+[ $# -gt 0 ] || { echo "Uso: simba-shell [-q] <alvo> <ação> [argumentos]" >&2; exit 2; }
+if ! [ -S "${XDG_RUNTIME_DIR:-/tmp}/simba-barra.sock" ]; then
+  [ "$1" = -q ] && exit 0
+  echo "simba-shell: a barra não está no ar" >&2; exit 1
+fi
+a="$*"; a=${a#-q }
+case $a in
+  "lock lock") exec "$b" bloquear ;;
+  "lock status") exec "$b" bloqueio-estado ;;
+  "lock isLocked") case $("$b" bloqueio-estado) in *'"locked":true'*) echo true ;; *) echo false ;; esac; exit ;;
+  "central alternar"|"shell toggle simba.audio"*|"shell toggle simba.power"*) exec "$b" central ;;
+  "shell toggle simba.bluetooth"*) exec "$b" bluetooth ;;
+  "shell toggle simba.network"*) exec "$b" wifi ;;
+  "shell toggle simba.clock"*|"notifications showHistory") exec "$b" calendario ;;
+  "shell toggle simba.clipboard"*) exec "$b" colar ;;
+  "shell toggle simba.emojis"*) exec "$b" emojis ;;
+  "shell toggle simba.menu"*|"shell summon simba.menu"*)
+    v=${a#shell }; v=${v%% *}; p=${a#"shell $v simba.menu"}; p=${p# }
+    [ -n "$p" ] || p='{"menu":"root"}'; exec "$b" sistema-menu "$v" "$p" ;;
+  "shell hide simba.menu"*) exec "$b" sistema-menu fechar ;;
+  "shell call simba.menu"*) echo ok; exit ;;
+  "notifications dismissOne") exec "$b" aviso-fechar ;;
+  "notifications dismissAll") exec "$b" avisos-fechar ;;
+  "notifications invokeLast") exec "$b" aviso-abrir ;;
+esac
+# o resto (luz noturna, mídia, lembretes, seletor de imagens, tema, avisos…) também é nativo
+"$b" shell "$@"
+r=$?
+[ $r = 9 ] || exit $r
+[ "$1" = -q ] && exit 0
+echo "simba-shell: não conheço \"$a\"" >&2; exit 1

@@ -1,0 +1,12 @@
+#!/bin/bash
+
+# simba:summary=Close all open windows
+
+simbactl clients -j | \
+  jq -r ".[].address" | \
+  while read -r addr; do
+    simbactl dispatch "simba.dsp.window.close({ window = \"address:$addr\" })" >/dev/null
+  done
+
+# Move to first workspace
+simbactl dispatch 'simba.dsp.focus({ workspace = "1" })' >/dev/null 2>&1 || simbactl dispatch workspace 1

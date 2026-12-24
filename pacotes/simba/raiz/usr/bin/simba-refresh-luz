@@ -1,0 +1,6 @@
+#!/bin/bash
+
+# simba:summary=Overwrite the night light config with the Simba default and apply it.
+
+simba-refresh-config compositor/luz.conf
+simba-restart-luz

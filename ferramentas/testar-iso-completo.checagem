@@ -1,0 +1,94 @@
+#!/bin/bash
+# Roda DENTRO da VM (sessão do usuário, aberto pelo testar-iso-completo num terminal) e manda o
+# resultado em JSON de volta para o hospedeiro (mesmo endereço de onde veio).
+SENHA=simba123
+# roda como serviço de usuário: se a sessão não exportou, descobre o compositor e o Wayland
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$UID}
+if [ -z "${SIMBA_INSTANCIA:-}" ]; then
+  SIMBA_INSTANCIA=$(ls -t "$XDG_RUNTIME_DIR/compositor" 2>/dev/null | head -1); export SIMBA_INSTANCIA
+fi
+export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-1}
+GW=$(ip r | awk '/default/{print $3; exit}')
+GW=${GW:-192.168.122.1}
+j() { jq -Rs . <<<"$1"; }   # texto → string JSON
+
+# Espera o first-run do Simba concluir (ele habilita e inicia botoes-janela e simba-atualizar-avisar)
+for _ in $(seq 30); do
+  if [ -f "$HOME/.local/state/simba/done/first-run-user" ]; then break; fi
+  sleep 2
+done
+
+# Espera a barra subir
+for _ in $(seq 15); do
+  if simbactl layers -j 2>/dev/null | grep -q "simba-barra"; then break; fi
+  sleep 1
+done
+
+camadas=$(simbactl layers -j 2>/dev/null | jq -c '[.[].levels[][]?.namespace] | unique')
+boas=$(simbactl clients -j 2>/dev/null | jq '[.[] | select(.class == "com.simba.BoasVindas")] | length > 0')
+
+parados=()
+for u in botoes-janela.service simba-atualizar-avisar.timer simba-migrate-notify.service bt-agent.service; do
+  systemctl --user cat "$u" >/dev/null 2>&1 || continue
+  systemctl --user is-enabled --quiet "$u" || parados+=("$u")
+done
+falha_sis=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
+falha_usr=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print "usuario:"$1}')
+
+pend=$(simba-migrate --pending 2>/dev/null | sed '/^\s*$/d' | wc -l)
+
+erros=0; amostra=""
+amostra=$(journalctl --user -b -t simba-compositor --no-pager -q 2>/dev/null | grep -E 'panicked|ERROR' | head -4 | cut -c1-200)
+[ -n "$amostra" ] && erros=$(wc -l <<<"$amostra")
+
+tema=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'")
+tema_ok=false; [ -n "$tema" ] && { [ -d "/usr/share/icons/$tema" ] || [ -d "$HOME/.local/share/icons/$tema" ]; } && tema_ok=true
+cadeia_ok=false; /usr/share/simba-apps/configuracoes/icones cadeia >/dev/null 2>&1 && cadeia_ok=true
+
+barra=$(jq -r '(.bar.position == "bottom") and ([.bar.layout.left[]?.id] | index("botaoiniciar") != null)' \
+  ~/.config/simba/shell.json 2>/dev/null || echo false)
+
+lixeira=$(/usr/share/simba-apps/configuracoes/area listar "$(xdg-user-dir DESKTOP)" --lixeira 2>/dev/null \
+  | jq '.[0].especial == "lixeira"' 2>/dev/null || echo false)
+
+limine=false
+echo "$SENHA" | sudo -S -p '' grep -Eq 'timeout: [0-3]' /boot/limine.conf 2>/dev/null && limine=true
+
+conta=$(conta status 2>/dev/null | jq '(.conectado == false)' 2>/dev/null || echo false)
+
+# ── funções novas da 0.1.6 ──
+b() { "$@" >/dev/null 2>&1 && echo true || echo false; }
+opencode=$(b sh -c 'command -v opencode && agentes versao opencode | jq -e .instalado')
+botoes_gtk=$(b sh -c 'gsettings get org.gnome.desktop.wm.preferences button-layout | grep -q "minimize,maximize,close"')
+fabrica=$(b sh -c "echo '$SENHA' | sudo -S -p '' btrfs subvolume list / | grep -q ' path @factory$'")
+fundo_sync=$(b systemctl --user is-active --quiet conta-fundo.service)
+som_volume=$(b sh -c '[ -x /usr/bin/simba-som-volume ] && [ -s /usr/share/sounds/simba/volume.oga ]')
+fotos=$(b sh -c 'm=$HOME/.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/com.draco.wallpaper.json; [ -x "$(jq -r .path "$m")" ] && grep -q /usr/share/draco/extensions/wallpaper "$HOME/.config/brave-flags.conf"')
+central_wifi=$(b sh -c 'simba-shell central alternar && sleep 1 && simbactl layers -j | grep -q simba-painel; r=$?; simba-shell central alternar; exit $r')
+restauracao=$(b sh -c '[ -x /usr/bin/simba-restaurar-fabrica ] && [ -x /usr/bin/simba-system-factory-reset ]')
+rede_props=$(b sh -c 'simba-rede --help | grep -q "simba-rede ip"')
+remoto=$(b env PYTHONPATH=/usr/lib/simba-remoto/vendor:/usr/lib/simba-remoto python3 -c 'import av, aiortc, google_crc32c, simba_remoto.app')
+bibliotecas=$(b sh -c '[ -d /usr/lib/simba/libs ] && [ -z "$(ls -A /usr/lib/simba/libs)" ] && [ -s /usr/lib/simba/reserva/libinput.so.10 ]')
+
+PAYLOAD=$(jq -n --argjson camadas "${camadas:-[]}" --argjson boas "${boas:-false}" \
+  --argjson parados "$(printf '%s\n' "${parados[@]}" | jq -R . | jq -s 'map(select(. != ""))')" \
+  --argjson falhas "$(printf '%s\n%s\n' "$falha_sis" "$falha_usr" | jq -R . | jq -s 'map(select(. != ""))')" \
+  --argjson pend "$pend" --argjson erros "$erros" --argjson amostra "$(j "$amostra")" \
+  --argjson tema_ok "$tema_ok" --arg tema "$tema" --argjson cadeia "$cadeia_ok" --argjson barra "$barra" \
+  --argjson lixeira "$lixeira" --argjson limine "$limine" --argjson conta "$conta" \
+  --argjson opencode "$opencode" --argjson botoes_gtk "$botoes_gtk" --argjson fabrica "$fabrica" \
+  --argjson fundo_sync "$fundo_sync" --argjson som_volume "$som_volume" --argjson fotos "$fotos" \
+  --argjson central_wifi "$central_wifi" --argjson restauracao "$restauracao" --argjson rede_props "$rede_props" \
+  --argjson remoto "$remoto" --argjson bibliotecas "$bibliotecas" \
+  '{camadas:$camadas, boas_vindas:$boas, servicos_parados:$parados, unidades_falha:$falhas,
+    migracoes_pendentes:$pend, erros_shell:$erros, erros_shell_amostra:$amostra, tema_icones:$tema,
+    tema_icones_existe:$tema_ok, cadeia_icones_ok:$cadeia, barra_simba:$barra, lixeira:$lixeira,
+    limine_direto:$limine, conta_ok:$conta, opencode:$opencode, botoes_gtk:$botoes_gtk,
+    fabrica:$fabrica, fundo_sync:$fundo_sync, som_volume:$som_volume, fotos:$fotos,
+    central_wifi:$central_wifi, restauracao:$restauracao, rede_props:$rede_props,
+    remoto:$remoto, bibliotecas:$bibliotecas}')
+
+for h in "$GW" "10.0.2.2" "192.168.122.1"; do
+  [ -n "$h" ] && curl -s -m 2 -X POST --data-binary "$PAYLOAD" "http://$h:8766/r" >/dev/null 2>&1 || true
+done
+echo "checagem enviada"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Sincronização e backup automático da conta no Google Drive
+
+[Timer]
+OnBootSec=1min
+# 5 min depois da última: as pastas ficam iguais entre as máquinas (sincronização nos dois sentidos)
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target

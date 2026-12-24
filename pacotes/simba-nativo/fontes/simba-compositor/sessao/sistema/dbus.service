@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.simba_tela
+Exec=/usr/lib/simba/simba-portal
+SystemdService=simba-portal.service

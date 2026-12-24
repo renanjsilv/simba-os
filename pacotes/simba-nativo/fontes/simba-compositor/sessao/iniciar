@@ -1,0 +1,51 @@
+#!/bin/sh
+# Entrada do Simba: prepara o ambiente e abre a sessão (compositor e barra) como serviço do systemd.
+RT=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} CF=${XDG_CONFIG_HOME:-$HOME/.config}
+ST=${XDG_STATE_HOME:-$HOME/.local/state}/simba D=$RT/simba-sessao
+U=simba-compositor.service
+mkdir -p "$ST"
+if systemctl --user is-active -q graphical-session.target; then
+  echo "simba: já há uma sessão gráfica ativa" >&2; exit 1
+fi
+# primeira entrada depois de uma versão antiga: traz a configuração da pessoa para os nomes novos
+[ -e "$ST/configuracao-migrada" ] || [ ! -x /usr/bin/simba-migrar-configuracao ] || /usr/bin/simba-migrar-configuracao
+# A última entrada não chegou à área de trabalho: desta vez desenha pelo processador, sem a placa de vídeo.
+if [ -e "$ST/entrada-tentando" ]; then
+  export LIBGL_ALWAYS_SOFTWARE=1; echo "simba: a entrada anterior falhou; abrindo sem aceleração de vídeo" >&2
+fi
+: >"$ST/entrada-tentando"
+
+# ── ambiente ────────────────────────────────────────────────────────────────────
+export XDG_CURRENT_DESKTOP=Simba XDG_SESSION_DESKTOP=Simba XDG_MENU_PREFIX=simba- \
+  XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS="${XDG_SESSION_CLASS:-user}"
+fonte() { [ -f "$1" ] && [ -r "$1" ] && sh -n "$1" 2>/dev/null && . "$1"; }
+for f in /usr/share/simba/ambiente.d/* "$CF/simba/ambiente" "$CF"/simba/ambiente.d/*; do
+  case $f in *.bak|*~|*.disabled|*.example|*.sample|*.broken) continue ;; esac
+  fonte "$f"
+done
+unset DISPLAY WAYLAND_DISPLAY SIMBA_INSTANCIA
+
+mkdir -p "$D"
+: >"$D/login.conf"
+for v in XDG_SEAT XDG_SEAT_PATH XDG_SESSION_ID XDG_SESSION_PATH XDG_VTNR; do
+  eval "x=\${$v:-}"; [ -n "$x" ] && printf '%s=%s\n' "$v" "$x" >>"$D/login.conf"
+done
+# estado anterior do gerenciador, para a limpeza na saída (limpar-env)
+systemctl --user show-environment >"$D/env-antes" 2>/dev/null || true
+nomes=$(awk 'BEGIN { for (k in ENVIRON) print k }' | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' |
+  grep -vxE 'PWD|OLDPWD|_|LS_COLORS|INVOCATION_ID|SHLVL|SHELL|TERM|COLORTERM|TERM_SESSION_TYPE|NOTIFY_SOCKET|XDG_SEAT|XDG_SEAT_PATH|XDG_SESSION_ID|XDG_SESSION_PATH|XDG_VTNR|MANAGERPID|SYSTEMD_EXEC_PID|JOURNAL_STREAM|MAINPID|LISTEN_.*')
+printf '%s\n' $nomes >"$D/exportadas"
+dbus-update-activation-environment --systemd $nomes || systemctl --user import-environment $nomes
+# um portal que sobrou de outra sessão guardaria o ambiente dela
+systemctl --user stop xdg-desktop-portal.service 2>/dev/null
+systemctl --user reset-failed 2>/dev/null
+
+# ── a sessão ────────────────────────────────────────────────────────────────────
+# Fica aqui até ela acabar; se o login for encerrado por fora, encerra a sessão antes de sair.
+sair() { systemctl --user start --job-mode=replace-irreversibly simba-sessao-fim.target; }
+systemctl --user --wait start "$U" & espera=$!
+trap 'trap "" TERM HUP INT; sair; wait "$espera"; exit 0' TERM HUP INT
+wait "$espera"; r=$?
+[ $r = 0 ] && rm -f "$ST/entrada-tentando"
+sair
+exit $r

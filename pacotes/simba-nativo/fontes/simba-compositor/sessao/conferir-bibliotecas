@@ -1,0 +1,34 @@
+#!/bin/bash
+# conferir-bibliotecas: o Simba continua abrindo quando o sistema troca uma biblioteca por outra incompatível.
+# O pacote guarda em reserva/ cópias das bibliotecas com que foi compilado; os programas do Simba procuram
+# primeiro em libs/, que normalmente fica vazia. Aqui libs/ recebe só o que deixou de servir no sistema, e
+# esvazia sozinha quando uma versão nova do Simba já acompanha a mudança. Roda depois de cada atualização
+# (gancho do pacman) e se a tela de entrada não abrir. Sai com 1 se algum programa continuar sem abrir.
+export LC_ALL=C
+D=/usr/lib/simba G=$D/reserva A=$D/libs
+programas=(/usr/bin/simba-compositor /usr/bin/simba-barra /usr/bin/simba-entrada /usr/bin/simbactl $D/simba-portal)
+
+problemas() { for p in "${programas[@]}"; do ldd -r "$p" 2>&1; done | grep -E 'not found|not defined|undefined symbol'; }
+usar() { [ -e "$G/$1" ] && [ ! -e "$A/$1" ] && ln -s "$G/$1" "$A/$1"; }
+
+mkdir -p $A
+antes=$(ls $A)
+[ -z "$antes" ] || rm -f $A/*
+# cada volta pode revelar outra que falta (a cópia da libinput precisa da libwacom antiga, e assim por diante)
+while p=$(problemas); do
+  mudou=
+  for l in $(sed -nE 's/^\s*(\S+) => not found.*/\1/p; s/.*not defined in file (\S+) with.*/\1/p; s/^(.*: )?\S*\/(\S+): version .* not found.*/\2/p' <<<"$p" | sort -u); do
+    usar "$l" && mudou=1
+  done
+  # função que sumiu sem dizer de qual biblioteca: usa a reserva inteira
+  [ -n "$mudou" ] || for l in "$G"/*.so*; do usar "${l##*/}" && mudou=1; done
+  [ -n "$mudou" ] || break
+done
+agora=$(ls $A)
+[ "$agora" = "$antes" ] || [ -z "$agora" ] || echo "O sistema trocou bibliotecas; o Simba segue com as cópias dele: $(tr '\n' ' ' <<<"$agora")"
+[ -z "$p" ] || {
+  echo "ATENÇÃO: programas do Simba não vão abrir com esta atualização:"
+  sort -u <<<"$p" | head -5
+  echo "Antes de reiniciar, atualize de novo; se continuar, volte ao ponto de restauração anterior no menu de boot."
+  exit 1
+}

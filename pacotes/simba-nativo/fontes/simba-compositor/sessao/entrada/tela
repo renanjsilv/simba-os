@@ -1,0 +1,24 @@
+#!/bin/sh
+# Mostra a tela de entrada: o compositor do Simba com uma configuração mínima e, dentro dele, o pedido de senha.
+# Roda com o usuário simba-entrada, sem poderes; quem confere a senha e abre a sessão é o serviço simba-entrada.
+if [ -r /etc/vconsole.conf ]; then
+  eval "$(sed -n 's/^\(XKBLAYOUT\|XKBMODEL\|XKBVARIANT\|XKBOPTIONS\)=\(.*\)/\1=\2/p' /etc/vconsole.conf)"
+  export XKB_DEFAULT_LAYOUT="${XKBLAYOUT:-}" XKB_DEFAULT_MODEL="${XKBMODEL:-}" \
+    XKB_DEFAULT_VARIANT="${XKBVARIANT:-}" XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
+fi
+[ -r /etc/locale.conf ] && . /etc/locale.conf && export LANG
+[ -x /usr/lib/simba/som-entrada ] && /usr/lib/simba/som-entrada &
+export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24 XDG_CURRENT_DESKTOP=Simba
+p=
+trap '[ -n "$p" ] && kill -TERM $p 2>/dev/null; wait $p; exit 0' TERM INT HUP
+abrir() {
+  simba-compositor --tela --config /usr/lib/simba/entrada/compositor.lua -- simba-barra entrada & p=$!
+  wait $p
+}
+inicio=$(date +%s)
+abrir; rc=$?
+[ $rc -eq 0 ] || [ $(( $(date +%s) - inicio )) -gt 5 ] && exit $rc
+# caiu sozinho logo no começo: a placa de vídeo não ajudou; tenta desenhando pelo processador
+echo "simba-entrada: o compositor falhou ($rc); tentando sem aceleração de vídeo" >&2
+export LIBGL_ALWAYS_SOFTWARE=1
+abrir

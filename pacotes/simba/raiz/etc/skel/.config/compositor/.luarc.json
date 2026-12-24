@@ -1,0 +1,11 @@
+{
+  "workspace": {
+    "library": [
+      "/usr/share/compositor/stubs"
+    ],
+    "checkThirdParty": false
+  },
+  "diagnostics": {
+    "globals": ["simba", "o"]
+  }
+}

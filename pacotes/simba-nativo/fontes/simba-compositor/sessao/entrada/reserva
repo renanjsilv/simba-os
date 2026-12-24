@@ -1,0 +1,15 @@
+#!/bin/sh
+# A tela de entrada falhou várias vezes seguidas: o computador nunca pode ficar sem um jeito de entrar.
+plymouth quit 2>/dev/null
+# biblioteca do sistema trocada sem o gancho do pacman ter rodado: arruma e tenta a tela de novo (uma vez só)
+antes=$(ls /usr/lib/simba/libs 2>/dev/null)
+/usr/lib/simba/conferir-bibliotecas
+if [ "$(ls /usr/lib/simba/libs 2>/dev/null)" != "$antes" ]; then
+  systemctl reset-failed simba-entrada.service
+  systemctl start --no-block simba-entrada.service && exit 0
+fi
+if [ -x /usr/bin/sddm ] && systemctl start sddm.service; then exit 0; fi
+printf 'A tela de entrada nao abriu. Entre com seu usuario e senha; "journalctl -b -u simba-entrada" mostra o motivo.\n' >/dev/tty1
+systemctl start getty@tty1.service
+chvt 1 2>/dev/null
+exit 0

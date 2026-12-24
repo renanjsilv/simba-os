@@ -1,0 +1,7 @@
+#!/bin/sh
+# Abre a sessão da pessoa com o ambiente que o shell dela carrega num login (PATH, mise, variáveis próprias).
+case $SHELL in
+  */bash|*/zsh) exec "$SHELL" -lc 'exec "$@"' sessao "$@" ;;
+  */fish) exec /bin/sh -lc 'exec "$SHELL" --login -c "exec \$argv" -- "$@"' sessao "$@" ;;
+  *) exec /bin/sh -lc 'exec "$@"' sessao "$@" ;;
+esac

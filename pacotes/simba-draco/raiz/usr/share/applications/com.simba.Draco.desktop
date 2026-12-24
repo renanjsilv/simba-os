@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Draco
+GenericName=Voice assistant
+GenericName[pt_BR]=Assistente de voz
+Comment=Hold F10 and talk — settings live here
+Comment[pt_BR]=Segure F10 e fale — aqui ficam as configurações
+Keywords=assistant;voice;ai;draco;claude;
+Keywords[pt_BR]=assistente;voz;ia;draco;claude;
+Exec=draco config
+Icon=com.simba.Draco
+Categories=Utility;

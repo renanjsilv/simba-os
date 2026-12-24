@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""simba-chaveiro — chaveiro de senhas (gnome-keyring) sem pedir senha a cada login.
+
+O Simba não destrava o chaveiro no login (login automático não tem senha; o PAM da tela de entrada não
+usa pam_gnome_keyring no auth): o chaveiro padrão é criado SEM senha. Se um app criou outro
+chaveiro ou alguém pôs senha no padrão, a janela "Destravar chaveiro" aparece em todo início
+de sessão, no primeiro app que guarda senha (51 vezes em duas semanas numa máquina real).
+
+  simba-chaveiro estado         "sem-senha" | "com-senha" | "ausente"
+  simba-chaveiro verificar      no login: com senha → aviso com botão para resolver (1x/semana)
+  simba-chaveiro remover-senha  abre a janela do chaveiro: senha atual + nova em branco
+"""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PASTA = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "keyrings"
+ESTADO = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "simba" / "chaveiro-aviso"
+INTERVALO = 7 * 24 * 3600
+
+sys.path.insert(0, "/usr/share/simba-apps/idiomas")
+try:
+    from simba_i18n import t as _t  # noqa: E402
+except ImportError:
+    def _t(s, *a):
+        return s.format(*a) if a else s
+
+
+def arquivo_padrao():
+    try:
+        nome = (PASTA / "default").read_text().strip()
+    except OSError:
+        return None
+    return PASTA / f"{nome}.keyring" if nome else None
+
+
+def estado():
+    f = arquivo_padrao()
+    if not f or not f.exists():
+        return "ausente"
+    with open(f, "rb") as fh:
+        inicio = fh.read(16)
+    # sem senha = texto ("[keyring]"); com senha = binário "GnomeKeyring\n\r\0\n"
+    return "com-senha" if inicio.startswith(b"GnomeKeyring") else "sem-senha"
+
+
+def remover_senha():
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    alias = bus.call_sync("org.freedesktop.secrets", "/org/freedesktop/secrets",
+                          "org.freedesktop.Secret.Service", "ReadAlias", GLib.Variant("(s)", ("default",)),
+                          GLib.VariantType("(o)"), 0, 10000).unpack()[0]
+    if alias == "/":
+        print("sem chaveiro padrão", file=sys.stderr)
+        return 1
+    prompt = bus.call_sync("org.freedesktop.secrets", "/org/freedesktop/secrets",
+                           "org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface", "ChangeWithPrompt",
+                           GLib.Variant("(o)", (alias,)), GLib.VariantType("(o)"), 0, 10000).unpack()[0]
+    loop = GLib.MainLoop()
+    res = {"cancelado": True}
+
+    def concluiu(_c, _s, _p, _i, _sig, params):
+        res["cancelado"] = params.unpack()[0]
+        loop.quit()
+
+    bus.signal_subscribe("org.freedesktop.secrets", "org.freedesktop.Secret.Prompt", "Completed",
+                         prompt, None, Gio.DBusSignalFlags.NONE, concluiu)
+    bus.call_sync("org.freedesktop.secrets", prompt, "org.freedesktop.Secret.Prompt", "Prompt",
+                  GLib.Variant("(s)", ("",)), None, 0, 10000)
+    GLib.timeout_add_seconds(600, loop.quit)
+    loop.run()
+    if res["cancelado"]:
+        return 1
+    ok = estado() == "sem-senha"
+    notificar(_t("Pronto: o chaveiro não vai mais pedir senha") if ok else
+              _t("O chaveiro continua com senha"),
+              "" if ok else _t("Para parar de pedir, deixe a nova senha em branco e confirme."))
+    return 0 if ok else 1
+
+
+def notificar(titulo, texto="", acao=None):
+    cmd = ["notify-send", "-a", _t("Chaveiro"), "-i", "dialog-password", titulo, texto]
+    if acao:
+        cmd[1:1] = ["--wait", f"--action=resolver={acao}"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600 if acao else 10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip()
+
+
+def verificar():
+    if estado() != "com-senha":
+        return 0
+    try:
+        if time.time() - ESTADO.stat().st_mtime < INTERVALO:
+            return 0
+    except OSError:
+        pass
+    ESTADO.parent.mkdir(parents=True, exist_ok=True)
+    ESTADO.touch()
+    escolha = notificar(
+        _t("O chaveiro de senhas vai pedir senha a cada início"),
+        _t("Ele foi criado com senha, mas o Simba não o destrava no login. Clique para "
+           "tirar a senha: digite a atual e deixe a nova em branco."),
+        acao=_t("Parar de pedir"))
+    return remover_senha() if escolha == "resolver" else 0
+
+
+def main(argv):
+    cmd = argv[0] if argv else "estado"
+    if cmd == "estado":
+        print(estado())
+        return 0
+    if cmd == "verificar":
+        return verificar()
+    if cmd == "remover-senha":
+        return remover_senha()
+    print(__doc__.strip().split("\n\n")[-1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

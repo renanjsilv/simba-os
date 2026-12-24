@@ -1,0 +1,16 @@
+#!/bin/sh
+# configuracoes: janela de Configurações, projetar (Super+P) e menus da área de trabalho, todos do simba-barra.
+#   configuracoes [página [item]] | buscar <texto> | projetar | menu | menu-iniciar | estado
+b=${SIMBA_BARRA_BIN:-/usr/bin/simba-barra}
+case ${1:-} in abrir|alternar) shift ;; buscar) exec setsid -f "$b" configuracoes "$@" >/dev/null 2>&1 ;; esac
+case ${1:-inicio} in
+  estado) exec "$b" configuracoes estado ;;
+  inicio|contas|acesso|usuarios|tela|som|notificacoes|energia|restauracao|saude|sistema|bluetooth|impressoras|\
+  entrada|atalhos|rede|personalizacao|bloqueio|barra|area|janelas|apps|wine|agentes|draco|fechar)
+    exec setsid -f "$b" configuracoes "${1:-inicio}" ${2:+"$2"} >/dev/null 2>&1 ;;
+  iniciar|reiniciar) exit 0 ;;   # não há processo residente para subir
+  projetar) exec "$b" projetar ;;
+  menu) exec "$b" area-menu ;;
+  menu-iniciar) exec "$b" menu-iniciar ;;
+esac
+echo "configuracoes: não conheço: $*" >&2; exit 1

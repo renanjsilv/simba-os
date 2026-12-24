@@ -1,0 +1,6 @@
+# Desinstalar um app Android pelo Menu Iniciar é uma ação de um clique, como a
+# de um app comum, e não deve parar numa senha. Vale só para este comando: o
+# android-root confere o nome do pacote e roda apenas "pm uninstall" dentro do
+# Android (o "waydroid app remove" do Waydroid 1.6.3 está quebrado no Android 13).
+# Preparar o Android (que instala pacotes no sistema) continua pedindo senha.
+%wheel ALL=(root) NOPASSWD: /usr/share/simba-apps/apk/android-root ^desinstalar [A-Za-z0-9._]+$

@@ -1,0 +1,30 @@
+#!/bin/bash
+# luz-agenda: night light schedule for the Configurações app.
+#   luz-agenda ligar     < profiles   writes ~/.config/compositor/luz.conf with the
+#                                     schedule read from stdin and applies it
+#   luz-agenda desligar               restores Simba's default luz.conf
+# The bar follows the schedule by itself after every login.
+set -u
+CONF="$HOME/.config/compositor/luz.conf"
+DEFAULT="${SIMBA_PATH:-/usr/share/simba}/config/compositor/luz.conf"
+MARK="# Gerado pelo app Configurações (Tela › Luz noturna › Programar)."
+
+case "${1:-}" in
+  ligar)
+    body=$(cat)
+    [[ -f $CONF ]] && ! grep -qF "$MARK" "$CONF" && cp "$CONF" "$CONF.bak.$(date +%s)"
+    tmp="$CONF.configuracoes.tmp"
+    { echo "$MARK"; echo "# Desligue a programação no app para voltar ao padrão do Simba."; echo; echo "$body"; } >"$tmp"
+    mv -f "$tmp" "$CONF"
+    simba-restart-luz
+    ;;
+  desligar)
+    if [[ -f $CONF ]] && grep -qF "$MARK" "$CONF"; then
+      cp "$DEFAULT" "$CONF.configuracoes.tmp" && mv -f "$CONF.configuracoes.tmp" "$CONF"
+      simba-restart-luz
+    fi
+    ;;
+  garantir) ;;
+  *) sed -n '2,7p' "$0"; exit 1 ;;
+esac
+exit 0

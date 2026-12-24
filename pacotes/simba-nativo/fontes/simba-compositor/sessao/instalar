@@ -1,0 +1,38 @@
+#!/bin/sh
+# instalar <raiz>: monta a árvore da área de trabalho nativa em <raiz>/usr (usado pelo pacote simba-nativo e pelos testes).
+set -e
+aqui=$(dirname "$(readlink -f "$0")")
+R=${1:?falta a pasta de destino}
+compositor=${COMPOSITOR:-$aqui/../target/release} barra=${BARRA:-$aqui/../../simba-barra/target/release} portal=${PORTAL:-$aqui/../portal/target/release}
+B=$R/usr/bin L=$R/usr/lib/simba U=$R/usr/lib/systemd/user S=$R/usr/share
+install -d "$B" "$L/sessao" "$U" "$S/wayland-sessions" "$S/dbus-1/services" "$S/xdg-desktop-portal/portals"
+install -m755 "$compositor/simba-compositor" "$compositor/simbactl" "$compositor/simba-entrada" "$barra/simba-barra" "$aqui"/bin/* "$B/"
+# a barra também atende por estes nomes (conta-gotas, "o que compartilhar?", foto da tela, marcar área e digitar)
+for n in simba-pipeta simba-escolher-tela simba-capturar simba-marcar simba-digitar; do ln -sf simba-barra "$B/$n"; done
+install -m755 "$portal/simba-portal" "$L/"
+install -m755 "$aqui/iniciar" "$aqui/sessao" "$aqui/limpar-env" "$L/sessao/"
+# cópias de reserva das bibliotecas com que os programas foram compilados (ver conferir-bibliotecas). Ficam de fora
+# as presas ao sistema: a base do C, o PAM, o PipeWire e as do driver de vídeo (Mesa), que nunca mudaram de nome.
+install -d "$L/reserva" "$L/libs" "$R/usr/share/libalpm/hooks"
+install -m755 "$aqui/conferir-bibliotecas" "$L/"
+env -u LD_PRELOAD -u LD_LIBRARY_PATH ldd "$B/simba-compositor" "$B/simba-barra" "$L/simba-portal" | awk '$1 !~ /\// && $2=="=>" && $3 ~ /^\// {print $1, $3}' | sort -u |
+  grep -vE '^lib(c|m|gcc_s|pam|audit|cap-ng|gbm|drm|pipewire-0\.3)\.so' | while read -r nome arquivo; do
+    install -m755 "$(readlink -f "$arquivo")" "$L/reserva/$nome"
+  done
+cd "$aqui/sistema"
+install -m644 simba-bibliotecas.hook "$R/usr/share/libalpm/hooks/80-simba-bibliotecas.hook"
+install -m644 simba-compositor.service simba-sessao-fim.target simba-portal.service "$U/"
+install -m644 simba.desktop "$S/wayland-sessions/simba.desktop"
+install -m644 dbus.service "$S/dbus-1/services/org.freedesktop.impl.portal.desktop.simba_tela.service"
+install -m644 simba-tela.portal "$S/xdg-desktop-portal/portals/"
+install -m644 simba-portals.conf "$S/xdg-desktop-portal/"
+# tela de entrada: serviço do sistema, usuário próprio e regras do PAM
+install -d "$L/entrada" "$R/usr/lib/systemd/system" "$R/usr/lib/sysusers.d" "$R/usr/lib/tmpfiles.d" "$R/usr/lib/pam.d"
+install -m755 "$aqui"/entrada/tela "$aqui"/entrada/sessao "$aqui"/entrada/reserva "$L/entrada/"
+install -m644 "$aqui"/entrada/compositor.lua "$L/entrada/"
+install -m644 entrada/simba-entrada.service entrada/simba-entrada-reserva.service "$R/usr/lib/systemd/system/"
+install -m644 entrada/sysusers.conf "$R/usr/lib/sysusers.d/simba-entrada.conf"
+install -m644 entrada/tmpfiles.conf "$R/usr/lib/tmpfiles.d/simba-entrada-tela.conf"
+install -m644 entrada/pam-senha "$R/usr/lib/pam.d/simba-entrada"
+install -m644 entrada/pam-auto "$R/usr/lib/pam.d/simba-entrada-auto"
+install -m644 entrada/pam-tela "$R/usr/lib/pam.d/simba-entrada-tela"

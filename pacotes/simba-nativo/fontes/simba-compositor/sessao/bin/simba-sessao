@@ -1,0 +1,9 @@
+#!/bin/sh
+# simba:summary=Desktop session: log out (sair) or show its state (ver)
+# simba:args=[sair|ver]
+# simba:examples=simba sessao sair
+case ${1:-ver} in
+  sair) exec systemctl --user start --job-mode=replace-irreversibly simba-sessao-fim.target ;;
+  ver) systemctl --user is-active simba-compositor.service ;;
+  *) echo "Uso: simba-sessao sair|ver" >&2; exit 2 ;;
+esac

@@ -1,0 +1,13 @@
+[Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema) não precisa disso
+ConditionUser=!@system
+Description=Atualização diária das skills dos agentes de IA
+
+[Timer]
+OnBootSec=10min
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

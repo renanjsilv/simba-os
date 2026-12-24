@@ -1,0 +1,308 @@
+#!/bin/bash
+# simba-central — ajudante da Central de controle (barra › ícones de rede/som/bateria).
+#   simba-central estado               JSON com o estado de todos os botões e controles
+#   simba-central wifi|bluetooth|naoperturbe|escuro|luznoturna|economia   liga/desliga
+#   simba-central volume <0-100> | brilho <1-100> | mudo
+#   simba-central chamada              JSON da chamada no navegador (navegador gravando o microfone)
+#   simba-central chamada-mudo         liga/desliga o mudo do microfone só dessa chamada
+#   simba-central chamada-abrir        traz a janela da chamada para a frente
+set -uo pipefail
+
+# Lido a cada 6 s pela barra (1,5 s com a Central aberta): nada de Python aqui. Cada consulta
+# vai direto ao D-Bus/arquivo; as ferramentas de linha de comando ficam só como reserva.
+wifi_on()  {
+  local r; r=$(busctl --system get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+    org.freedesktop.NetworkManager WirelessEnabled 2>/dev/null) || r="b $([[ $(nmcli -t -f WIFI g 2>/dev/null) == enabled ]] && echo true)"
+  [[ $r == "b true" ]]
+}
+bt_on()    { bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; }
+# O shell grava o "não perturbe" em ~/.local/state/simba/notifications.json a cada mudança
+# (caminho fixo no Service.qml; sem o arquivo = nunca foi ligado). Ler o arquivo evita abrir
+# um pedido à barra a cada leitura.
+dnd_on()   {
+  local f="$HOME/.local/state/simba/notifications.json"
+  [[ -f $f ]] && [[ $(jq -r '.dnd // false' "$f" 2>/dev/null) == true ]]
+}
+tema()     { cat "$HOME/.local/state/simba/current/theme.name" 2>/dev/null; }
+luz_on()   { local t; t=$(simbactl luz temperature 2>/dev/null) || return 1; t=$(grep -oE '^[0-9]+' <<<"$t" | head -1); [[ -n $t ]] && ((t < 6000)); }
+# powerprofilesctl é Python+GObject (~0,6 s e, às vezes, aborta ao sair); a propriedade do
+# D-Bus responde em milissegundos.
+perfil()   {
+  local r
+  r=$(busctl --system get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+    net.hadess.PowerProfiles ActiveProfile 2>/dev/null) && [[ $r =~ ^s\ \"(.*)\"$ ]] &&
+    { echo "${BASH_REMATCH[1]}"; return; }
+  powerprofilesctl get 2>/dev/null
+}
+# Claro/escuro pela luminância da cor de fundo do tema.
+tema_claro() {
+  awk 'match($0, /^[[:space:]]*background[[:space:]]*=[[:space:]]*["\047]?#[0-9a-fA-F]{6}/) {
+      h = tolower(substr($0, RSTART + RLENGTH - 6, 6)); x = "0123456789abcdef"
+      r = ((index(x, substr(h,1,1)) - 1) * 16 + index(x, substr(h,2,1)) - 1) / 255
+      g = ((index(x, substr(h,3,1)) - 1) * 16 + index(x, substr(h,4,1)) - 1) / 255
+      b = ((index(x, substr(h,5,1)) - 1) * 16 + index(x, substr(h,6,1)) - 1) / 255
+      print (.2126*r + .7152*g + .0722*b > .5) ? "true" : "false"; achou = 1; exit }
+    END { if (!achou) print "false" }' "$HOME/.local/state/simba/current/theme/colors.toml" 2>/dev/null || echo false
+}
+b() { "$@" && echo true || echo false; }
+
+_saidas_audio_py() {
+  python3 -c '
+import subprocess, re, json
+def get_sinks():
+    try:
+        def_sink = subprocess.check_output(["pactl", "get-default-sink"], text=True).strip()
+    except Exception:
+        def_sink = ""
+    try:
+        raw = subprocess.check_output(["pactl", "list", "sinks"], text=True)
+    except Exception:
+        return []
+    sinks = []
+    blocks = raw.split("Sink #")
+    for b in blocks[1:]:
+        name_m = re.search(r"^\s*Name:\s*(.+)$", b, re.M)
+        desc_m = re.search(r"^\s*Description:\s*(.+)$", b, re.M)
+        obj_m = re.search(r"^\s*object\.id\s*=\s*\"?(\d+)\"?", b, re.M)
+        bus_m = re.search(r"^\s*device\.bus\s*=\s*\"?([^\s\"]+)\"?", b, re.M)
+        form_m = re.search(r"^\s*device\.form_factor\s*=\s*\"?([^\s\"]+)\"?", b, re.M)
+        if not name_m:
+            continue
+        name = name_m.group(1).strip()
+        desc = desc_m.group(1).strip() if desc_m else name
+        oid = int(obj_m.group(1)) if obj_m else 0
+        bus = bus_m.group(1).lower() if bus_m else ""
+        form = form_m.group(1).lower() if form_m else ""
+        text_all = (name + " " + desc + " " + bus + " " + form).lower()
+        if "bluetooth" in bus or "bluez" in text_all:
+            tipo = "bluetooth"
+        elif "headphone" in text_all or "headset" in text_all or "fone" in text_all:
+            tipo = "headphones"
+        elif "hdmi" in text_all or "displayport" in text_all:
+            tipo = "hdmi"
+        else:
+            tipo = "speaker"
+        sinks.append({
+            "id": oid,
+            "nome": name,
+            "descricao": desc,
+            "tipo": tipo,
+            "padrao": (name == def_sink)
+        })
+    return sinks
+print(json.dumps(get_sinks(), ensure_ascii=False))
+' 2>/dev/null || echo '[]'
+}
+
+_entradas_audio_py() {
+  python3 -c '
+import subprocess, re, json
+def get_sources():
+    try:
+        def_source = subprocess.check_output(["pactl", "get-default-source"], text=True).strip()
+    except Exception:
+        def_source = ""
+    try:
+        raw = subprocess.check_output(["pactl", "list", "sources"], text=True)
+    except Exception:
+        return []
+    sources = []
+    blocks = raw.split("Source #")
+    for b in blocks[1:]:
+        name_m = re.search(r"^\s*Name:\s*(.+)$", b, re.M)
+        desc_m = re.search(r"^\s*Description:\s*(.+)$", b, re.M)
+        obj_m = re.search(r"^\s*object\.id\s*=\s*\"?(\d+)\"?", b, re.M)
+        bus_m = re.search(r"^\s*device\.bus\s*=\s*\"?([^\s\"]+)\"?", b, re.M)
+        if not name_m:
+            continue
+        name = name_m.group(1).strip()
+        if name.endswith(".monitor") or ".monitor" in name:
+            continue
+        desc = desc_m.group(1).strip() if desc_m else name
+        oid = int(obj_m.group(1)) if obj_m else 0
+        bus = bus_m.group(1).lower() if bus_m else ""
+        text_all = (name + " " + desc + " " + bus).lower()
+        if "bluetooth" in bus or "bluez" in text_all:
+            tipo = "bluetooth"
+        elif "headset" in text_all or "headphone" in text_all or "fone" in text_all:
+            tipo = "headset"
+        else:
+            tipo = "mic"
+        sources.append({
+            "id": oid,
+            "nome": name,
+            "descricao": desc,
+            "tipo": tipo,
+            "padrao": (name == def_source)
+        })
+    return sources
+print(json.dumps(get_sources(), ensure_ascii=False))
+' 2>/dev/null || echo '[]'
+}
+
+# Saídas e entradas de áudio num jq só (pactl -f json); o Python antigo fica de reserva para
+# um pactl sem --format.
+AUDIO_JQ='
+  def props: (.properties // {});
+  def oid: (props["object.id"] // "0" | tonumber? // 0);
+  def bus: (props["device.bus"] // "" | ascii_downcase);
+  [ .lista[]
+    | select($tipo == "sink" or ((.name | contains(".monitor")) | not))
+    | .description = (.description // .name)
+    | ((.name + " " + .description + " " + bus
+        + (if $tipo == "sink" then " " + (props["device.form_factor"] // "" | ascii_downcase) else "" end))
+       | ascii_downcase) as $t
+    | { id: oid, nome: .name, descricao: .description,
+        tipo: (if (bus | contains("bluetooth")) or ($t | contains("bluez")) then "bluetooth"
+               elif $tipo == "sink" and ($t | test("headphone|headset|fone")) then "headphones"
+               elif $tipo == "sink" and ($t | test("hdmi|displayport")) then "hdmi"
+               elif $tipo == "sink" then "speaker"
+               elif $t | test("headset|headphone|fone") then "headset"
+               else "mic" end),
+        padrao: (.name == $padrao) } ]'
+audio_json() {  # sink|source
+  local lista padrao
+  lista=$(pactl -f json list "$1"s 2>/dev/null) && [[ $lista == \[* ]] || return 1
+  padrao=$(pactl get-default-"$1" 2>/dev/null)
+  jq -c --arg tipo "$1" --arg padrao "$padrao" "{lista: .} | $AUDIO_JQ" <<<"$lista"
+}
+saidas_audio()   { audio_json sink   2>/dev/null || _saidas_audio_py; }
+entradas_audio() { audio_json source 2>/dev/null || _entradas_audio_py; }
+
+estado() {
+  local ssid conectando vol mudo bri bmax bat carregando claro saidas entradas wifi_ativas
+  # Conexão "ativa" inclui a que ainda está sendo ativada: só conta como conectada quando o
+  # estado é "activated"; antes disso vai em "conectando" (o ícone da barra pisca).
+  wifi_ativas=$(LC_ALL=C nmcli -t -f NAME,TYPE,STATE connection show --active 2>/dev/null | awk -F: '$2=="802-11-wireless"')
+  ssid=$(awk -F: '$3=="activated"{print $1; exit}' <<<"$wifi_ativas")
+  conectando=$(awk -F: '$3=="activating"{print $1; exit}' <<<"$wifi_ativas")
+  read -r vol mudo < <(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{printf "%d %s\n", $2*100+0.5, ($3=="[MUTED]")?"true":"false"}')
+  bri=$(brightnessctl -m 2>/dev/null | head -1 | cut -d, -f4 | tr -d %)
+  bat=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -1)
+  carregando=$(grep -qx -e Charging -e Full /sys/class/power_supply/BAT*/status 2>/dev/null && echo true || echo false)
+  claro=$(tema_claro)
+  saidas=$(saidas_audio)
+  entradas=$(entradas_audio)
+  jq -cn --argjson wifi "$(b wifi_on)" --arg ssid "$ssid" --arg conectando "$conectando" --argjson bt "$(b bt_on)" \
+    --argjson dnd "$(b dnd_on)" --argjson claro "$claro" --argjson luz "$(b luz_on)" \
+    --arg perfil "$(perfil)" --argjson vol "${vol:-0}" --argjson mudo "${mudo:-false}" \
+    --argjson bri "${bri:-0}" --argjson bat "${bat:-null}" --argjson carregando "$carregando" \
+    --argjson saidas "$saidas" --argjson entradas "$entradas" \
+    '{wifi:$wifi, ssid:$ssid, conectando:$conectando, bluetooth:$bt, naoperturbe:$dnd, claro:$claro, luznoturna:$luz,
+      economia:($perfil=="power-saver"), perfil:$perfil, volume:$vol, mudo:$mudo, brilho:$bri,
+      bateria:$bat, carregando:$carregando, saidas_audio:$saidas, entradas_audio:$entradas}'
+}
+
+# Chamada de vídeo pelo navegador (Meet, Teams, Zoom, Discord…): um navegador com um fluxo de
+# captura de áudio no PipeWire. O nome da plataforma vem do título da janela do navegador.
+chamada() {
+  local janelas
+  janelas=$(simbactl clients -j 2>/dev/null || echo '[]')
+  pw-dump 2>/dev/null | JANELAS="$janelas" python3 -c '
+import json, os, re, sys
+NAVEGADORES = re.compile(r"^(brave|brave-browser|chrome|chromium|google-chrome.*|firefox.*|librewolf|zen|msedge|microsoft-edge.*|vivaldi.*|opera.*)$", re.I)
+PLATAFORMAS = [(r"\bMeet\b|meet\.google", "Google Meet"), (r"Teams", "Microsoft Teams"), (r"Zoom", "Zoom"),
+               (r"Discord", "Discord"), (r"Jitsi", "Jitsi Meet"), (r"WhatsApp", "WhatsApp"), (r"Slack", "Slack"),
+               (r"Webex", "Webex"), (r"Whereby", "Whereby"), (r"Skype", "Skype"), (r"Telegram", "Telegram")]
+try:
+    objs = json.load(sys.stdin)
+except Exception:
+    objs = []
+clientes = {o["id"]: ((o.get("info") or {}).get("props") or {}) for o in objs if o.get("type") == "PipeWire:Interface:Client"}
+fluxos = []
+for o in objs:
+    p = (o.get("info") or {}).get("props") or {}
+    if o.get("type") != "PipeWire:Interface:Node" or p.get("media.class") != "Stream/Input/Audio":
+        continue
+    cli = clientes.get(p.get("client.id"), {})   # clientes do pipewire-pulse: o binário fica no cliente
+    binario = os.path.basename(str(p.get("application.process.binary") or cli.get("application.process.binary") or ""))
+    if not NAVEGADORES.match(binario):
+        continue
+    props = ((o.get("info") or {}).get("params") or {}).get("Props") or [{}]
+    fluxos.append({"id": o["id"], "binario": binario, "mudo": bool(props[0].get("mute", False))})
+# microfone desligado na própria chamada (Meet etc.): o navegador para de gravar, mas o cliente
+# de entrada dele ("Brave input") continua conectado. Vale como chamada se houver janela de chamada.
+entrada = any(NAVEGADORES.match(os.path.basename(str(c.get("application.process.binary") or "")))
+              and re.search(r"input", str(c.get("application.name") or ""), re.I) for c in clientes.values())
+saida = {"ativa": False}
+if fluxos or entrada:
+    saida.update(ids=[f["id"] for f in fluxos], controle=bool(fluxos),
+                 mudo=all(f["mudo"] for f in fluxos) if fluxos else True, plataforma="", titulo="", janela="")
+    try:
+        janelas = json.loads(os.environ.get("JANELAS") or "[]")
+    except Exception:
+        janelas = []
+    nav = [j for j in janelas if re.search(r"brave|chrom|firefox|librewolf|zen|edge|vivaldi|opera", (j.get("class") or ""), re.I)]
+    escolha = None
+    for j in nav:
+        for padrao, nome in PLATAFORMAS:
+            # sites de chat ficam abertos o dia todo: só contam gravando o microfone de fato
+            if nome in ("Discord", "WhatsApp", "Slack", "Telegram") and not fluxos:
+                continue
+            if re.search(padrao, j.get("title") or ""):
+                escolha = (j, nome); break
+        if escolha: break
+    if escolha:
+        saida.update(ativa=True, plataforma=escolha[1], titulo=escolha[0].get("title", ""), janela=escolha[0].get("address", ""))
+    elif fluxos:   # gravando o microfone, mas o título não diz de onde
+        saida.update(ativa=True, titulo=nav[0].get("title", "") if nav else "", janela=nav[0].get("address", "") if nav else "")
+    if not saida["ativa"]:
+        saida = {"ativa": False}
+print(json.dumps(saida, ensure_ascii=False))
+'
+}
+
+# estado: versão nativa (simba-residente, Rust) — mesmo JSON, ~8× mais rápida; o bash acima
+# fica de reserva (sem o binário, ou SIMBA_CENTRAL_BASH=1 para comparar).
+NATIVO=/usr/lib/simba-residente/simba-residente
+case "${1:-}" in
+  estado) [[ -x $NATIVO && -z ${SIMBA_CENTRAL_BASH:-} ]] && exec "$NATIVO" central-estado; estado ;;
+  saidas-audio) saidas_audio ;;
+  saida-audio)
+    id=${2:-}
+    nome=${3:-}
+    if [[ -n $id && -n $nome ]]; then
+      simba-audio-output-set-default "$id" "$nome" >/dev/null 2>&1 || wpctl set-default "$id" 2>/dev/null || pactl set-default-sink "$nome" 2>/dev/null || true
+    elif [[ -n $id ]]; then
+      wpctl set-default "$id" 2>/dev/null || true
+    elif [[ -n $nome ]]; then
+      pactl set-default-sink "$nome" 2>/dev/null || true
+    fi ;;
+  entradas-audio) entradas_audio ;;
+  entrada-audio)
+    id=${2:-}
+    nome=${3:-}
+    if [[ -n $id && -n $nome ]]; then
+      wpctl set-default "$id" 2>/dev/null || pactl set-default-source "$nome" 2>/dev/null || true
+    elif [[ -n $id ]]; then
+      wpctl set-default "$id" 2>/dev/null || true
+    elif [[ -n $nome ]]; then
+      pactl set-default-source "$nome" 2>/dev/null || true
+    fi ;;
+  chamada) chamada ;;
+  chamada-mudo)
+    c=$(chamada); [[ $(jq -r .ativa <<<"$c") == true ]] || exit 0
+    alvo=$([[ $(jq -r .mudo <<<"$c") == true ]] && echo 0 || echo 1)
+    for id in $(jq -r '.ids[]' <<<"$c"); do wpctl set-mute "$id" "$alvo"; done ;;
+  chamada-abrir)
+    j=$(chamada | jq -r '.janela // empty'); [[ -n $j ]] && simbactl dispatch "simba.dsp.focus({ window = \"address:$j\" })" >/dev/null ;;
+  wifi) if wifi_on; then nmcli radio wifi off; else nmcli radio wifi on; fi ;;
+  bluetooth) if bt_on; then bluetoothctl power off >/dev/null; else rfkill unblock bluetooth 2>/dev/null; bluetoothctl power on >/dev/null; fi ;;
+  naoperturbe) simba-shell notifications toggleDnd >/dev/null ;;
+  escuro)
+    # alterna entre o tema escuro e o claro do Simba (black ⇄ white),
+    # lembrando o último escuro/claro usado se for outro
+    st="$HOME/.local/state/simba"; mkdir -p "$st"; t=$(tema)
+    if [[ $(tema_claro) == true ]]; then   # antes: estado completo (Wi-Fi, BT, áudio…) só para isto
+      echo "$t" > "$st/tema-claro"; alvo=$(cat "$st/tema-escuro" 2>/dev/null || echo black)
+    else
+      echo "$t" > "$st/tema-escuro"; alvo=$(cat "$st/tema-claro" 2>/dev/null || echo white)
+    fi
+    setsid -f simba-theme-set "$alvo" >/dev/null 2>&1 ;;
+  luznoturna) simba-toggle-nightlight >/dev/null 2>&1 ;;
+  economia) if [[ $(perfil) == power-saver ]]; then powerprofilesctl set balanced; else powerprofilesctl set power-saver; fi ;;
+  volume) wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; wpctl set-volume @DEFAULT_AUDIO_SINK@ "$(( ${2:-50} ))%" ;;
+  mudo) wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+  brilho) brightnessctl -q set "$(( ${2:-50} < 1 ? 1 : ${2:-50} ))%" ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

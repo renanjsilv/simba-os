@@ -1,0 +1,6 @@
+[Unit]
+Description=Entrada de reserva do Simba OS
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/simba/entrada/reserva

@@ -1,0 +1,116 @@
+#!/bin/bash
+# lancar-iso — gera a ISO nova do Simba OS e publica no SourceForge, de ponta a ponta. As senhas
+# são pedidas TODAS no começo (administrador e chave GPG); o resto roda sozinho (mais de uma hora)
+# e avisa com uma notificação no fim ou se der erro.
+#
+#   1. assina os pacotes novos de dist/ e publica no canal de teste ([simba-os-testing])
+#   2. monta a ISO com o canal de teste (sudo iso/construir, SIMBA_ISO_CANAL=teste)
+#   3. conferência: .sha256, teste rápido (testar-iso-boot) e teste COMPLETO (testar-iso-completo:
+#      instala, reinicia e checa a sessão — se falhar, não envia). Antes: teste rápido (a ISO inicia
+#      e o instalador sobe); se falhar, não envia
+#   4. envia para o SourceForge, pasta <versão>/ (ferramentas/enviar-iso, chave SSH ~/.ssh/sourceforge)
+#
+# Se a máquina desligar no meio: rode de novo (as sobras da montagem são apagadas no começo).
+# Se cair só no envio: ferramentas/enviar-iso continua de onde parou.
+# SIMBA_SEM_ENVIO=1: para depois do teste, sem enviar.
+# Depois (teste completo já passou): ferramentas/promover leva os pacotes do teste ao estável.
+set -Eeuo pipefail
+R="$(cd "$(dirname "$0")/.." && pwd)"
+source "$R/ferramentas/config.sh"
+VERSAO=$(cat "$R/iso/VERSAO")
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/simba-lancar-iso.log"
+exec > >(tee "$LOG") 2>&1
+echo "── Simba OS $VERSAO — log em $LOG"
+
+avisar() { notify-send -a "Simba OS" -i "$1" "$2" "$3" 2>/dev/null || true; }
+trap 'avisar dialog-error-symbolic "ISO $VERSAO: erro" "Parou na linha $LINENO. Log: $LOG"' ERR
+
+# quando SUDO_ASKPASS está definido, a senha de administrador vem pela janela do Simba
+if [ -n "${SUDO_ASKPASS:-}" ]; then sudo() { command sudo -A "$@"; }; fi
+
+echo "── senhas (só agora no começo)"
+sudo -v                                        # administrador (fica valendo durante o build)
+( while sleep 50; do sudo -n true 2>/dev/null || exit; done ) &   # mantém o sudo vivo
+MANTER=$!
+trap 'kill $MANTER 2>/dev/null || true' EXIT
+
+if [ -z "${SIMBA_SEM_ENVIO:-}" ]; then
+  echo "── conferindo o acesso ao SourceForge (chave SSH)"
+  ENVIAR_SEM_SENHA=1 "$R/ferramentas/enviar-iso" --conferir
+fi
+
+# sobras de uma montagem interrompida (ex.: a máquina desligou): só pastas sem nada montado
+for w in /mnt/dados/gerar-iso/.work-* /var/tmp/gerar-iso/.work-*; do
+  [ -d "$w" ] || continue
+  if findmnt -rno TARGET | grep -q "^$w"; then echo "   ainda montado, deixo: $w"; continue; fi
+  echo "   apagando sobra: $w"; sudo rm -rf "$w"
+done
+
+# Padrão: canal de TESTE. Os usuários só recebem depois do teste completo, com
+# ferramentas/promover. SIMBA_CANAL=estavel publica direto (emergência: correção de segurança).
+CANAL=${SIMBA_CANAL:-teste}
+echo "── 1/4 assinando pacotes novos e publicando no canal $CANAL"
+cd "$R/dist"
+for p in "${PACOTES[@]}" "${PUBLICAR_AUR[@]}"; do
+  f=$(ls "$p"-[0-9]*.pkg.tar.zst 2>/dev/null | grep -v -- '-debug-' | sort -V | tail -1)
+  [[ -n $f ]] || continue
+  [[ -s $f.sig && $f.sig -nt $f ]] || { echo "   assinando $f"; gpg --batch --yes -u "$CHAVE" --detach-sign "$f"; }
+done
+cd "$R"
+if [ "$CANAL" = estavel ]; then
+  PUBLICAR_SEM_CONSTRUIR=1 "$R/ferramentas/publicar" --direto
+  ISO_CANAL_FLAG=""
+else
+  PUBLICAR_SEM_CONSTRUIR=1 "$R/ferramentas/publicar"
+  ISO_CANAL_FLAG="SIMBA_ISO_CANAL=teste"
+fi
+
+# O GitHub leva um tempo para servir os arquivos que acabaram de ser publicados: sem esperar,
+# a montagem pegava 404 (simba-draco, brave-bin…) e falhava duas vezes seguidas.
+if [ "$CANAL" != estavel ]; then
+  echo "── conferindo se o canal de teste já serve todos os pacotes"
+  URL=https://github.com/renanjsilv/simba-os/releases/download/repo-testing
+  for t in $(seq 1 20); do
+    curl -sfL "$URL/simba-os-testing.db" -o /tmp/simba-lancar-iso-teste.db || { sleep 30; continue; }
+    faltam=$("$R/ferramentas/pacotes-do-db" /tmp/simba-lancar-iso-teste.db \
+      | xargs -P8 -I{} sh -c 'curl -sfLI -o /dev/null "$0/{}" || echo {}' "$URL")
+    [ -z "$faltam" ] && { echo "   todos os pacotes disponíveis"; break; }
+    echo "   ainda indisponíveis ($t/20): $(echo $faltam | head -c 200) — esperando 30 s"
+    sleep 30
+  done
+fi
+
+echo "── 2/4 montando a ISO (demora)"
+# uma 2ª tentativa: falhas de download (pacote corrompido no cache ou espelho no meio da
+# sincronização) somem sozinhas — o pacman apaga o arquivo ruim e baixa de novo
+if ! sudo $ISO_CANAL_FLAG "$R/iso/construir"; then
+  echo "── a montagem falhou; tentando mais uma vez em 1 min"; sleep 60
+  # caiu só no pendrive (o sistema já compactado)? continua dali
+  sudo $ISO_CANAL_FLAG SIMBA_ISO_CONTINUAR=1 "$R/iso/construir" || sudo $ISO_CANAL_FLAG "$R/iso/construir"
+fi
+
+echo "── 3/4 conferência"
+SAIDA=/mnt/dados/simba-iso; [ -d $SAIDA ] || SAIDA=/var/tmp/simba-iso
+ISO="$SAIDA/simba-os-$VERSAO-x86_64.iso"
+[ -f "$ISO" ] || { echo "ISO não encontrada: $ISO" >&2; exit 1; }
+(cd "$SAIDA" && sha256sum "$(basename "$ISO")" > "$(basename "$ISO").sha256")
+ls -lh "$ISO"
+cat "$ISO.sha256"
+"$R/ferramentas/testar-iso-boot" "$ISO"
+# teste completo (instala, reinicia, checa a sessão): obrigatório antes de enviar.
+# SIMBA_SEM_TESTE_COMPLETO=1 pula (só para emergência).
+if [ -z "${SIMBA_SEM_TESTE_COMPLETO:-}" ]; then
+  echo "── teste completo na VM (instalação + primeiro login, ~10 min)"
+  "$R/ferramentas/testar-iso-completo" "$ISO" || {
+    avisar dialog-error-symbolic "ISO $VERSAO: teste completo falhou" "Nada foi enviado. Veja ~/.cache/simba-testes/"
+    echo "✗ teste completo falhou: nada foi enviado" >&2; exit 1; }
+fi
+
+if [ -n "${SIMBA_SEM_ENVIO:-}" ]; then
+  avisar emblem-ok-symbolic "ISO $VERSAO pronta" "$ISO"
+  echo "✓ ISO pronta (sem envio). Próximo: ferramentas/enviar-iso"; exit 0
+fi
+echo "── 4/4 enviando para o SourceForge ($VERSAO/)"
+ENVIAR_SEM_SENHA=1 "$R/ferramentas/enviar-iso"
+avisar emblem-ok-symbolic "ISO $VERSAO publicada" "https://sourceforge.net/projects/simba-os/files/$VERSAO/"
+echo "✓ pronto (teste completo passou). Próximo: ferramentas/promover (pacotes do teste → estável)"

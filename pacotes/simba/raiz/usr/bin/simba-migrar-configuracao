@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# simba:summary=Bring the user configuration from older Simba versions to the current names
+# simba:hidden=true
+"""Traz a configuração feita nas versões do Simba que usavam programas de terceiros (Hyprland, Quickshell, uwsm)
+para os nomes de hoje. Roda sozinho na primeira entrada; sem nada antigo na pasta pessoal, não faz nada.
+É o único arquivo do Simba que precisa conhecer os nomes antigos. As pastas antigas não são tocadas, e o que
+é mudado no lugar fica guardado em ~/.local/share/simba-migracao/."""
+import os, re, shutil, sys, time
+CASA = os.path.expanduser("~")
+CFG = os.environ.get("XDG_CONFIG_HOME") or CASA + "/.config"
+EST = (os.environ.get("XDG_STATE_HOME") or CASA + "/.local/state") + "/simba"
+DADOS = os.environ.get("XDG_DATA_HOME") or CASA + "/.local/share"
+MARCA = EST + "/configuracao-migrada"
+GUARDA = f"{DADOS}/simba-migracao/{time.strftime('%Y%m%d-%H%M%S')}"
+REGRAS = [(re.compile(a), b) for a, b in [
+    (r"\bqs -c [a-z-]+ ipc call botoes layouts", "simba-barra layouts"), (r"\bqs -c [a-z-]+ ipc call configuracoes areaRoda", "simba-barra area-roda"),
+    (r"\b(?:qs|quickshell) -c draco-config[^\"'\n]*", "configuracoes draco"), (r"\b(?:qs|quickshell) -c [a-z-]+ ipc call", "simba-shell"),
+    (r"/etc/xdg/quickshell/configuracoes/bin|(?:~|\$HOME|" + re.escape(CASA) + r")/\.config/quickshell/configuracoes/bin", "/usr/share/simba-apps/configuracoes"),
+    (r"\buwsm-app\b|\buwsm app\b", "simba-app"), (r"\buwsm stop\b", "simba-sessao sair"), (r"uwsm check is-active", "systemctl --user is-active -q graphical-session.target"),
+    (r"simba-hyprland-", "simba-compositor-"), (r"(simba-(?:refresh|restart))-hyprsunset", r"\1-luz"), (r"(simba-refresh)-hyprland|(simba-restart)-hyprctl", lambda m: (m[1] or m[2]) + "-compositor"),
+    (r"\bhyprctl hyprsunset\b", "simbactl luz"), (r"hyprctl", "simbactl"), (r"HYPRLAND_INSTANCE_SIGNATURE", "SIMBA_INSTANCIA"),
+    (r"XDG_(CURRENT|SESSION)_DESKTOP([\"', =]+)Hyprland", r"XDG_\1_DESKTOP\2Simba"),
+    (r"hyprsunset\.conf", "luz.conf"), (r"\bhyprpicker\b", "simba-pipeta"), (r"xdg-desktop-portal-hyprland", "simba-portal"),
+    (r"(?<![\w.])hl(?=\.\w)|(?<=\")hl(?=\")", "simba"), (r"\bhl-virtual-", "simba-virtual-"),
+    (r"hyprland\.lua", "compositor.lua"), (r"theme\.hyprland\b", "theme.compositor"), (r"hyprland\.start", "compositor.start"), (r"hyprland", "compositor"), (r"Hyprland", "Simba"),
+    (r"(?<![A-Za-z])hypr(?![a-z])", "compositor"),
+]]
+# o que essas linhas abriam agora faz parte da área de trabalho
+FORA = re.compile(r"janelas-nativo carregar|\b(?:qs|quickshell) -c (?:configuracoes|draco|botoes-janela) (?:-n|--no-duplicate)|simba-launch-shell|simba-fundo-rapido|HYPRCURSOR|require\(\"hypr\.(?:janelas|foco|super)\"\)|wiki\.hypr")
+SEM = {"janelas.lua", "foco.lua", "super.lua", "xdph.conf", "hyprlock.conf", "hypridle.conf", "hyprpaper.conf"}
+
+def troca(s):
+    s = "".join(l for l in s.splitlines(True) if not FORA.search(l))
+    for a, b in REGRAS: s = a.sub(b, s)
+    return s
+def ler(p):
+    try:
+        with open(p, encoding="utf-8", newline="") as f: s = f.read()
+        return None if "\0" in s else s
+    except (OSError, UnicodeDecodeError): return None
+def gravar(p, s, modelo=None):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    t = p + ".novo"
+    with open(t, "w", encoding="utf-8", newline="") as f: f.write(s)
+    if modelo: shutil.copymode(modelo, t)
+    os.replace(t, p)
+def trazer(de, para, sem=()):
+    """Copia uma pasta ou arquivo com os nomes trocados; o que já existe no destino fica como está."""
+    if os.path.isdir(de):
+        for n in sorted(os.listdir(de)):
+            if n in sem or ".bak" in n or n.startswith(".git"): continue
+            trazer(f"{de}/{n}", f"{para}/{troca(n)}")
+        return
+    if os.path.lexists(para) or not os.path.isfile(de): return
+    s = ler(de)
+    if s is None: os.makedirs(os.path.dirname(para), exist_ok=True); shutil.copy2(de, para)
+    else: gravar(para, troca(s), de)
+def no_lugar(p):
+    s = None if os.path.islink(p) or ".bak" in p else ler(p)
+    if s is None or (n := troca(s)) == s: return
+    g = f"{GUARDA}/{os.path.relpath(p, CASA)}"
+    os.makedirs(os.path.dirname(g), exist_ok=True); shutil.copy2(p, g); gravar(p, n, p)
+def pasta(d, fins=("",)):
+    for r, _, fs in os.walk(d):
+        for f in fs:
+            if f.endswith(tuple(fins)): no_lugar(f"{r}/{f}")
+
+def main():
+    if os.path.exists(MARCA) and "--de-novo" not in sys.argv: return
+    trazer(CFG + "/hypr", CFG + "/compositor", SEM)
+    trazer(CFG + "/uwsm/env", CFG + "/simba/ambiente.d/10-ambiente"); trazer(CFG + "/uwsm/default", CFG + "/simba/ambiente.d/20-padrao"); trazer(CFG + "/uwsm/env.d", CFG + "/simba/ambiente.d")
+    trazer(EST + "/toggles/hypr", EST + "/toggles/compositor")
+    trazer(EST + "/current/theme/hyprland.lua", EST + "/current/theme/compositor.lua")
+    # estes o tema recria a cada troca; o apelido deixa o arquivo valer também para a versão anterior do Simba (se a pessoa
+    # voltar a um ponto de restauração, a pasta pessoal não volta junto)
+    for n in ("gum_env.lua",):
+        s = ler(f"{EST}/current/theme/{n}")
+        if s and "local simba =" not in s and (t := troca(s)) != s: gravar(f"{EST}/current/theme/{n}", "local simba = simba or hl\n" + t, f"{EST}/current/theme/{n}")
+    for t in os.listdir(CFG + "/simba/themes") if os.path.isdir(CFG + "/simba/themes") else ():
+        if not os.path.islink(f"{CFG}/simba/themes/{t}"): trazer(f"{CFG}/simba/themes/{t}/hyprland.lua", f"{CFG}/simba/themes/{t}/compositor.lua")
+    for a, b in (("hyprland-mimeapps.list", "simba-mimeapps.list"), ("hyprland-xdg-terminals.list", "simba-xdg-terminals.list")): trazer(f"{CFG}/{a}", f"{CFG}/{b}")
+    for d in ("extensions", "hooks", "themed"): pasta(f"{CFG}/simba/{d}")
+    for t in sorted(os.listdir(CFG + "/simba/themed")) if os.path.isdir(CFG + "/simba/themed") else (): 
+        if troca(t) != t: trazer(f"{CFG}/simba/themed/{t}", f"{CFG}/simba/themed/{troca(t)}")
+    pasta(DADOS + "/applications", (".desktop",)); pasta(CFG + "/autostart", (".desktop",)); pasta(CFG + "/systemd/user", (".service", ".conf"))
+    # perfil sem nada (conta criada sem o /etc/skel): começa com o padrão
+    if not os.path.exists(CFG + "/compositor/compositor.lua"):
+        for o in ("/etc/skel/.config/compositor", "/usr/share/simba/config/compositor"):
+            if os.path.isdir(o): shutil.copytree(o, CFG + "/compositor", dirs_exist_ok=True); break
+    os.makedirs(EST, exist_ok=True); open(MARCA, "w").close()
+
+if __name__ == "__main__":
+    try: main()
+    except OSError as e: print(f"simba-migrar-configuracao: {e}", file=sys.stderr); sys.exit(1)

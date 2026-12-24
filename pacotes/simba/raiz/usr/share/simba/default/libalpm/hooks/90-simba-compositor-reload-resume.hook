@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = simba
+Target = simba-apps
+
+[Action]
+Description = Reloading Simba after Simba settings update...
+When = PostTransaction
+Depends = simba
+Exec = /usr/bin/simba-compositor-reload-guard resume

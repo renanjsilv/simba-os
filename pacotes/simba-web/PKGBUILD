@@ -2,7 +2,7 @@
 # (github.com/SIMBA_GH_USER/simba-web, ferramentas/lancar); aqui entra o mesmo arquivo, conferido pela
 # soma. Depois de instalado ele se atualiza sozinho: basta subir a versão aqui de vez em quando.
 pkgname=simba-web
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc="Simba OS: navegador rápido com barra lateral e bloqueio de anúncios"
 arch=('x86_64')
@@ -12,7 +12,7 @@ depends=('cef' 'sqlite' 'wl-clipboard' 'xdg-utils')
 options=('!debug' '!strip')
 source=("simba-web-$pkgver.pkg.tar.zst::$url/releases/download/v$pkgver/simba-web-linux.pkg.tar.zst")
 noextract=("simba-web-$pkgver.pkg.tar.zst")
-sha256sums=('c37d138abb380666880821bdd50c074a2498bf79153f43a1435afaf4d77754e4')
+sha256sums=('5af0c18b5bf5566de7ec8cb3c302a6f6d6901e42f67a7a081c4f6176351d554f')
 
 package() {
   bsdtar -xpf "$srcdir/simba-web-$pkgver.pkg.tar.zst" -C "$pkgdir" usr

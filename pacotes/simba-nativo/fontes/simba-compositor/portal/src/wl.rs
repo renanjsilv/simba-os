@@ -1,7 +1,7 @@
 //! O lado do compositor: pede cópias da tela, de uma janela ou de um pedaço da tela.
 
 use crate::sessao::{Escolha, Res};
-use std::{fs::File, os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd}};
+use std::{fs::File, io::{Seek, SeekFrom}, os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd}};
 use wayland_client::{
     delegate_noop, event_created_child,
     globals::{registry_queue_init, GlobalListContents},
@@ -25,6 +25,9 @@ use wayland_protocols::{
 use wayland_protocols_wlr::screencopy::v1::client::{zwlr_screencopy_frame_v1::{self as wq, ZwlrScreencopyFrameV1 as QuadroPedaco}, zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 as Pedacos};
 
 const XR24: u32 = u32::from_le_bytes(*b"XR24");
+const AR24: u32 = u32::from_le_bytes(*b"AR24");
+/// I915_FORMAT_MOD_Y_TILED: a disposição que o conversor de vídeo das placas Intel lê.
+pub const LADRILHO: u64 = 0x0100_0000_0000_0002;
 
 #[derive(Clone, Copy)]
 pub enum Resposta { Pronto, Falhou }
@@ -127,7 +130,7 @@ impl Cena {
     pub fn fabrica(&self) -> Fabrica {
         let gbm = self.placa_id.filter(|_| self.placa_ok && self.dmabuf.is_some() && std::env::var_os("SIMBA_PORTAL_SEM_PLACA").is_none()).and_then(abrir_placa);
         // confere uma vez que a placa faz mesmo memória linear
-        let gbm = gbm.filter(|g| linear(g, (64, 64)).is_ok());
+        let gbm = gbm.filter(|g| na_placa(g, (64, 64), 0).is_ok());
         Fabrica { gbm, shm: self.shm.clone(), dmabuf: self.dmabuf.clone(), qh: self.qh.clone() }
     }
     fn anotar(&mut self) { if self.medida.0 > 0 { self.tam = self.medida } }
@@ -140,29 +143,35 @@ fn abrir_placa(id: u64) -> Option<gbm::Device<File>> {
     let f = File::options().read(true).write(true).open(std::path::Path::new("/dev/dri").join(d.file_name())).ok()?;
     gbm::Device::new(f).ok()
 }
-fn linear(g: &gbm::Device<File>, t: (u32, u32)) -> std::io::Result<gbm::BufferObject<()>> {
-    g.create_buffer_object(t.0, t.1, gbm::Format::Xrgb8888, gbm::BufferObjectFlags::RENDERING | gbm::BufferObjectFlags::LINEAR)
+/// Memória da placa numa disposição certa (0 = linear).
+fn na_placa(g: &gbm::Device<File>, t: (u32, u32), m: u64) -> std::io::Result<gbm::BufferObject<()>> {
+    if m == 0 { return g.create_buffer_object(t.0, t.1, gbm::Format::Xrgb8888, gbm::BufferObjectFlags::RENDERING | gbm::BufferObjectFlags::LINEAR) }
+    let b = g.create_buffer_object_with_modifiers2(t.0, t.1, gbm::Format::Argb8888, [gbm::Modifier::from(m)].into_iter(), gbm::BufferObjectFlags::RENDERING)?;
+    if u64::from(b.modifier()) == m && b.plane_count() == 1 { Ok(b) } else { Err(std::io::ErrorKind::Unsupported.into()) }
 }
 
 /// Cria as memórias que o app e o compositor dividem.
 pub struct Fabrica { gbm: Option<gbm::Device<File>>, shm: WlShm, dmabuf: Option<Dmabuf>, qh: QueueHandle<Cena> }
-pub struct Memoria { pub buffer: WlBuffer, pub linha: u32, fd: OwnedFd, _bo: Option<gbm::BufferObject<()>> }
+pub struct Memoria { pub buffer: WlBuffer, pub linha: u32, pub bytes: u32, fd: OwnedFd, _bo: Option<gbm::BufferObject<()>> }
 impl Memoria { pub fn fd(&self) -> RawFd { self.fd.as_raw_fd() } }
 impl Drop for Memoria { fn drop(&mut self) { self.buffer.destroy() } }
 impl Fabrica {
     pub fn tem_placa(&self) -> bool { self.gbm.is_some() }
-    pub fn linha(&self, t: (u32, u32), placa: bool) -> Res<u32> {
-        match &self.gbm { Some(g) if placa => Ok(linear(g, t)?.stride()), _ => Ok(t.0 * 4) }
+    pub fn linha(&self, t: (u32, u32), placa: Option<u64>) -> Res<u32> {
+        match (&self.gbm, placa) { (Some(g), Some(m)) => Ok(na_placa(g, t, m)?.stride()), _ => Ok(t.0 * 4) }
     }
-    pub fn criar(&self, t: (u32, u32), placa: bool) -> Res<Memoria> {
-        if let (true, Some(g), Some(d)) = (placa, &self.gbm, &self.dmabuf) {
-            let bo = linear(g, t)?;
+    pub fn tem_ladrilho(&self, t: (u32, u32)) -> bool { self.gbm.as_ref().is_some_and(|g| na_placa(g, t, LADRILHO).is_ok()) }
+    pub fn criar(&self, t: (u32, u32), placa: Option<u64>) -> Res<Memoria> {
+        if let (Some(m), Some(g), Some(d)) = (placa, &self.gbm, &self.dmabuf) {
+            let bo = na_placa(g, t, m)?;
             let (fd, linha) = (bo.fd()?, bo.stride());
+            // em ladrilhos a altura é arredondada para cima: vale o tamanho real
+            let bytes = File::from(fd.try_clone()?).seek(SeekFrom::End(0))? as u32;
             let p = d.create_params(&self.qh, ());
-            p.add(fd.as_fd(), 0, bo.offset(0), linha, 0, 0);
-            let buffer = p.create_immed(t.0 as i32, t.1 as i32, XR24, Flags::empty(), &self.qh, ());
+            p.add(fd.as_fd(), 0, bo.offset(0), linha, (m >> 32) as u32, m as u32);
+            let buffer = p.create_immed(t.0 as i32, t.1 as i32, if m == LADRILHO { AR24 } else { XR24 }, Flags::empty(), &self.qh, ());
             p.destroy();
-            return Ok(Memoria { buffer, linha, fd, _bo: Some(bo) });
+            return Ok(Memoria { buffer, linha, bytes, fd, _bo: Some(bo) });
         }
         let (linha, n) = (t.0 * 4, t.0 as i64 * 4 * t.1 as i64);
         // Seguro: descritor novo, só nosso
@@ -176,7 +185,7 @@ impl Fabrica {
         let pool = self.shm.create_pool(fd.as_fd(), n as i32, &self.qh, ());
         let buffer = pool.create_buffer(0, t.0 as i32, t.1 as i32, linha as i32, wl_shm::Format::Xrgb8888, &self.qh, ());
         pool.destroy();
-        Ok(Memoria { buffer, linha, fd, _bo: None })
+        Ok(Memoria { buffer, linha, bytes: n as u32, fd, _bo: None })
     }
 }
 
@@ -185,7 +194,7 @@ pub fn foto(e: Escolha) -> Res<(u32, u32, Vec<u8>)> {
     let (mut c, mut f) = Cena::abrir(e, false)?;
     let fab = Fabrica { gbm: None, ..c.fabrica() };
     let t = c.tam;
-    let m = fab.criar(t, false)?;
+    let m = fab.criar(t, None)?;
     c.capturar(&m);
     for _ in 0..200 {
         f.1.roundtrip(&mut c)?;

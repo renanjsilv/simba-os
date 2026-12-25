@@ -77,6 +77,8 @@ impl Compartilhar {
             };
             let t = match tela::abrir(e.clone(), cursor == 2, fim) { Ok(t) => t, Err(x) => { eprintln!("simba-portal: {x}"); return (ERRO, Dados::new()) } };
             let mut p: HashMap<&str, Value> = HashMap::from([("size", Value::from(t.tam)), ("source_type", Value::U32(e.tipo()))]);
+            // o Simba Remoto só tenta codificar direto da placa quando isto vem dito
+            if t.ladrilho { p.insert("simba_ladrilho", Value::from(true)); }
             if e.tipo() == 1 { p.insert("position", Value::from(t.lugar)); }
             let mut r = Dados::from([("streams".into(), dono(vec![(t.no, p)]))]);
             if lembrar > 0 && pode {

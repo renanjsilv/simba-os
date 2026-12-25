@@ -1,7 +1,7 @@
 //! Uma transmissão: o compositor desenha direto na memória que o PipeWire entrega ao app.
 //! Memória da placa de vídeo quando o app aceita (nada é copiado), memória comum quando não.
 
-use crate::{sessao::{Escolha, Res}, wl::{Cena, Memoria, Resposta}};
+use crate::{sessao::{Escolha, Res}, wl::{Cena, Memoria, Resposta, LADRILHO}};
 use pipewire as pw;
 use pw::{
     spa::{
@@ -18,7 +18,7 @@ use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::mpsc, time:
 
 /// O que o app escolheu receber.
 #[derive(Clone, Copy, PartialEq)]
-struct Trato { tam: (u32, u32), placa: bool, intervalo: Duration }
+struct Trato { tam: (u32, u32), /** disposição na memória da placa; `None` = memória comum */ placa: Option<u64>, intervalo: Duration }
 
 #[derive(Default)]
 struct Estado {
@@ -31,7 +31,7 @@ struct Estado {
     falhou: Option<String>,
 }
 
-pub struct Transmissao { pub no: u32, pub tam: (i32, i32), pub lugar: (i32, i32), parar: pw::channel::Sender<()> }
+pub struct Transmissao { pub no: u32, pub tam: (i32, i32), pub lugar: (i32, i32), /** oferece a disposição que a placa Intel converte direto */ pub ladrilho: bool, parar: pw::channel::Sender<()> }
 impl Transmissao { pub fn parar(&self) { let _ = self.parar.send(()); } }
 
 /// Abre a transmissão numa linha própria. `fim` roda quando ela acaba (janela fechada, app saiu, erro).
@@ -40,28 +40,28 @@ pub fn abrir(e: Escolha, cursor: bool, fim: impl FnOnce() + Send + 'static) -> R
     let (parar, parada) = pw::channel::channel::<()>();
     std::thread::Builder::new().name("transmissao".into()).spawn(move || {
         let t2 = tx.clone();
-        if let Err(e) = rodar(e, cursor, parada, move |no, tam, lugar| { let _ = tx.send(Ok((no, tam, lugar))); }) {
+        if let Err(e) = rodar(e, cursor, parada, move |no, tam, lugar, ladrilho| { let _ = tx.send(Ok((no, tam, lugar, ladrilho))); }) {
             eprintln!("simba-portal: transmissão: {e}");
             let _ = t2.send(Err(e.to_string()));
         }
         fim();
     })?;
-    let (no, tam, lugar) = rx.recv_timeout(Duration::from_secs(8)).map_err(|_| "a transmissão não começou")??;
-    Ok(Transmissao { no, tam, lugar, parar })
+    let (no, tam, lugar, ladrilho) = rx.recv_timeout(Duration::from_secs(8)).map_err(|_| "a transmissão não começou")??;
+    Ok(Transmissao { no, tam, lugar, ladrilho, parar })
 }
 
 fn prop(k: u32, value: Value) -> Property { Property { key: k, flags: PropertyFlags::empty(), value } }
 fn bytes(o: Object) -> Vec<u8> {
     spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(vec![]), &Value::Object(o)).expect("pod").0.into_inner()
 }
-fn formato(tam: (u32, u32), placa: bool) -> Vec<u8> {
+fn formato(tam: (u32, u32), placa: Option<u64>) -> Vec<u8> {
     let mut p = vec![
         prop(FormatProperties::MediaType.as_raw(), Value::Id(Id(MediaType::Video.as_raw()))),
         prop(FormatProperties::MediaSubtype.as_raw(), Value::Id(Id(MediaSubtype::Raw.as_raw()))),
-        prop(FormatProperties::VideoFormat.as_raw(), Value::Id(Id(VideoFormat::BGRx.as_raw()))),
+        prop(FormatProperties::VideoFormat.as_raw(), Value::Id(Id(if placa == Some(LADRILHO) { VideoFormat::BGRA } else { VideoFormat::BGRx }.as_raw()))),
     ];
-    // só a disposição linear: todo app que aceita memória da placa sabe ler, e não há o que negociar
-    if placa { p.push(Property { key: FormatProperties::VideoModifier.as_raw(), flags: PropertyFlags::MANDATORY, value: Value::Long(0) }) }
+    // uma disposição por oferta: quem pede escolhe a oferta, e não há o que negociar
+    if let Some(m) = placa { p.push(Property { key: FormatProperties::VideoModifier.as_raw(), flags: PropertyFlags::MANDATORY, value: Value::Long(m as i64) }) }
     let (zero, max) = (Fraction { num: 0, denom: 1 }, Fraction { num: 60, denom: 1 });
     p.extend([
         prop(FormatProperties::VideoSize.as_raw(), Value::Rectangle(Rectangle { width: tam.0, height: tam.1 })),
@@ -71,7 +71,7 @@ fn formato(tam: (u32, u32), placa: bool) -> Vec<u8> {
     bytes(Object { type_: SpaTypes::ObjectParamFormat.as_raw(), id: ParamType::EnumFormat.as_raw(), properties: p })
 }
 fn memorias(t: &Trato, linha: u32) -> [Vec<u8>; 2] {
-    let tipo = if t.placa { spa_sys::SPA_DATA_DmaBuf } else { spa_sys::SPA_DATA_MemFd };
+    let tipo = if t.placa.is_some() { spa_sys::SPA_DATA_DmaBuf } else { spa_sys::SPA_DATA_MemFd };
     let int = |k, v| prop(k, Value::Int(v));
     let b = Object { type_: SpaTypes::ObjectParamBuffers.as_raw(), id: ParamType::Buffers.as_raw(), properties: vec![
         prop(spa_sys::SPA_PARAM_BUFFERS_buffers, Value::Choice(ChoiceValue::Int(Choice(ChoiceFlags::empty(), ChoiceEnum::Range { default: 4, min: 2, max: 8 })))),
@@ -87,7 +87,7 @@ fn memorias(t: &Trato, linha: u32) -> [Vec<u8>; 2] {
     [bytes(b), bytes(m)]
 }
 
-fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: impl FnOnce(u32, (i32, i32), (i32, i32))) -> Res<()> {
+fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: impl FnOnce(u32, (i32, i32), (i32, i32), bool)) -> Res<()> {
     let (mut cena, mut fila) = Cena::abrir(e, cursor)?;
     let laco = pw::main_loop::MainLoopRc::new(None)?;
     let sair = Rc::new(Cell::new(false));
@@ -120,7 +120,7 @@ fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: im
             let Some(p) = p.filter(|_| id == ParamType::Format.as_raw()) else { return };
             let mut i = VideoInfoRaw::new();
             if i.parse(p).is_err() { return }
-            let placa = p.as_object().is_ok_and(|o| o.find_prop(Id(FormatProperties::VideoModifier.as_raw())).is_some());
+            let placa = p.as_object().is_ok_and(|o| o.find_prop(Id(FormatProperties::VideoModifier.as_raw())).is_some()).then(|| i.modifier());
             let q = i.max_framerate();
             let mut e = b.borrow_mut();
             e.trato = Some(Trato { tam: (i.size().width, i.size().height), placa, intervalo: if q.num > 0 { Duration::from_secs_f64(q.denom as f64 / q.num as f64) } else { Duration::ZERO } });
@@ -133,11 +133,11 @@ fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: im
                 // Seguro: o PipeWire entrega aqui um buffer vivo, com um bloco, à espera de memória
                 unsafe {
                     let x = &mut *(*(*b).buffer).datas;
-                    x.type_ = if t.placa { spa_sys::SPA_DATA_DmaBuf } else { spa_sys::SPA_DATA_MemFd };
+                    x.type_ = if t.placa.is_some() { spa_sys::SPA_DATA_DmaBuf } else { spa_sys::SPA_DATA_MemFd };
                     x.flags = spa_sys::SPA_DATA_FLAG_READWRITE;
                     x.fd = m.fd() as i64;
                     x.mapoffset = 0;
-                    x.maxsize = m.linha * t.tam.1;
+                    x.maxsize = m.bytes;
                     x.data = std::ptr::null_mut();
                     (*x.chunk).offset = 0;
                     (*x.chunk).stride = m.linha as i32;
@@ -152,8 +152,12 @@ fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: im
 
     let oferecer = |tam: (u32, u32), so_comum: bool| {
         let mut v = vec![];
-        if fabrica.tem_placa() && !so_comum { v.push(formato(tam, true)) }
-        v.push(formato(tam, false));
+        if fabrica.tem_placa() && !so_comum {
+            v.push(formato(tam, Some(0)));          // linear: todo app sabe ler
+            // a que o conversor de vídeo da Intel lê: o Simba Remoto codifica sem passar pela CPU
+            if fabrica.tem_ladrilho(tam) { v.push(formato(tam, Some(LADRILHO))) }
+        }
+        v.push(formato(tam, None));
         v
     };
     let mut tam = cena.tam;
@@ -175,7 +179,7 @@ fn rodar(e: Escolha, cursor: bool, parada: pw::channel::Receiver<()>, pronto: im
         if cena.acabou { break }
         espera = Duration::from_secs(5);
         if pronto.is_some() && fluxo.node_id() != u32::MAX && !matches!(fluxo.state(), StreamState::Connecting | StreamState::Unconnected) {
-            pronto.take().unwrap()(fluxo.node_id(), (tam.0 as i32, tam.1 as i32), cena.lugar);
+            pronto.take().unwrap()(fluxo.node_id(), (tam.0 as i32, tam.1 as i32), cena.lugar, fabrica.tem_placa() && fabrica.tem_ladrilho(tam));
         }
         // janela mudou de tamanho: propõe de novo
         if cena.tam != tam && cena.tam.0 > 0 {

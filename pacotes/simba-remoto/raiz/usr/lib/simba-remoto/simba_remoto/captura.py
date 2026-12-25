@@ -67,6 +67,25 @@ def reiniciar_portal():
     time.sleep(1.5)
 
 
+# Memória da placa na disposição que o vapostproc lê (o simba-portal a oferece nas placas Intel).
+NA_PLACA = "video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format=(string)AR24:0x0100000000000002"
+
+
+_direto_falhou = False
+
+
+def direto_da_placa():
+    """O vapostproc desta placa lê a imagem da tela sem ela passar pela CPU? (SIMBA_REMOTO_SEM_DIRETO=1 desliga)"""
+    if _direto_falhou or os.environ.get("SIMBA_REMOTO_SEM_DIRETO"):
+        return False
+    try:
+        entrada = Gst.ElementFactory.find("vapostproc").get_static_pad_templates()[0].get_caps()
+        return entrada.can_intersect(Gst.Caps.from_string(NA_PLACA))
+    except Exception as e:
+        log.debug("caminho direto da placa: %s", e)
+        return False
+
+
 class Ramal:
     """Um codificador da GPU só para uma pessoa. Antes todos dividiam um: a conexão mais fraca baixava a
     qualidade da outra, e cada perda de um mandava um quadro completo (e pesado) para os dois."""
@@ -161,6 +180,9 @@ class Captura:
         self._vinfo = None
         self.ultima_amostra = time.monotonic()
         self.falhou = False
+        self.direto = False
+        self.ladrilho = False               # o portal oferece a imagem como a placa Intel lê
+        self.chegou = threading.Event()     # já passou algum quadro pelo divisor
 
     # ---------- portal ----------
     def _chamar(self, metodo, params, assinatura):
@@ -232,12 +254,12 @@ class Captura:
         no, props = res["streams"][0]
         self.posicao = tuple(props.get("position", (0, 0)))
         self.tamanho = tuple(props.get("size", (0, 0)))
+        self.ladrilho = bool(props.get("simba_ladrilho"))
         r = self.con.call_with_unix_fd_list_sync(
             "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
             "org.freedesktop.portal.ScreenCast", "OpenPipeWireRemote",
             GLib.Variant("(oa{sv})", (self.sessao, {})), None, Gio.DBusCallFlags.NONE, 10000, None, None)
-        fd = r[1].get(r[0].unpack()[0])
-        return fd, no
+        return r[1].get(r[0].unpack()[0]), no
 
     # ---------- GStreamer ----------
     def _rodar(self):
@@ -255,11 +277,18 @@ class Captura:
             # Quem limita a 60 é o portal (max-framerate): o videorate descartava quadros bons por
             # variação de milissegundos e 60 viravam 40. O keepalive repete a tela parada 12 vezes por
             # segundo, para cobrir pacotes perdidos no último quadro.
-            fonte = (f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=80 always-copy=true ! "
-                     f"video/x-raw,max-framerate={FPS}/1 ! ")
-            self._montar(fonte, larg, alt)
-            log.info("capturando %sx%s (monitor %s em %s, %s)", larg, alt, self.tamanho, self.posicao,
-                     self.va or "codificação por software")
+            fonte = f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=80 "
+            direto = bool(self.va) and self.ladrilho and direto_da_placa()
+            if direto and not self._tentar_direto(fonte, larg, alt):
+                direto = False
+                # o portal encerra a transmissão que falhou: pede outra (a escolha está lembrada)
+                fd, no = self._iniciar_portal()
+                fonte = f"pipewiresrc fd={fd} path={no} do-timestamp=true keepalive-time=80 "
+            if not direto:
+                self._montar(fonte + f"always-copy=true ! video/x-raw,max-framerate={FPS}/1 ! ", larg, alt)
+            self.direto = direto
+            log.info("capturando %sx%s (monitor %s em %s, %s%s)", larg, alt, self.tamanho, self.posicao,
+                     self.va or "codificação por software", ", direto da placa" if direto else "")
         except Exception as e:
             self.erro = e
             self.pronto.set()
@@ -275,10 +304,37 @@ class Captura:
         except Exception:
             pass
 
-    def _montar(self, fonte, larg, alt):
+    def _tentar_direto(self, fonte, larg, alt):
+        """A imagem vai da tela ao codificador sem sair da placa: converter na CPU gastava metade de um núcleo.
+        Se nenhum quadro chegar em 3 s (placa ou driver sem suporte), volta para o caminho comum."""
+        try:
+            self._montar(fonte + f"! {NA_PLACA},"
+                         f"max-framerate={FPS}/1 ! ", larg, alt, direto=True)
+            if self.chegou.wait(3) and not self.falhou:
+                return True
+            log.warning("captura direto da placa não funcionou: usando a conversão comum")
+        except GLib.Error as e:
+            log.warning("captura direto da placa indisponível: %s", e.message)
+        global _direto_falhou
+        _direto_falhou = True
+        if self.pipeline:
+            self.pipeline.set_state(Gst.State.NULL)
+            self.pipeline = None
+        self.falhou = False
+        self.chegou.clear()
+        return False
+
+    def _montar(self, fonte, larg, alt, direto=False):
         bruto = (f"videoconvert n-threads=4 ! videoscale ! video/x-raw,format=I420,width={larg},height={alt} ! "
                  "appsink name=saida emit-signals=true max-buffers=1 drop=true sync=false")
-        if self.va:
+        if direto:
+            fila = "queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream"
+            desc = (fonte + f"{fila} ! vapostproc ! "
+                    f"video/x-raw(memory:VAMemory),format=NV12,width={larg},height={alt} ! "
+                    "tee name=divisor allow-not-linked=true "
+                    # quem não aceita H.264: é o único ramo que traz a imagem para a CPU
+                    f"divisor. ! {fila} ! valve name=valvula drop=true ! vapostproc ! video/x-raw,format=NV12 ! " + bruto + " async=false")
+        elif self.va:
             # Converte uma vez e o "divisor" entrega a cada ramal, já na memória da placa. O NV12 sai da
             # CPU: mandar o BGRx inteiro para a placa levava ~20 ms por quadro (teto de 47 por segundo).
             # O ramo bruto (I420 pela CPU, para clientes VP8) fica fechado na válvula até alguém precisar;
@@ -304,6 +360,7 @@ class Captura:
     def _aviso_gst(self, _bus, msg):
         if msg.type in (Gst.MessageType.ERROR, Gst.MessageType.EOS):
             self.falhou = True
+            self.chegou.set()               # quem espera o primeiro quadro não precisa esperar mais
             log.warning("captura parou: %s", msg.parse_error()[0].message
                         if msg.type == Gst.MessageType.ERROR else "fim do vídeo")
         return Gst.BusSyncReply.DROP
@@ -321,6 +378,7 @@ class Captura:
 
     def _passou(self, _pad, _info):
         self.ultima_amostra = time.monotonic()
+        self.chegou.set()
         return Gst.PadProbeReturn.OK
 
     # ---------- controle do codificador da GPU (qualquer thread) ----------

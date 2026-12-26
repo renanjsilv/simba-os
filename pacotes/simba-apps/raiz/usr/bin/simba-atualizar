@@ -55,7 +55,9 @@ aplicar() {
   titulo "2/4  $(simba-t "Apps da Loja")"
   flatpak update --system -y --noninteractive && flatpak uninstall --system -y --noninteractive --unused >/dev/null 2>&1
   titulo "3/4  $(simba-t "Escritório (WordCraft, GridCraft, DeckCraft, PdfCraft)")"
-  if /usr/bin/simba-craft-atualizar --verificar 2>/dev/null | grep -q '→'; then
+  local craft_pend
+  craft_pend=$(/usr/bin/simba-craft-atualizar --verificar 2>/dev/null || true)
+  if grep -q '→' <<<"$craft_pend"; then
     pkexec /usr/bin/simba-craft-atualizar
   else
     simba-t "Já está tudo em dia."; echo

@@ -98,7 +98,7 @@ executar() {
   fi
 
   etapa 5 "Escritório"
-  if [[ -x /usr/bin/simba-craft-atualizar ]] && /usr/bin/simba-craft-atualizar --verificar 2>/dev/null | grep -q '→'; then
+  if [[ -x /usr/bin/simba-craft-atualizar ]]; then
     /usr/bin/simba-craft-atualizar || falhou "Escritório"
   else
     echo "Escritório em dia."

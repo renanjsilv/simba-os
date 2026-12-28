@@ -268,6 +268,44 @@ impl Simba {
         por(v, [x], def);
     }
 
+    /// Menu de layouts do encaixe: cinco miniaturas no topo da tela, com a zona escolhida em destaque.
+    fn desenhar_paleta(&self, m: &Mon, escolha: Option<(usize, usize)>, v: &mut Vec<Elem>) {
+        const DONO: u64 = u64::MAX;
+        let t = &self.tema;
+        let tela = m.tela();
+        let p = paleta(tela);
+        let mut parte = 0u8;
+        let mut cor = |v: &mut Vec<Elem>, r: Ret, c: [f32; 4]| {
+            v.push(self.cursores.cor(DONO, parte, r, m, c).into());
+            parte = parte.wrapping_add(1);
+        };
+        for (l, zonas) in LAYOUTS.iter().enumerate() {
+            let o = opcao_da_paleta(tela, l);
+            let da_vez = escolha.is_some_and(|(el, _)| el == l);
+            for (i, z) in zonas.iter().enumerate() {
+                let r = zona_da_opcao(o, *z);
+                let (preenche, borda) = if escolha == Some((l, i)) {
+                    ([t.realce[0], t.realce[1], t.realce[2], 1.0], [t.realce[0], t.realce[1], t.realce[2], 0.95])
+                } else if da_vez {
+                    ([t.realce[0], t.realce[1], t.realce[2], 0.38], [t.realce[0], t.realce[1], t.realce[2], 0.55])
+                } else {
+                    ([t.frente[0], t.frente[1], t.frente[2], 0.13], [t.frente[0], t.frente[1], t.frente[2], 0.25])
+                };
+                cor(v, r, preenche);
+                cor(v, ret(r.loc.x - 1, r.loc.y - 1, r.size.w + 2, r.size.h + 2), borda);
+            }
+            if da_vez {
+                cor(v, ret(o.loc.x - 4, o.loc.y - 4, o.size.w + 8, o.size.h + 8), [t.realce[0], t.realce[1], t.realce[2], 0.10]);
+            }
+        }
+        // fundo por baixo das miniaturas, borda e sombra
+        let f = t.fundo;
+        cor(v, p, [f[0], f[1], f[2], 0.97]);
+        let fr = t.frente;
+        cor(v, ret(p.loc.x - 1, p.loc.y - 1, p.size.w + 2, p.size.h + 2), [fr[0], fr[1], fr[2], 0.18]);
+        cor(v, ret(p.loc.x - 2, p.loc.y, p.size.w + 4, p.size.h + 5), [0.0, 0.0, 0.0, 0.12]);
+    }
+
     /// O vidro da janela, se dá para ver através dela: a caixa na tela, já com a animação.
     fn vidro_da_janela(&self, m: &Mon, j: &Jan, de: usize, v: &[Elem]) -> Option<Pedido> {
         if j.sem_desfoque || j.cheia || v.len() == de { return None }
@@ -349,6 +387,9 @@ impl Simba {
         self.camadas(r, m, Layer::Overlay, v, vidros);
         let cheia = self.tela_cheia_em(m).filter(|i| self.jans[i].anim.is_none());
         if cheia.is_none() { self.camadas(r, m, Layer::Top, v, vidros) }
+        if let Some(a) = self.arrasto.filter(|a| a.paleta && matches!(a.tipo, TipoArrasto::Mover { .. })) {
+            if self.mon_ativo().is_some_and(|x| x.id == m.id) { self.desenhar_paleta(m, a.escolha, v) }
+        }
         let tela = m.tela();
         let na_area = |a: &str| m.area == a || m.especial.as_deref() == Some(a);
         let mut acima = 0;

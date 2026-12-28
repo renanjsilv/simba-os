@@ -79,6 +79,7 @@
   "A mesma imagem nas duas": "Same image on both",
   "A nova qualidade vale a partir do próximo arquivo": "The new quality applies from the next file",
   "A pasta pessoal não pode ir para a lixeira": "The home folder can't go to the Trash",
+  "Uma pasta não pode ir para dentro dela mesma": "A folder can't be moved into itself",
   "A pasta some deste computador e o login é apagado. Os arquivos continuam na nuvem.": "The folder disappears from this computer and the login is erased. The files stay in the cloud.",
   "A área de transferência está vazia": "The clipboard is empty",
   "ABNT2 = Portuguese (Brazil)": "ABNT2 = Portuguese (Brazil)",

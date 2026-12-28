@@ -109,7 +109,10 @@ done
 
 # ---------------------------------------------------------------- 2. sistema
 msg "Configuração do sistema (idioma, teclado, boot)"
-cp -a "$I/sistema/." "$RAIZ/"
+# sem o dono: os arquivos daqui são da pessoa que monta, e o cp passava isso até para "/" e "/etc",
+# deixando o usuário comum (uid 1000) dono deles no sistema instalado
+cp -a --no-preserve=ownership "$I/sistema/." "$RAIZ/"
+chown -R root:root "$RAIZ/etc/skel"
 sed -i -e 's/^#\(pt_BR.UTF-8 UTF-8\)/\1/' -e 's/^#\(en_US.UTF-8 UTF-8\)/\1/' "$RAIZ/etc/locale.gen"
 arch-chroot "$RAIZ" locale-gen >/dev/null
 ln -sf /usr/share/zoneinfo/America/Sao_Paulo "$RAIZ/etc/localtime"
@@ -181,6 +184,9 @@ fi
 
 # ---------------------------------------------------------------- 5. pacote do sistema
 msg "Compactando o sistema"
+# trava: fora da pasta pessoal, nada pode ser de um usuário comum
+soltos=$(find "$RAIZ" -xdev \( -path "$RAIZ/home" -o -path "$RAIZ/var/spool/mail" -o -path "$RAIZ/var/lib/simba/entrada" \) -prune -o -uid +999 ! -uid 65534 -printf '/%P\n')
+[ -z "$soltos" ] || die "arquivos do sistema com dono comum: $(head -5 <<<"$soltos" | tr '\n' ' ')"
 desmontar
 # zstd por padrão: várias vezes mais rápido que o xz (a ISO fica ~10–15% maior).
 # SIMBA_ISO_XZ=1: xz (menor, bem mais lento).

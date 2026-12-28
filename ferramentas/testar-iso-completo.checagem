@@ -70,6 +70,11 @@ rede_props=$(b sh -c 'simba-rede --help | grep -q "simba-rede ip"')
 remoto=$(b env PYTHONPATH=/usr/lib/simba-remoto/vendor:/usr/lib/simba-remoto python3 -c 'import av, aiortc, google_crc32c, simba_remoto.app')
 bibliotecas=$(b sh -c '[ -d /usr/lib/simba/libs ] && [ -z "$(ls -A /usr/lib/simba/libs)" ] && [ -s /usr/lib/simba/reserva/libinput.so.10 ]')
 
+sem_brave=$(b sh -c '! pacman -Qq brave-bin && ! command -v brave && [ ! -e /usr/share/applications/brave-browser.desktop ]')
+donos=$(b sh -c '[ "$(stat -c %u / /etc /usr /var | sort -u)" = 0 ] && [ -z "$(find /etc -xdev -uid +999 ! -uid 65534 2>/dev/null)" ] && [ ! -w /etc ]')
+# o navegador padrão abre mesmo uma janela (pelo caminho de um link clicado)
+navegador=$(b sh -c 'xdg-open https://example.com/ & for i in $(seq 30); do simbactl clients -j | jq -e "any(.[]; .class | test(\"^simba-web\"))" && exit 0; sleep 1; done; exit 1')
+
 PAYLOAD=$(jq -n --argjson camadas "${camadas:-[]}" --argjson boas "${boas:-false}" \
   --argjson parados "$(printf '%s\n' "${parados[@]}" | jq -R . | jq -s 'map(select(. != ""))')" \
   --argjson falhas "$(printf '%s\n%s\n' "$falha_sis" "$falha_usr" | jq -R . | jq -s 'map(select(. != ""))')" \
@@ -80,13 +85,14 @@ PAYLOAD=$(jq -n --argjson camadas "${camadas:-[]}" --argjson boas "${boas:-false
   --argjson fundo_sync "$fundo_sync" --argjson som_volume "$som_volume" --argjson fotos "$fotos" \
   --argjson central_wifi "$central_wifi" --argjson restauracao "$restauracao" --argjson rede_props "$rede_props" \
   --argjson remoto "$remoto" --argjson bibliotecas "$bibliotecas" \
+  --argjson sem_brave "$sem_brave" --argjson donos "$donos" --argjson navegador "$navegador" --arg versao_web "$(pacman -Q simba-web 2>/dev/null)" \
   '{camadas:$camadas, boas_vindas:$boas, servicos_parados:$parados, unidades_falha:$falhas,
     migracoes_pendentes:$pend, erros_shell:$erros, erros_shell_amostra:$amostra, tema_icones:$tema,
     tema_icones_existe:$tema_ok, cadeia_icones_ok:$cadeia, barra_simba:$barra, lixeira:$lixeira,
     limine_direto:$limine, conta_ok:$conta, opencode:$opencode, botoes_gtk:$botoes_gtk,
     fabrica:$fabrica, fundo_sync:$fundo_sync, som_volume:$som_volume, fotos:$fotos,
     central_wifi:$central_wifi, restauracao:$restauracao, rede_props:$rede_props,
-    remoto:$remoto, bibliotecas:$bibliotecas}')
+    remoto:$remoto, bibliotecas:$bibliotecas, sem_brave:$sem_brave, donos:$donos, navegador:$navegador, versao_web:$versao_web}')
 
 for h in "$GW" "10.0.2.2" "192.168.122.1"; do
   [ -n "$h" ] && curl -s -m 2 -X POST --data-binary "$PAYLOAD" "http://$h:8766/r" >/dev/null 2>&1 || true

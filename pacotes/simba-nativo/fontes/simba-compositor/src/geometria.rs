@@ -29,6 +29,88 @@ pub enum Modo {
     Zona(Zona),
 }
 
+/// Os cinco layouts de encaixe (Super+Z e o menu que aparece ao arrastar a janela para o topo).
+pub const LAYOUTS: [&[Zona]; 5] = [
+    &[Zona { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }, Zona { x: 0.5, y: 0.0, w: 0.5, h: 1.0 }],
+    &[Zona { x: 0.0, y: 0.0, w: 0.6667, h: 1.0 }, Zona { x: 0.6667, y: 0.0, w: 0.3333, h: 1.0 }],
+    &[
+        Zona { x: 0.0, y: 0.0, w: 0.3333, h: 1.0 },
+        Zona { x: 0.3333, y: 0.0, w: 0.3334, h: 1.0 },
+        Zona { x: 0.6667, y: 0.0, w: 0.3333, h: 1.0 },
+    ],
+    &[
+        Zona { x: 0.0, y: 0.0, w: 0.5, h: 1.0 },
+        Zona { x: 0.5, y: 0.0, w: 0.5, h: 0.5 },
+        Zona { x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
+    ],
+    &[
+        Zona { x: 0.0, y: 0.0, w: 0.5, h: 0.5 },
+        Zona { x: 0.5, y: 0.0, w: 0.5, h: 0.5 },
+        Zona { x: 0.0, y: 0.5, w: 0.5, h: 0.5 },
+        Zona { x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
+    ],
+];
+
+/// Medidas do menu de layouts que aparece ao arrastar a janela até o topo (estilo Snap Layouts).
+pub const PALETA_TOPO: i32 = 30;
+pub const PALETA_PAD: i32 = 10;
+pub const PALETA_OPCAO: (i32, i32) = (64, 42);
+pub const PALETA_VAO: i32 = 8;
+pub const PALETA_W: i32 = 5 * PALETA_OPCAO.0 + 4 * PALETA_VAO + 2 * PALETA_PAD;
+pub const PALETA_H: i32 = PALETA_OPCAO.1 + 2 * PALETA_PAD;
+
+/// Retângulo do menu no topo da tela.
+pub fn paleta(tela: Ret) -> Ret {
+    ret(tela.loc.x + (tela.size.w - PALETA_W) / 2, tela.loc.y + PALETA_TOPO, PALETA_W, PALETA_H)
+}
+
+/// Retângulo da miniatura do layout `l` dentro do menu.
+pub fn opcao_da_paleta(tela: Ret, l: usize) -> Ret {
+    let p = paleta(tela);
+    ret(p.loc.x + PALETA_PAD + l as i32 * (PALETA_OPCAO.0 + PALETA_VAO), p.loc.y + PALETA_PAD, PALETA_OPCAO.0, PALETA_OPCAO.1)
+}
+
+/// Retângulo desenhado da zona `z` dentro da miniatura `o` (com folga para separar as zonas).
+pub fn zona_da_opcao(o: Ret, z: Zona) -> Ret {
+    let x = o.loc.x + (z.x * o.size.w as f64).round() as i32 + 2;
+    let y = o.loc.y + (z.y * o.size.h as f64).round() as i32 + 2;
+    let x2 = o.loc.x + ((z.x + z.w) * o.size.w as f64).round() as i32 - 2;
+    let y2 = o.loc.y + ((z.y + z.h) * o.size.h as f64).round() as i32 - 2;
+    ret(x, y, x2 - x, y2 - y)
+}
+
+/// O ponteiro chegou ao topo da tela: abre o menu de layouts.
+pub fn no_topo_da_tela(tela: Ret, cursor: (f64, f64)) -> bool {
+    let (x, y) = cursor;
+    y >= tela.loc.y as f64 && y <= tela.loc.y as f64 + 6.0 && x >= tela.loc.x as f64 && x <= (tela.loc.x + tela.size.w) as f64
+}
+
+/// Se o menu deve ficar aberto: abre no topo e continua aberto enquanto o ponteiro está no
+/// caminho até ele ou dentro dele (para dar tempo de descer do topo até uma miniatura).
+pub fn paleta_aberta(tela: Ret, cursor: (f64, f64), ja_aberta: bool) -> bool {
+    if no_topo_da_tela(tela, cursor) { return true }
+    if !ja_aberta { return false }
+    let p = paleta(tela);
+    let (x, y) = cursor;
+    x >= p.loc.x as f64 - 24.0 && x <= (p.loc.x + p.size.w) as f64 + 24.0 && y >= tela.loc.y as f64 && y <= (p.loc.y + p.size.h) as f64
+}
+
+/// Layout e zona sob o ponteiro, se ele estiver sobre uma miniatura do menu.
+pub fn escolha_na_paleta(tela: Ret, cursor: (f64, f64)) -> Option<(usize, usize)> {
+    let p = paleta(tela);
+    let (x, y) = cursor;
+    if x < p.loc.x as f64 || y < p.loc.y as f64 || x >= (p.loc.x + p.size.w) as f64 || y >= (p.loc.y + p.size.h) as f64 { return None }
+    for l in 0..LAYOUTS.len() {
+        let o = opcao_da_paleta(tela, l);
+        if x < o.loc.x as f64 || y < o.loc.y as f64 || x >= (o.loc.x + o.size.w) as f64 || y >= (o.loc.y + o.size.h) as f64 { continue }
+        let fx = ((x - o.loc.x as f64) / o.size.w as f64).clamp(0.0, 1.0);
+        let fy = ((y - o.loc.y as f64) / o.size.h as f64).clamp(0.0, 1.0);
+        let z = LAYOUTS[l].iter().position(|z| fx >= z.x && fx <= z.x + z.w && fy >= z.y && fy <= z.y + z.h).unwrap_or(0);
+        return Some((l, z));
+    }
+    None
+}
+
 /// "x y l a;x y l a;..." → zonas; pedaços inválidos são ignorados.
 pub fn zonas_de(texto: &str) -> Vec<Zona> {
     texto
@@ -243,5 +325,32 @@ mod testes {
     #[test]
     fn zonas_invalidas_sao_ignoradas() {
         assert_eq!(zonas_de("0 0 1 1;lixo;0 0 0 1").len(), 1);
+    }
+    #[test]
+    fn layouts_cobrem_a_area_inteira() {
+        for l in LAYOUTS {
+            let area: f64 = l.iter().map(|z| z.w * z.h).sum();
+            assert!((area - 1.0).abs() < 0.01, "{area}");
+            for (i, a) in l.iter().enumerate() {
+                for b in &l[i + 1..] {
+                    let sobrepoe = a.x < b.x + b.w - 0.001 && b.x < a.x + a.w - 0.001 && a.y < b.y + b.h - 0.001 && b.y < a.y + a.h - 0.001;
+                    assert!(!sobrepoe);
+                }
+            }
+        }
+    }
+    #[test]
+    fn paleta_de_layouts_aparece_no_topo() {
+        let t = ret(0, 0, 1366, 768);
+        assert!(!paleta_aberta(t, (683.0, 40.0), false));
+        assert!(paleta_aberta(t, (683.0, 0.0), false));
+        assert!(paleta_aberta(t, (683.0, 40.0), true));
+        assert!(!paleta_aberta(t, (100.0, 40.0), true));
+        assert_eq!(escolha_na_paleta(t, (520.0, 60.0)), Some((0, 0)));
+        let o = opcao_da_paleta(t, 2);
+        assert_eq!(escolha_na_paleta(t, ((o.loc.x + o.size.w / 2) as f64, (o.loc.y + o.size.h / 2) as f64)), Some((2, 1)));
+        let q = opcao_da_paleta(t, 4);
+        assert_eq!(escolha_na_paleta(t, ((q.loc.x + q.size.w - 8) as f64, (q.loc.y + q.size.h - 4) as f64)), Some((4, 3)));
+        assert_eq!(escolha_na_paleta(t, (683.0, 300.0)), None);
     }
 }

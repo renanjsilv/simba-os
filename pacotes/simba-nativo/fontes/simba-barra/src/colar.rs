@@ -7,7 +7,7 @@ use serde_json::Value;
 pub struct Colar { pub emojis: bool, pub texto: String, pub sel: usize, pub rolo: f32, pub limpar: bool, hist: Vec<Value>, vistos: Vec<Linha>, ver: bool }
 /// Um item na tela; `i` é a posição no arquivo (ou na lista de emojis).
 struct Linha { i: usize, titulo: String, foto: String, glifo: char }
-const LINHA: f32 = 52.0;
+const LINHA: f32 = 44.0;
 const CASA: f32 = 44.0;
 const COLUNAS: usize = 8;
 
@@ -102,27 +102,42 @@ fn gravar_privado(p: &std::path::Path, b: &[u8]) -> std::io::Result<()> {
 
 pub fn desenhar(ui: &mut Ui, m: &mut Colar, tela: (f32, f32)) {
     let c = ui.c;
-    ui.t.caixa(ret(0.0, 0.0, tela.0, tela.1), 0.0, Cor(0, 0, 0, 110));
-    let (w, h) = if m.emojis { (400.0, 500.0f32.min(tela.1 - 40.0)) } else { (720.0f32.min(tela.0 - 40.0), 560.0f32.min(tela.1 - 40.0)) };
-    let r = ret(((tela.0 - w) / 2.0).round(), ((tela.1 - h) / 2.0).round(), w, h.round());
-    ui.cartao(r, 12.0);
+    let (w, h, raio) = if m.emojis {
+        (400.0, 500.0f32.min(tela.1 - 40.0), 12.0)
+    } else {
+        // pequena janela estilo Windows 11: canto inferior direito, sem escurecer o resto da tela
+        (380.0f32.min(tela.0 - 24.0), 440.0f32.min(tela.1 - 24.0), 10.0)
+    };
+    let r = if m.emojis {
+        ui.t.caixa(ret(0.0, 0.0, tela.0, tela.1), 0.0, Cor(0, 0, 0, 110));
+        ret(((tela.0 - w) / 2.0).round(), ((tela.1 - h) / 2.0).round(), w, h.round())
+    } else {
+        ret((tela.0 - w - 12.0).max(8.0).round(), (tela.1 - h - 12.0).max(8.0).round(), w.round(), h.round())
+    };
+    ui.cartao(r, raio);
     let mouse = ui.mouse;
     if m.limpar { ui.mouse = None }
+    let (pad, barra, vao) = if m.emojis { (16.0, 40.0, 12.0) } else { (12.0, 34.0, 8.0) };
     // pesquisa
-    let b = ret(r.x + 16.0, r.y + 16.0, r.w - 32.0 - if m.emojis || m.vazio() { 0.0 } else { 48.0 }, 40.0);
-    ui.t.caixa(b, 8.0, c.fundo);
-    ui.t.borda(b, 8.0, c.realce().alfa(0.6));
-    ui.t.simbolo('\u{F0349}', 17.0, c.texto2(), ret(b.x + 12.0, b.y, 18.0, b.h));
-    let k = ret(b.x + 40.0, b.y, b.w - 52.0, b.h);
-    let x = if m.texto.is_empty() { ui.texto(&t(if m.emojis { "Pesquisar emojis" } else { "Pesquisar no que foi copiado" }), 14.0, c.texto3(), k); 0.0 } else { ui.texto(&m.texto, 14.0, c.texto, k) };
-    ui.t.caixa(ret(k.x + x + 1.0, b.y + 11.0, 1.0, 18.0), 0.0, c.texto);
+    let reserva = if m.emojis || m.vazio() { 0.0 } else { 38.0 };
+    let b = ret(r.x + pad, r.y + pad, r.w - pad * 2.0 - reserva, barra);
+    ui.t.caixa(b, 7.0, c.texto.alfa(0.06));
+    ui.t.borda(b, 7.0, c.texto.alfa(0.16));
+    let icone = if m.emojis { 17.0 } else { 15.0 };
+    ui.t.simbolo('\u{F0349}', icone, c.texto2(), ret(b.x + if m.emojis { 12.0 } else { 10.0 }, b.y, icone + 1.0, b.h));
+    let texto_x = if m.emojis { 40.0 } else { 30.0 };
+    let k = ret(b.x + texto_x, b.y, b.w - texto_x - 12.0, b.h);
+    let fonte = if m.emojis { 14.0 } else { 12.5 };
+    let x = if m.texto.is_empty() { ui.texto(&t(if m.emojis { "Pesquisar emojis" } else { "Pesquisar no que foi copiado" }), fonte, c.texto3(), k); 0.0 } else { ui.texto(&m.texto, fonte, c.texto, k) };
+    let cur = if m.emojis { 18.0 } else { 16.0 };
+    ui.t.caixa(ret(k.x + x + 1.0, b.y + ((b.h - cur) / 2.0).round(), 1.0, cur), 0.0, c.texto);
     if !m.emojis && !m.vazio() {
-        let l = ret(r.dir() - 56.0, b.y, 40.0, 40.0);
-        ui.toque(l, 8.0, Acao::LimparCopias);
-        ui.t.simbolo('\u{F0A79}', 18.0, c.texto2(), l);
+        let l = ret(r.dir() - pad - 32.0, b.y + ((b.h - 32.0) / 2.0).round(), 32.0, 32.0);
+        ui.toque(l, 7.0, Acao::LimparCopias);
+        ui.t.simbolo('\u{F0A79}', 16.0, c.texto2(), l);
     }
-    let q = ret(r.x + 16.0, r.y + 68.0, r.w - 32.0, r.h - 68.0 - 12.0);
-    if m.vistos.is_empty() { ui.t.texto(&t(if m.texto.is_empty() { "O que você copiar vai aparecer aqui." } else { "Nada encontrado" }), 13.0, false, c.texto3(), ret(q.x, q.y + 40.0, q.w, 24.0), Al::Meio); }
+    let q = ret(r.x + pad, r.y + pad + barra + vao, r.w - pad * 2.0, r.h - (pad + barra + vao) - 12.0);
+    if m.vistos.is_empty() { ui.t.texto(&t(if m.texto.is_empty() { "O que você copiar vai aparecer aqui." } else { "Nada encontrado" }), if m.emojis { 13.0 } else { 12.5 }, false, c.texto3(), ret(q.x, q.y + if m.emojis { 40.0 } else { 56.0 }, q.w, 24.0), Al::Meio); }
     // rolagem: a seleção do teclado sempre à vista
     let (lin, alto) = if m.emojis { (m.vistos.len().div_ceil(COLUNAS), CASA) } else { (m.vistos.len(), LINHA) };
     let total = lin as f32 * alto;
@@ -145,17 +160,17 @@ pub fn desenhar(ui: &mut Ui, m: &mut Colar, tela: (f32, f32)) {
             continue;
         }
         let k = ret(q.x, y, q.w, LINHA - 4.0);
-        if n == m.sel { ui.t.caixa(k, 8.0, c.texto.alfa(0.10)) }
-        ui.toque(k, 8.0, Acao::Colar(n));
-        let i = ret(k.x + 10.0, k.y + 6.0, 36.0, 36.0);
-        if l.foto.is_empty() { ui.t.simbolo(l.glifo, 18.0, c.texto2(), i) } else { ui.t.imagem(&l.foto, i, 1.0) }
+        if n == m.sel { ui.t.caixa(k, 7.0, c.texto.alfa(0.09)) }
+        ui.toque(k, 7.0, Acao::Colar(n));
+        let i = ret(k.x + 7.0, k.y + 6.0, 28.0, 28.0);
+        if l.foto.is_empty() { ui.t.simbolo(l.glifo, 16.0, c.texto2(), i) } else { ui.t.imagem(&l.foto, i, 1.0) }
         let em = ui.mouse.is_some_and(|m| k.cruza(&q).tem(m));
-        ui.texto(&l.titulo, 13.0, c.texto, ret(k.x + 58.0, k.y, k.w - if em { 146.0 } else { 70.0 }, k.h));
+        ui.texto(&l.titulo, 12.5, c.texto, ret(k.x + 45.0, k.y, k.w - if em { 113.0 } else { 54.0 }, k.h));
         if em {
             for (j, (g, a)) in [('\u{F018F}', Acao::SoCopiar(n)), ('\u{F0156}', Acao::TirarCopia(n))].into_iter().enumerate() {
-                let b = ret(k.dir() - 78.0 + j as f32 * 36.0, k.y + 8.0, 32.0, 32.0);
+                let b = ret(k.dir() - 64.0 + j as f32 * 32.0, k.y + 6.0, 28.0, 28.0);
                 ui.toque(b, 6.0, a);
-                ui.t.simbolo(g, 15.0, c.texto2(), b);
+                ui.t.simbolo(g, 14.0, c.texto2(), b);
             }
         }
     }
@@ -163,16 +178,18 @@ pub fn desenhar(ui: &mut Ui, m: &mut Colar, tela: (f32, f32)) {
     if m.limpar {
         ui.mouse = mouse;
         ui.zonas.push((ret(0.0, 0.0, tela.0, tela.1), Acao::NaoLimpar));
-        ui.t.caixa(r, 12.0, Cor(0, 0, 0, 140));
-        let d = ret((r.x + (r.w - 380.0) / 2.0).round(), (r.y + (r.h - 150.0) / 2.0).round(), 380.0, 150.0);
-        ui.cartao(d, 12.0);
-        ui.t.texto(&t("Apagar tudo que foi copiado?"), 15.0, true, c.texto, ret(d.x + 22.0, d.y + 18.0, d.w - 44.0, 24.0), Al::Esq);
-        ui.texto(&t("Isso não pode ser desfeito."), 12.0, c.texto2(), ret(d.x + 22.0, d.y + 46.0, d.w - 44.0, 20.0));
+        ui.t.caixa(r, raio, Cor(0, 0, 0, 140));
+        let (dw, dh) = ((r.w - 24.0).min(340.0), 142.0);
+        let d = ret((r.x + (r.w - dw) / 2.0).round(), (r.y + (r.h - dh) / 2.0).round(), dw, dh);
+        ui.cartao(d, 10.0);
+        ui.t.texto(&t("Apagar tudo que foi copiado?"), 13.5, true, c.texto, ret(d.x + 18.0, d.y + 16.0, d.w - 36.0, 22.0), Al::Esq);
+        ui.texto(&t("Isso não pode ser desfeito."), 12.0, c.texto2(), ret(d.x + 18.0, d.y + 42.0, d.w - 36.0, 20.0));
+        let bw = (d.w - 36.0 - 8.0) / 2.0;
         for (j, (s, a)) in [("Cancelar", Acao::NaoLimpar), ("Apagar", Acao::EsvaziarCopias)].into_iter().enumerate() {
-            let b = ret(d.x + 22.0 + j as f32 * 172.0, d.baixo() - 52.0, 164.0, 34.0);
+            let b = ret(d.x + 18.0 + j as f32 * (bw + 8.0), d.baixo() - 46.0, bw, 30.0);
             ui.t.caixa(b, 6.0, if j == 1 { c.realce() } else { c.texto.alfa(0.08) });
             ui.toque(b, 6.0, a);
-            ui.t.texto(&t(s), 13.0, j == 1, if j == 1 { c.sobre_realce() } else { c.texto }, b, Al::Meio);
+            ui.t.texto(&t(s), 12.5, j == 1, if j == 1 { c.sobre_realce() } else { c.texto }, b, Al::Meio);
         }
     }
 }

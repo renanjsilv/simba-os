@@ -33,6 +33,26 @@ post_upgrade() {
   if (( $(vercmp "$2" 1.2.1) < 0 )) && [ -f /etc/pam.d/simba-lock-password ]; then
     sed -i 's/preauth silent deny/preauth deny/' /etc/pam.d/simba-lock-password
   fi
+  # 1.2.1-4: a ISO deixava "/", "/etc" e alguns arquivos com o usuário comum como dono.
+  if (( $(vercmp "$2" 1.2.1-4) < 0 )); then
+    local f
+    for f in / /etc /etc/{default,kernel,limine-entry-tool.d,mkinitcpio.conf.d,systemd} /etc/default/limine /etc/kernel/cmdline \
+      /etc/{fstab,hostname,hosts,locale.conf,vconsole.conf} /etc/limine-entry-tool.d/*.conf /etc/mkinitcpio.conf.d/*.conf /etc/systemd/zram-generator.conf; do
+      [ -e "$f" ] && (( $(stat -c %u "$f") >= 1000 )) && chown -h root:root "$f"
+    done
+    find /etc/skel -uid +999 -exec chown -h root:root {} + 2>/dev/null || true
+    # O gerador do TPM na imagem de partida (o mesmo arquivo vem na ISO). Vale na próxima vez que ela for refeita.
+    if [ -d /etc/mkinitcpio.conf.d ] && [ ! -e /etc/mkinitcpio.conf.d/tpm_espera.conf ]; then
+      cat > /etc/mkinitcpio.conf.d/tpm_espera.conf <<'FIM'
+# O systemd 263 tenta usar o chip TPM antes de ele estar pronto na partida e marca três serviços com falha.
+# Quem faz a partida esperar é este gerador, que a imagem do Arch ainda não leva.
+if [[ -x /usr/lib/systemd/system-generators/systemd-tpm2-generator && -f /usr/lib/systemd/system/tpm2.target ]]; then
+  BINARIES+=(/usr/lib/systemd/system-generators/systemd-tpm2-generator)
+  FILES+=(/usr/lib/systemd/system/tpm2.target)
+fi
+FIM
+    fi
+  fi
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
   # 1.1.9-65: avisa (e resolve) o chaveiro com senha que pedia senha a cada início de sessão.
   if (( $(vercmp "$2" 1.1.9-65) < 0 )); then

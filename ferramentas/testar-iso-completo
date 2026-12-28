@@ -222,12 +222,15 @@ testes = [
     ("ponto de fábrica (@factory) criado", r.get("fabrica", False)),
     ("papel de parede entre máquinas (serviço)", r.get("fundo_sync", False)),
     ("som ao mudar o volume", r.get("som_volume", False)),
-    ("extensão de papel de parede do Google Fotos", r.get("fotos", False)),
+    ("Simba Web é o navegador padrão, com plano de fundo", r.get("fotos", False)),
     ("Central: página do Wi-Fi", r.get("central_wifi", False)),
     ("assistente de restauração de fábrica", r.get("restauracao", False)),
     ("propriedades de rede (IP/DNS manual)", r.get("rede_props", False)),
     ("Simba Remoto abre", r.get("remoto", False)),
     ("bibliotecas de reserva guardadas e fora de uso", r.get("bibliotecas", False)),
+    ("sistema pertence só ao administrador", r.get("donos", False)),
+    ("Brave não vem instalado", r.get("sem_brave", False)),
+    ("um link abre o Simba Web", r.get("navegador", False)),
 ]
 for nome, ok in testes:
     print(f"  {'✓' if ok else '✗'} {nome}")

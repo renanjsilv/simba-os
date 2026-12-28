@@ -157,7 +157,7 @@ struct Levado { _fonte: DragSource, icone: wl_surface::WlSurface, _mem: Option<s
 impl Drop for Levado { fn drop(&mut self) { self.icone.destroy() } }
 const MIME_URI: &str = "text/uri-list";
 const MIME_ICONE: &str = "application/x-simba-icone";
-enum Msg { Lista(Vec<Item>), Papel(String, String, Option<tiny_skia::Pixmap>), Pedido(String, Option<UnixStream>), Feito(Value, bool), Info(Value), Arquivo(usize, String), Imagem((String, u32), Option<tiny_skia::Pixmap>), Soltou(Vec<String>) }
+enum Msg { Lista(Vec<Item>), Papel(String, String, Option<tiny_skia::Pixmap>), Pedido(String, Option<UnixStream>), Feito(Value, bool), Info(Value), Arquivo(usize, String), Imagem((String, u32), Option<tiny_skia::Pixmap>), Soltou(String, Vec<String>) }
 
 struct Area {
     b: Base<Area>, tx: channel::Sender<Msg>, laco: LoopHandle<'static, Area>,
@@ -169,6 +169,8 @@ struct Area {
     /// Ícones entrando em cena: a vez de cada um e quando começou (só depois que a figura dele carregou).
     entrando: std::collections::HashMap<String, (u32, Option<Instant>)>,
     ddm: Option<DataDeviceManagerState>, dispositivo: Option<DataDevice>, levado: Option<Levado>, fim: bool,
+    /// Pasta (ou Lixeira) debaixo do que está sendo arrastado: fica destacada e recebe os arquivos.
+    alvo: Option<String>,
 }
 
 pub fn rodar() -> i32 {
@@ -200,7 +202,7 @@ fn abrir() -> Result<(), Box<dyn std::error::Error>> {
     let mut a = Area {
         b: crate::base!(&globais, &qh), tx: tx.clone(), laco: lh.clone(), letras: Box::leak(Box::new(Letras::abrir("monospace"))), imagens: Imagens::default(), pedidas: Default::default(),
         tema: dados::Config::ler().tema, telas: vec![], itens: vec![], sel: vec![], p: prefs(), pasta: String::new(), listar,
-        mouse: None, aperto: None, clique: None, menu: None, ren: None, props: None, pendente: String::new(),
+        mouse: None, alvo: None, aperto: None, clique: None, menu: None, ren: None, props: None, pendente: String::new(),
         papel: String::new(), animado: None, sem_capa: false, anima: !crate::compositor::pedir("j/getoption animations:enabled").contains("\"int\": 0"), ddm, dispositivo: None, levado: None, entrando: Default::default(), fim: false,
     };
     // o aviso de assento novo só vem para os que aparecem depois
@@ -347,6 +349,35 @@ impl Area {
         self.pedidas.clear();
         self.sujar();
     }
+    /// Pasta ou Lixeira nesse ponto que pode receber o arrasto (nunca um dos próprios ícones arrastados).
+    fn recebe_em(&self, tela: &str, p: (f32, f32)) -> Option<&Item> {
+        let i = &self.itens[self.item_em(tela, p)?];
+        let lider = self.aperto.as_ref().and_then(|a| a.item.as_ref());
+        ((i.pasta || i.lixeira) && !(lider.is_some() && (lider == Some(&i.caminho) || self.sel.contains(&i.caminho)))).then_some(i)
+    }
+    fn mirar(&mut self, s: &wl_surface::WlSurface, p: (f64, f64)) {
+        let novo = self.tela_da(s).and_then(|t| self.recebe_em(&t, (p.0 as f32, p.1 as f32))).filter(|i| self.levado.is_some() || !i.lixeira).map(|i| i.caminho.clone());
+        if novo != self.alvo { self.alvo = novo; self.sujar() }
+    }
+    /// Solta no ponto `p`: em cima de uma pasta move para dentro dela; na Lixeira, apaga; no vazio, muda de lugar.
+    fn soltar_em(&mut self, tela: &str, a: Aperto, p: (f32, f32)) {
+        self.alvo = None;
+        let Some(c) = a.item.clone() else { return };
+        self.aperto = Some(a);
+        let destino = self.recebe_em(tela, p).cloned();
+        let Some(a) = self.aperto.take() else { return };
+        if let Some(d) = destino {
+            let v = self.arquivos_sel();
+            if v.is_empty() { return }
+            if d.lixeira { return self.excluir() }
+            let mut args = vec!["mover".to_string(), d.caminho];
+            args.extend(v);
+            self.rodar_aux(args, None, false);
+            self.sel.clear();
+            return self.sujar();
+        }
+        self.soltar_icone(tela, &c, (p.0 - a.inicio.0, p.1 - a.inicio.1))
+    }
     /// Solta o ícone arrastado e os outros selecionados juntos, cada um na célula livre mais perto.
     fn soltar_icone(&mut self, tela: &str, caminho: &str, d: (f32, f32)) {
         let l = self.lugares_em(tela);
@@ -467,7 +498,7 @@ impl Area {
             Msg::Imagem(k, p) => { self.imagens.guardar(k, p); self.sujar() }
             Msg::Feito(v, ren) => { if ren { if let Some(c) = v["caminho"].as_str() { self.pendente = c.into() } } if let Some(c) = v["caminho"].as_str().filter(|_| !ren) { self.sel = vec![c.into()] } self.relistar() }
             Msg::Info(v) => if let Some(p) = &mut self.props { p.info = v; p.sup.sujo = true },
-            Msg::Soltou(u) => { let mut a = vec!["soltar".to_string(), self.pasta.clone()]; a.extend(u); self.rodar_aux(a, None, false) }
+            Msg::Soltou(pasta, u) => { let mut a = vec!["soltar".to_string(), pasta]; a.extend(u); self.rodar_aux(a, None, false) }
             Msg::Arquivo(2, n) => if n == "preferencias.json" {
                 let n = prefs();
                 if n == self.p { return }
@@ -699,10 +730,10 @@ impl Area {
             }
             // sem figura ainda, quem acorda o desenho é a chegada dela
             let segue = self.entrando.values().any(|x| x.1.is_some());
-            let (itens, sel, p, aperto, menu_sel) = (&self.itens, &self.sel, &self.p, &self.aperto, self.menu.is_some());
+            let (itens, sel, p, aperto, menu_sel, alvo) = (&self.itens, &self.sel, &self.p, &self.aperto, self.menu.is_some(), self.alvo.as_deref());
             let t = &mut self.telas[i];
             let m = pmouse(&t.mesa, &self.mouse);
-            quadro(&mut t.mesa, shm, qh, self.letras, &mut self.imagens, &self.tema, m, apertado, |ui| desenhar_mesa(ui, itens, sel, p, &lug, aperto.as_ref().filter(|a| a.tela == n), m.filter(|_| !menu_sel), &luz));
+            quadro(&mut t.mesa, shm, qh, self.letras, &mut self.imagens, &self.tema, m, apertado, |ui| desenhar_mesa(ui, itens, sel, p, &lug, aperto.as_ref().filter(|a| a.tela == n), m.filter(|_| !menu_sel), &luz, alvo));
             if segue { t.mesa.sujo = true }
         }
         let c = &self.tema;
@@ -735,7 +766,7 @@ fn deslocamento(tela: &str) -> (f32, f32) {
 
 /// No lugar do número do clique: o ícone já saiu num arrasto de verdade e aqui fica só a sombra dele.
 const LEVANDO: u32 = u32::MAX;
-fn desenhar_mesa(ui: &mut Ui, itens: &[Item], sel: &[String], p: &Prefs, lug: &[(f32, f32)], ap: Option<&Aperto>, mouse: Option<(f32, f32)>, luz: &[f32]) {
+fn desenhar_mesa(ui: &mut Ui, itens: &[Item], sel: &[String], p: &Prefs, lug: &[(f32, f32)], ap: Option<&Aperto>, mouse: Option<(f32, f32)>, luz: &[f32], alvo: Option<&str>) {
     let (cw, ch) = p.celula();
     let i = p.px() as f32;
     let fs = if i >= 64.0 { 13.0 } else if i <= 32.0 { 11.0 } else { 12.0 };
@@ -750,7 +781,8 @@ fn desenhar_mesa(ui: &mut Ui, itens: &[Item], sel: &[String], p: &Prefs, lug: &[
         let (x, y) = if vai { (l.0 + desloc.0, l.1 + desloc.1) } else { *l };
         let r = ret(x, y, cw - 4.0, ch - 4.0);
         let em = mouse.is_some_and(|m| r.tem(m)) && ap.is_none();
-        if s { ui.t.caixa(r, 4.0, branco.alfa(0.22)); ui.t.borda(r, 4.0, branco.alfa(0.35)) } else if em { ui.t.caixa(r, 4.0, branco.alfa(0.12)) }
+        if alvo == Some(it.caminho.as_str()) { ui.t.caixa(r, 4.0, ui.c.realce().alfa(0.35)); ui.t.borda(r, 4.0, ui.c.realce()) }
+        else if s { ui.t.caixa(r, 4.0, branco.alfa(0.22)); ui.t.borda(r, 4.0, branco.alfa(0.35)) } else if em { ui.t.caixa(r, 4.0, branco.alfa(0.12)) }
         // entrando: cresce de 80% até o tamanho certo
         let fig = ret(x + (r.w - i) / 2.0, y + 6.0, i, i).dentro(i * 0.1 * (1.0 - luz));
         let arq = if it.imagem.is_empty() { &it.icone } else { &it.imagem };
@@ -977,7 +1009,7 @@ impl Area {
             PointerEventKind::Release { .. } => {
                 if self.levado.is_some() { return }
                 if let Some(a) = self.aperto.take() {
-                    if a.arrasto { if let Some(c) = &a.item { self.soltar_icone(&a.tela, c, (p.0 - a.inicio.0, p.1 - a.inicio.1)) } }
+                    if a.arrasto { let t = a.tela.clone(); self.soltar_em(&t, a, p) }
                 }
                 self.sujar();
             }
@@ -1031,7 +1063,7 @@ impl Area {
         self.levado = Some(Levado { _fonte: fonte, icone, _mem: mem, uris, textos });
         true
     }
-    fn acabou_de_levar(&mut self) { if self.levado.take().is_some() { self.aperto = None; self.sujar() } }
+    fn acabou_de_levar(&mut self) { if self.levado.take().is_some() { self.aperto = None; self.alvo = None; self.sujar() } }
     fn mouse_menu(&mut self, e: &PointerEvent) {
         let p = (e.position.0 as f32, e.position.1 as f32);
         self.mouse = Some((e.surface.clone(), p));
@@ -1198,14 +1230,16 @@ impl Area {
     fn oferta(&self) -> Option<DragOffer> { self.dispositivo.as_ref()?.data().drag_offer() }
 }
 impl DataDeviceHandler for Area {
-    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _: f64, _: f64, s: &wl_surface::WlSurface) {
+    fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64, s: &wl_surface::WlSurface) {
         let Some(o) = self.oferta() else { return };
         let serve = self.tela_da(s).is_some() && { let q = if self.levado.is_some() { MIME_ICONE } else { MIME_URI }; o.with_mime_types(|m| m.iter().any(|x| x == q)) };
         o.accept_mime_type(o.serial, serve.then(|| if self.levado.is_some() { MIME_ICONE } else { MIME_URI }.to_string()));
-        if serve { o.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy) }
+        if serve { o.set_actions(DndAction::Copy | DndAction::Move, DndAction::Copy); self.mirar(s, (x, y)) }
     }
-    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
-    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _: f64, _: f64) {}
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) { if self.alvo.take().is_some() { self.sujar() } }
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        if let Some(o) = self.oferta() { self.mirar(&o.surface, (x, y)) }
+    }
     fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
     fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
         let Some(o) = self.oferta() else { return };
@@ -1214,16 +1248,18 @@ impl DataDeviceHandler for Area {
             let (p, s) = ((o.x as f32, o.y as f32), self.tela_da(&o.surface));
             o.finish();
             o.destroy();
-            if let (Some(a), Some(tela)) = (self.aperto.take(), s) { if let Some(c) = &a.item { self.soltar_icone(&tela, c, (p.0 - a.inicio.0, p.1 - a.inicio.1)) } }
+            if let (Some(a), Some(tela)) = (self.aperto.take(), s) { self.soltar_em(&tela, a, p) }
             return self.sujar();
         }
+        let pasta = self.tela_da(&o.surface).and_then(|t| self.recebe_em(&t, (o.x as f32, o.y as f32))).filter(|i| !i.lixeira).map_or(self.pasta.clone(), |i| i.caminho.clone());
+        if self.alvo.take().is_some() { self.sujar() }
         let Ok(mut p) = o.receive("text/uri-list".into()) else { return };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let mut s = String::new();
             let _ = p.read_to_string(&mut s);
             let u: Vec<String> = s.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
-            if !u.is_empty() { let _ = tx.send(Msg::Soltou(u)); }
+            if !u.is_empty() { let _ = tx.send(Msg::Soltou(pasta, u)); }
         });
         o.finish();
         o.destroy();

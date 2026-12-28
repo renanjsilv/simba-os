@@ -56,6 +56,9 @@ pub struct Arrasto {
     pub tipo: TipoArrasto,
     pub inicio: Point<f64, Logical>,
     pub encaixe: Option<Modo>,
+    /// Menu de layouts aberto no topo durante o arrasto e a miniatura escolhida (layout, zona).
+    pub paleta: bool,
+    pub escolha: Option<(usize, usize)>,
 }
 
 pub enum Alvo {
@@ -203,7 +206,7 @@ impl Simba {
         let ponteiro = self.ponteiro.clone();
         ponteiro.unset_grab(self, SERIAL_COUNTER.next_serial(), 0);
         self.botoes_no_app.clear();
-        self.arrasto = Some(Arrasto { id, tipo: TipoArrasto::Talvez, inicio: p, encaixe: None });
+        self.arrasto = Some(Arrasto { id, tipo: TipoArrasto::Talvez, inicio: p, encaixe: None, paleta: false, escolha: None });
         self.icone(CursorIcon::Default);
     }
     pub fn arrastar_redimensionar(&mut self, id: u64, lados: Lados) {
@@ -211,7 +214,7 @@ impl Simba {
         ponteiro.unset_grab(self, SERIAL_COUNTER.next_serial(), 0);
         self.botoes_no_app.clear();
         let geo = self.jans[&id].geo;
-        self.arrasto = Some(Arrasto { id, tipo: TipoArrasto::Redimensionar { lados, geo }, inicio: ponteiro.current_location(), encaixe: None });
+        self.arrasto = Some(Arrasto { id, tipo: TipoArrasto::Redimensionar { lados, geo }, inicio: ponteiro.current_location(), encaixe: None, paleta: false, escolha: None });
         self.icone(icone_de(lados));
     }
 
@@ -247,7 +250,22 @@ impl Simba {
                 j.geo.loc = ((p.x - dx).round() as i32, ((p.y - dy).round() as i32).max(util_y + hb)).into();
                 if let Some(x) = j.window.x11_surface() { let _ = x.configure(j.geo); }
                 self.colocar_no_espaco(a.id);
-                a.encaixe = if j_pode_encaixar(self, a.id) { self.mon_ativo().and_then(|m| encaixe_da_borda(m.tela(), (p.x, p.y))) } else { None };
+                if j_pode_encaixar(self, a.id) {
+                    let tela = self.mon_ativo().map(|m| m.tela());
+                    let cursor = (p.x, p.y);
+                    let aberta = tela.is_some_and(|t| paleta_aberta(t, cursor, a.paleta));
+                    let escolha = tela.filter(|_| aberta).and_then(|t| escolha_na_paleta(t, cursor));
+                    a.paleta = aberta;
+                    a.escolha = escolha;
+                    a.encaixe = match escolha {
+                        Some((l, z)) => Some(Modo::Zona(LAYOUTS[l][z])),
+                        None => tela.and_then(|t| encaixe_da_borda(t, cursor)),
+                    };
+                } else {
+                    a.paleta = false;
+                    a.escolha = None;
+                    a.encaixe = None;
+                }
             }
             TipoArrasto::Redimensionar { lados: (e, dr, t, b), geo } => {
                 let (min, max) = limites(self, a.id);
@@ -282,10 +300,15 @@ impl Simba {
         if let (TipoArrasto::Mover { .. }, Some(area)) = (a.tipo, self.mons.iter().find(|m| m.tela().to_f64().contains(p)).map(|m| m.area.clone())) {
             self.jans.get_mut(&a.id).unwrap().area = area;
         }
-        match a.encaixe.filter(|_| !self.e_android(a.id)) {
-            Some(Modo::Max) => self.maximizar(a.id),
-            Some(Modo::Zona(z)) => self.encaixar(a.id, &[z], 0),
-            _ => {}
+        let encaixa = !self.e_android(a.id);
+        if let Some((l, z)) = a.escolha.filter(|_| encaixa) {
+            self.encaixar(a.id, LAYOUTS[l], z);
+        } else {
+            match a.encaixe.filter(|_| encaixa) {
+                Some(Modo::Max) => self.maximizar(a.id),
+                Some(Modo::Zona(z)) => self.encaixar(a.id, &[z], 0),
+                _ => {}
+            }
         }
         self.mover_ponteiro(p, self.agora_ms());
     }

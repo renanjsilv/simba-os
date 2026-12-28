@@ -14,6 +14,7 @@
     area renomear <caminho> <novo nome>  rename, print the new path
     area lixeira <caminho>...            move to the trash (gio trash)
     area soltar <pasta> <uri>...         copy dropped files into the folder
+    area mover <pasta> <caminho>...      move files into the folder
     area desinstalar <atalho.desktop>    uninstall the app behind a desktop shortcut (asks first)
 
 Every command prints one JSON object/array; errors are {"erro": "..."} with a
@@ -686,6 +687,22 @@ def main():
             saida({"ok": True, "n": len(resto)})
         elif cmd == "desinstalar":
             print(json.dumps(desinstalar_atalho(a[1]), ensure_ascii=False))
+        elif cmd == "mover":
+            pasta, itens = resto[0], resto[1:]
+            real, criados, falhas = os.path.realpath(pasta), [], []
+            for o in itens:
+                if not os.path.lexists(o):
+                    continue
+                if not os.path.islink(o) and (real + "/").startswith(os.path.realpath(o) + "/"):
+                    falhas.append(_t("Uma pasta não pode ir para dentro dela mesma"))
+                    continue
+                try:
+                    criados.append(copiar_item(o, real, mover=True))
+                except OSError as e:
+                    falhas.append(str(e))
+            if falhas:
+                erro("; ".join(falhas))
+            saida({"ok": True, "itens": criados})
         elif cmd == "soltar":
             pasta, uris = resto[0], resto[1:]
             criados = []

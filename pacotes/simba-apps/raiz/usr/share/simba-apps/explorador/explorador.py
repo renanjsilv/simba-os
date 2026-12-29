@@ -31,12 +31,14 @@ import utilidades as u  # noqa: E402
 from abas import barra_titulo  # noqa: E402
 from estilo import Estilo  # noqa: E402
 from operacoes import Operacoes, modo_texto  # noqa: E402
+import remoto  # noqa: E402
 from paginas import Computador, Detalhes, Inicio, Lateral, PaginaNuvem  # noqa: E402
 from vista import NOMES_VISAO, ORDENS, VISOES, Vista, normalizar  # noqa: E402
 
 APP_ID = "com.simba.Explorador"
 ESPECIAIS = {"inicio": (_t("Início"), "user-home"), "galeria": (_t("Galeria"), "folder-pictures"),
              "computador": (_t("Este Computador"), "computer"), "nuvem": (_t("Nuvem"), "folder-remote"),
+             "remoto": (_t("Simba Remoto"), remoto.ICONE),
              "busca": (_t("Pesquisa"), "system-search")}
 ARQUIVOS_COMPACTADOS = ("application/zip", "application/x-tar", "application/x-compressed-tar", "application/x-bzip-compressed-tar",
                         "application/x-xz-compressed-tar", "application/x-7z-compressed", "application/vnd.rar",
@@ -74,6 +76,8 @@ class Aba(Gtk.Box):
                 self.pagina = Computador(self.janela)
             elif local == "nuvem":
                 self.pagina = PaginaNuvem(self.janela)
+            elif local == "remoto":
+                self.pagina = remoto.PaginaRemoto(self.janela)
             elif local == "galeria":
                 self.vista = Vista(self.janela, lista=self._galeria(), mostrar_local=True)
                 self.vista.definir_visao("grande") if self.vista.visao in ("lista", "detalhes") else None
@@ -112,6 +116,9 @@ class Aba(Gtk.Box):
         if isinstance(self.local, str):
             return Gio.ThemedIcon.new(ESPECIAIS[self.local][1])
         p = self.local.get_path()
+        if p and os.path.dirname(p) == str(remoto.RAIZ):
+            a, _ = remoto.aparelho_de(p)
+            return Gio.ThemedIcon.new(remoto.icone(a["so"]) if a else "folder-remote")
         if p in u.ICONE_PASTA:
             return Gio.ThemedIcon.new(u.ICONE_PASTA[p])
         if self.local.get_uri_scheme() == "trash":
@@ -196,7 +203,9 @@ class Aba(Gtk.Box):
     def acima(self):
         if isinstance(self.local, Gio.File):
             pai = self.local.get_parent()
-            if pai is not None:
+            if pai is not None and pai.get_path() == str(remoto.RAIZ):
+                self.ir("remoto")
+            elif pai is not None:
                 self.ir(pai, selecionar=self.local.get_basename())
             else:
                 self.ir("computador")
@@ -495,6 +504,10 @@ class Janela(Adw.ApplicationWindow):
         a("extrair", self.extrair)
         a("papel-parede", self._papel_parede)
         a("enviar-celular", self._enviar_celular)
+        a("remoto", lambda: self.ir("remoto"))
+        ac = Gio.SimpleAction.new("enviar-remoto", GLib.VariantType.new("s"))
+        ac.connect("activate", lambda _, v: remoto.enviar(self.ops, v.get_string(), self._caminhos()))
+        self.add_action(ac)
         a("restaurar", self._restaurar)
         a("esvaziar-lixeira", self._esvaziar)
         a("zoom-mais", lambda: self._vista() and self._vista().zoom(1))
@@ -578,7 +591,41 @@ class Janela(Adw.ApplicationWindow):
         a.ir(local, selecionar=selecionar)
 
     def ir_especial(self, nome):
-        self.ir(nome)
+        if nome.startswith("remoto:"):
+            self.abrir_aparelho(nome[7:])
+        else:
+            self.ir(nome)
+
+    def ir_pasta(self, caminho):
+        self.ir(Gio.File.new_for_path(caminho))
+
+    # ── aparelhos da rede (Simba Remoto) ───────────────────────────────────
+    def abrir_aparelho(self, aid):
+        a = next((x for x in remoto.aparelhos() if x["id"] == aid), None)
+        if a is None:
+            self.ir("remoto")
+        elif a["pasta"] and a["perto"]:
+            self.ir_pasta(a["pasta"])
+        else:
+            if not (self.aba() and self.aba().local == "remoto"):
+                self.ir("remoto")
+            self.aba().pagina.abrir(a)
+
+    def enviar_remoto(self, caminhos, destino):
+        """Colar ou soltar num aparelho é enviar. False se o destino não é um aparelho."""
+        a, pasta = remoto.aparelho_de(destino)
+        if a is None:
+            if remoto.dentro(destino):
+                self.aviso(_t("O aparelho não está mais na rede"))
+                return True
+            return False
+        if any(remoto.dentro(c) for c in caminhos):
+            self.aviso(_t("Copie primeiro para este computador"))
+        elif a["liberado"] and not a["gravar"]:
+            self.aviso(_t("%1 não aceita receber arquivos seus", a["nome"]))
+        else:
+            remoto.enviar(self.ops, a["id"], caminhos, pasta)
+        return True
 
     def local_mudou(self, aba):
         if aba is not self.aba():
@@ -628,7 +675,14 @@ class Janela(Adw.ApplicationWindow):
             ic = "folder"
             p = local.get_path()
             casa = str(u.HOME)
-            if p and (p == casa or p.startswith(casa + "/")):
+            if remoto.dentro(p):
+                partes.append((_t("Simba Remoto"), "remoto"))
+                atual = str(remoto.RAIZ)
+                for parte in Path(p).relative_to(remoto.RAIZ).parts:
+                    atual = os.path.join(atual, parte)
+                    partes.append((parte, Gio.File.new_for_path(atual)))
+                ic = remoto.ICONE
+            elif p and (p == casa or p.startswith(casa + "/")):
                 partes.append((u.NOME_PASTA[casa], Gio.File.new_for_path(casa)))
                 atual = casa
                 for parte in Path(p).relative_to(casa).parts:
@@ -764,6 +818,10 @@ class Janela(Adw.ApplicationWindow):
         pasta_local = isinstance(aba.local, Gio.File) and bool(aba.local.get_path())
         for nome in ("colar", "novo-pasta", "novo-texto", "novo-vazio", "terminal"):
             self.lookup_action(nome).set_enabled(pasta_local)
+        if pasta_local and remoto.dentro(aba.local.get_path()):       # num aparelho: só ver, copiar e enviar
+            for nome in ("recortar", "renomear", "excluir", "excluir-definitivo", "compactar", "favorito",
+                         "novo-pasta", "novo-texto", "novo-vazio"):
+                self.lookup_action(nome).set_enabled(False)
         if v is None:
             self.status.set_label("")
         else:
@@ -1027,7 +1085,10 @@ class Janela(Adw.ApplicationWindow):
         caminhos = [c for c in caminhos if c]
         if not caminhos:
             return
-        if modo == "cut":
+        if self.enviar_remoto(caminhos, destino):
+            return
+        # de um aparelho só se copia: nada é apagado lá
+        if modo == "cut" and not any(remoto.dentro(c) for c in caminhos):
             self.ops.mover(caminhos, destino)
             self.recortados = set()
             self.get_clipboard().set_content(None)
@@ -1203,6 +1264,9 @@ class Janela(Adw.ApplicationWindow):
         d.present(self)
 
     def soltar(self, caminhos, destino, copiar):
+        if self.enviar_remoto(caminhos, destino):
+            return
+        copiar = copiar or any(remoto.dentro(c) for c in caminhos)
         (self.ops.copiar if copiar else self.ops.mover)(caminhos, destino)
 
     def alvo_soltar_pasta(self, widget, pasta):
@@ -1485,7 +1549,7 @@ class Janela(Adw.ApplicationWindow):
                 s.append_submenu(_t("Abrir com"), com)
             m.append_section(None, s)
             s2 = Gio.Menu()
-            if pastas:
+            if pastas and not remoto.dentro(u.arquivo_de(pastas[0]).get_path()):
                 fixado = all(u.arquivo_de(i).get_path() in self.cfg["fixados"] for i in pastas)
                 if not fixado:
                     s2.append(_t("Fixar no Acesso rápido"), "win.fixar")
@@ -1496,6 +1560,17 @@ class Janela(Adw.ApplicationWindow):
                 s2.append(_t("Extrair tudo aqui"), "win.extrair")
             if len(arquivos) == 1 and (u.tipo(arquivos[0]) or "").startswith("image/"):
                 s2.append(_t("Definir como papel de parede"), "win.papel-parede")
+            if remoto.instalado() and not any(remoto.dentro(c) for c in self._caminhos()):
+                env = Gio.Menu()
+                for ap in [x for x in remoto.aparelhos() if x["perto"] and (x["gravar"] or not x["liberado"])][:10]:
+                    item = Gio.MenuItem.new(ap["nome"].replace("_", "__"), None)
+                    item.set_action_and_target_value("win.enviar-remoto", GLib.Variant.new_string(ap["id"]))
+                    item.set_icon(Gio.ThemedIcon.new(remoto.icone(ap["so"])))
+                    env.append_item(item)
+                todos = Gio.Menu()
+                todos.append(_t("Ver todos os aparelhos…"), "win.remoto")
+                env.append_section(None, todos)
+                s2.append_submenu(_t("Enviar com o Simba Remoto"), env)
             if shutil.which("localsend"):
                 s2.append(_t("Enviar com LocalSend (celular e PC)"), "win.enviar-celular")
             s2.append(_t("Copiar como caminho"), "win.copiar-caminho")
@@ -1570,7 +1645,7 @@ class Janela(Adw.ApplicationWindow):
             if row._secao == "fixados":
                 ac("lat-desafixar", lambda: self.desafixar(d.get_path()))
                 m.append(_t("Desafixar do Acesso rápido"), "win.lat-desafixar")
-            elif d.get_path() and d.get_path() not in self.cfg["fixados"]:
+            elif d.get_path() and d.get_path() not in self.cfg["fixados"] and not remoto.dentro(d.get_path()):
                 ac("lat-fixar", lambda: (self.cfg["fixados"].append(d.get_path()), self.salvar_config(),
                                          self.app.atualizar_laterais()))
                 m.append(_t("Fixar no Acesso rápido"), "win.lat-fixar")
@@ -1714,6 +1789,9 @@ class Janela(Adw.ApplicationWindow):
             self.aviso(msg, 2 if ok else 4)
         self.atualizar_lateral()
         a = self.aba()
+        if ok and a and isinstance(a.local, Gio.File) and remoto.dentro(a.local.get_path()):
+            # a pasta do aparelho não avisa sozinha que mudou
+            GLib.timeout_add(1300, lambda: (a is self.aba() and a.ir(a.local, registrar=False), False)[1])
         if a and a.vista and a.vista.dirlist is None and a.local not in ("galeria", "busca"):
             a.ir(a.local, registrar=False)
 
@@ -1852,6 +1930,10 @@ class App(Adw.Application):
         conf = Gio.File.new_for_path(str(u.HOME / ".config/rclone/rclone.conf"))
         self._mon_rclone = conf.monitor_file(Gio.FileMonitorFlags.NONE, None)
         self._mon_rclone.connect("changed", lambda *a: GLib.timeout_add(1500, self.atualizar_laterais))
+        # aparelhos do Simba Remoto que entram e saem da rede
+        self._mon_remoto = Gio.File.new_for_path(str(remoto.LISTA)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        self._mon_remoto.connect("changed", lambda *a: self._remoto_mudou())
+        self._remoto_adiado = 0
         for acao, teclas in ac.items():
             self.set_accels_for_action(acao, teclas)
         for n in range(1, 10):
@@ -1975,6 +2057,18 @@ class App(Adw.Application):
 
     def do_open(self, arquivos, n, dica):
         self.nova_janela_varios(list(arquivos))
+
+    def _remoto_mudou(self):
+        def agora():
+            self._remoto_adiado = 0
+            self.atualizar_laterais()
+            for w in self.get_windows():
+                a = w.aba() if isinstance(w, Janela) else None
+                if a and a.local == "remoto":
+                    a.pagina.montar()
+            return False
+        if not self._remoto_adiado:
+            self._remoto_adiado = GLib.timeout_add(250, agora)
 
     def atualizar_laterais(self):
         for w in self.get_windows():

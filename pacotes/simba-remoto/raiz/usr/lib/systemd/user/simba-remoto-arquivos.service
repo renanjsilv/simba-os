@@ -1,0 +1,13 @@
+[Unit]
+Description=Simba Remoto: arquivos entre os aparelhos da rede
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/simba-remoto --arquivos
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=graphical-session.target

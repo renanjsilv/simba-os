@@ -145,7 +145,7 @@ def _metodo(obj, indice, *tipos):
     return chamar
 
 
-def _atalho(onde, alvo):
+def _atalho(onde, alvo, args="", icone=None):
     """Cria o .lnk pela interface do próprio Windows (IShellLinkW + IPersistFile)."""
     o = ctypes.WinDLL("ole32")
     o.CoCreateInstance.argtypes = [ctypes.POINTER(_GUID), W.LPVOID, W.DWORD, ctypes.POINTER(_GUID),
@@ -160,8 +160,10 @@ def _atalho(onde, alvo):
             raise OSError(f"atalho: 0x{r & 0xFFFFFFFF:08x}")
         _metodo(link, 20, W.LPCWSTR)(str(alvo))                              # SetPath
         _metodo(link, 9, W.LPCWSTR)(str(alvo.parent))                        # SetWorkingDirectory
+        if args:
+            _metodo(link, 11, W.LPCWSTR)(args)                               # SetArguments
         _metodo(link, 7, W.LPCWSTR)("Acesse seus computadores de qualquer lugar")
-        _metodo(link, 17, W.LPCWSTR, ctypes.c_int)(str(alvo), 0)             # SetIconLocation
+        _metodo(link, 17, W.LPCWSTR, ctypes.c_int)(icone or str(alvo), 0)    # SetIconLocation
         _metodo(link, 0, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))(
             ctypes.byref(_GUID("0000010B-0000-0000-C000-000000000046")), ctypes.byref(arq))
         onde.parent.mkdir(parents=True, exist_ok=True)
@@ -330,6 +332,11 @@ def desinstalar():
         _apagar_depois(False)
     for a in _atalhos():
         a.unlink(missing_ok=True)
+    try:
+        from .pasta_windows import desfazer
+        desfazer()
+    except Exception:
+        log.exception("pasta do Explorador")
     from . import inicio
     try:
         if inicio.ligado():

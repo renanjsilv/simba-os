@@ -147,11 +147,14 @@ def _chip(icone, texto):
 
 class DialogoPedido(Gtk.Window):
     """responder(dict) é chamado uma vez: {aceito, controle, sempre}."""
+    TITULO = TITULO_PEDIDO
+    FRASE = "quer acessar este computador"
+    ACEITAR = "Aceitar"
 
     def __init__(self, app, info, responder):
         _css()
-        super().__init__(application=app, title=TITULO_PEDIDO, resizable=False, default_width=560)
-        _regra_compositor(f'simba.window_rule({{ match = {{ title = "^{TITULO_PEDIDO}$" }}, float = true, '
+        super().__init__(application=app, title=self.TITULO, resizable=False, default_width=560)
+        _regra_compositor(f'simba.window_rule({{ match = {{ title = "^{self.TITULO}$" }}, float = true, '
                     f'center = true, pin = true }})')
         self.sid = info.get("sid")
         self._responder = responder
@@ -165,7 +168,7 @@ class DialogoPedido(Gtk.Window):
         textos = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
         textos.append(Gtk.Label(label=info.get("nome") or "Alguém", xalign=0, css_classes=["pedido-nome"],
                                 wrap=True))
-        textos.append(Gtk.Label(label="quer acessar este computador", xalign=0, css_classes=["pedido-sub"]))
+        textos.append(Gtk.Label(label=self.FRASE, xalign=0, css_classes=["pedido-sub"]))
         chips = Gtk.Box(spacing=8, margin_top=10)
         desc = descricao_aparelho(info)
         if desc:
@@ -176,15 +179,11 @@ class DialogoPedido(Gtk.Window):
         caixa.append(topo)
 
         opcoes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=22)
-        self.sw_controle = self._opcao(opcoes, "input-mouse-symbolic", "Controlar mouse e teclado",
-                                       "Desligado: a pessoa só vê a tela", True)
-        self.sw_sempre = self._opcao(opcoes, "starred-symbolic", "Sempre aceitar deste aparelho",
-                                     "Entra direto nas próximas vezes", False)
-        self.sw_sempre.set_sensitive(bool(info.get("v2", True)))
+        self._opcoes(opcoes, info)
         caixa.append(opcoes)
 
         botoes = Gtk.Box(spacing=10, margin_top=20, homogeneous=False)
-        aceitar = Gtk.Button(label="Aceitar", css_classes=["botao-aceitar"], hexpand=True)
+        aceitar = Gtk.Button(label=self.ACEITAR, css_classes=["botao-aceitar"], hexpand=True)
         recusar = Gtk.Button(label="Recusar", css_classes=["botao-recusar"])
         recusar.set_size_request(170, -1)
         aceitar.connect("clicked", lambda *_: self.responder(True))
@@ -201,6 +200,17 @@ class DialogoPedido(Gtk.Window):
         self.set_default_widget(None)
         aceitar.grab_focus()
 
+    def _opcoes(self, opcoes, info):
+        self.sw_controle = self._opcao(opcoes, "input-mouse-symbolic", "Controlar mouse e teclado",
+                                       "Desligado: a pessoa só vê a tela", True)
+        self.sw_sempre = self._opcao(opcoes, "starred-symbolic", "Sempre aceitar deste aparelho",
+                                     "Entra direto nas próximas vezes", False)
+        self.sw_sempre.set_sensitive(bool(info.get("v2", True)))
+
+    def _resposta(self, aceito):
+        return {"aceito": aceito, "controle": self.sw_controle.get_active(),
+                "sempre": aceito and self.sw_sempre.get_active()}
+
     def _opcao(self, pai, icone, titulo, sub, ativo):
         linha = Gtk.Box(spacing=12, css_classes=["linha-opcao"])
         linha.append(Gtk.Image(icon_name=icone, pixel_size=18))
@@ -208,9 +218,11 @@ class DialogoPedido(Gtk.Window):
         t.append(Gtk.Label(label=titulo, xalign=0))
         t.append(Gtk.Label(label=sub, xalign=0, css_classes=["nota"]))
         linha.append(t)
+        pai.append(linha)
+        if ativo is None:                  # só informa
+            return None
         sw = Gtk.Switch(active=ativo, valign=Gtk.Align.CENTER)
         linha.append(sw)
-        pai.append(linha)
         return sw
 
     def _atualizar_nota(self):
@@ -232,8 +244,7 @@ class DialogoPedido(Gtk.Window):
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = None
-        self._responder({"aceito": aceito, "controle": self.sw_controle.get_active(),
-                         "sempre": aceito and self.sw_sempre.get_active()})
+        self._responder(self._resposta(aceito))
         self.destroy()
 
     def cancelar(self):
@@ -249,6 +260,25 @@ class DialogoPedido(Gtk.Window):
             self.responder(False)
             return True
         return False
+
+
+class DialogoArquivos(DialogoPedido):
+    """Pedido para ver os arquivos deste computador. responder(dict): {aceito, gravar, sempre, respondeu}."""
+    TITULO = "Simba Remoto - pedido de arquivos"
+    FRASE = "quer acessar os arquivos deste computador"
+    ACEITAR = "Permitir"
+
+    def _opcoes(self, opcoes, info):
+        self._opcao(opcoes, "folder-open-symbolic", "Ver e copiar arquivos",
+                    ", ".join(info.get("pastas") or []) or "Nenhuma pasta escolhida", None)
+        self.sw_gravar = self._opcao(opcoes, "folder-download-symbolic", "Enviar arquivos para cá",
+                                     "Desligado: a pessoa só vê e copia", True)
+        self.sw_sempre = self._opcao(opcoes, "starred-symbolic", "Nunca mais perguntar para este aparelho",
+                                     "Entra direto nas próximas vezes", False)
+
+    def _resposta(self, aceito):
+        return {"aceito": aceito, "gravar": self.sw_gravar.get_active(), "respondeu": self.restante > 0,
+                "sempre": aceito and self.sw_sempre.get_active()}
 
 
 class PainelSessoes(Gtk.Window):

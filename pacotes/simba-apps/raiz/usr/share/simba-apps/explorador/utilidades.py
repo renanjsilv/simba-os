@@ -56,7 +56,7 @@ def pontos_nuvem():
         try:
             for l in open("/proc/self/mounts"):
                 c = l.split()
-                if len(c) > 2 and c[2].startswith("fuse.rclone"):
+                if len(c) > 2 and c[2].startswith("fuse.rclone") and "/simba-remoto/rede/" not in c[1]:
                     pts.append(c[1].encode().decode("unicode_escape"))
         except OSError:
             pass

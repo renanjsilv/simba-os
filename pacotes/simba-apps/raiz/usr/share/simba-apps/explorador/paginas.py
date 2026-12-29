@@ -161,7 +161,7 @@ def discos():
             continue
         if ponto != "/" and any(ponto == o or ponto.startswith(o + "/") for o in OCULTAR):
             continue
-        if ponto.startswith(str(u.HOME / _t("Nuvem"))):
+        if ponto.startswith(str(u.HOME / _t("Nuvem"))) or "/simba-remoto/rede/" in ponto:
             continue
         chave = dev if tipo != "fuse.rclone" else ponto
         if chave in vistos and len(vistos[chave]) <= len(ponto):
@@ -434,6 +434,17 @@ class Lateral(Gtk.Box):
         L = self.linhas.append
         L(self._linha(_t("Início"), "user-home", "inicio", "inicio"))
         L(self._linha(_t("Galeria"), "folder-pictures", "galeria", "inicio"))
+        import remoto                          # aqui: o remoto usa este módulo
+        if remoto.instalado():
+            aberto = self.janela.cfg.get("remotoExpandido", True)
+            perto = [a for a in remoto.aparelhos() if a["perto"]]
+            r = self._linha(_t("Simba Remoto"), remoto.ICONE, "remoto", "inicio", seta=self.alternar_remoto if perto else None)
+            if perto and aberto:
+                r._seta.add_css_class("aberto")
+            L(r)
+            for a in perto if aberto else []:
+                L(self._linha(a["nome"], remoto.icone(a["so"]), Gio.File.new_for_path(a["pasta"]) if a["pasta"] else f"remoto:{a['id']}",
+                              "inicio", recuo=16, pasta=a["pasta"] or f"remoto:{a['id']}"))
         for c in nuvem.listar():
             if c["ativo"]:
                 L(self._linha(c["titulo"], nuvem.icone(c["provedor"]) or "folder-remote",
@@ -459,6 +470,11 @@ class Lateral(Gtk.Box):
         except GLib.Error:
             pass
         L(self._linha(_t("Lixeira"), "user-trash-full" if cheia else "user-trash", Gio.File.new_for_uri("trash:///"), "lixo"))
+
+    def alternar_remoto(self):
+        self.janela.cfg["remotoExpandido"] = not self.janela.cfg.get("remotoExpandido", True)
+        self.janela.salvar_config()
+        self.janela.atualizar_lateral()
 
     # ── Este Computador: expandir / recolher os discos ──────────────────────
     def _pc_aberto(self):

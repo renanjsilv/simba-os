@@ -130,6 +130,7 @@ class App:
         self.cfg = carregar_config()
         self.bandeja = None
         self.avisou_bandeja = False
+        self.saindo = False
 
         self._montar()
         self.root.update_idletasks()
@@ -149,6 +150,10 @@ class App:
         self.root.after(80, self._processar_eventos)
         # o servidor começa depois que a janela já apareceu
         self.root.after(50, self._iniciar_servidor)
+        from .arquivos_tk import Arquivos
+        self.arquivos = Arquivos(self.root, lambda fn: self.eventos.put(("fazer", fn)),
+                                 lambda t, s: self.eventos.put(("fazer", lambda: self.bandeja and self.bandeja.avisar(t, s))))
+        self.arquivos.iniciar()
         from .perfil import foto_conta
         threading.Thread(target=foto_conta, daemon=True, name="foto").start()     # já pronta ao conectar
         self.versao_nova = None
@@ -212,6 +217,7 @@ class App:
         self.menu = tk.Menu(r, tearoff=0, bg=E.CARTAO, fg=E.TEXTO, activebackground=E.HOVER,
                             activeforeground=E.TEXTO, bd=0, font=E.fonte(9))
         self.menu.add_command(label="Nome e foto", command=self._dialogo_nome)
+        self.menu.add_command(label="Arquivos na rede", command=lambda: self.arquivos.abrir(self._dialogo_base))
         self.menu.add_command(label="Gerar novo endereço", command=self._novo_codigo)
         self.menu.add_command(label="Esquecer aparelhos confiáveis", command=self._esquecer_aparelhos)
         if self._instalavel():
@@ -771,6 +777,8 @@ class App:
                         self._dialogo_pedido(*ev[1:])
                     elif ev[0] == "bandeja":
                         self._comando_bandeja(ev[1])
+                    elif ev[0] == "fazer":
+                        ev[1]()
                     elif ev[0] == "versao":
                         self._versao_pronta(ev[1])
                     elif ev[0] == "fechar_pedido":
@@ -1064,7 +1072,8 @@ class App:
         self.root.after(1000, self._atualizar_se_ocioso)
 
     def _em_uso(self):
-        return bool(self.conexoes or self.dialogos or (self.servidor and self.servidor.sessoes))
+        return bool(self.conexoes or self.dialogos or (self.servidor and self.servidor.sessoes)
+                    or self.arquivos.ocupado())
 
     def _atualizar_se_ocioso(self):
         """Só com a janela escondida e ninguém conectado; em Arquivos de Programas o Windows exige um clique."""
@@ -1096,11 +1105,15 @@ class App:
         self._sair()
 
     def _sair(self):
+        if self.saindo:                         # o pedido de sair pode chegar mais de uma vez
+            return
         if self.versao_nova:                    # sai e já deixa a versão nova no lugar
             from . import instalar_windows as I
             if not I.precisa_permissao():
                 self._aplicar_versao("--nao-abrir")
                 return
+        self.saindo = True
+        self.arquivos.parar()
         self._parar_servidor()
         if self.bandeja:
             self.bandeja.fechar()

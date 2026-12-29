@@ -64,6 +64,9 @@ def _chip(pai, texto):
 
 class DialogoPedido:
     """responder(dict) uma vez: {aceito, controle, sempre}."""
+    TITULO = "Simba Remoto - pedido de acesso"
+    FRASE = "quer acessar este computador"
+    ACEITAR = "Aceitar"
 
     def __init__(self, root, info, responder):
         self._responder = responder
@@ -71,7 +74,7 @@ class DialogoPedido:
         self.restante = PRAZO
         self.sid = info.get("sid")
         d = self.janela = tk.Toplevel(root, bg=E.FUNDO)
-        d.title("Simba Remoto - pedido de acesso")
+        d.title(self.TITULO)
         d.resizable(False, False)
         d.attributes("-topmost", True)
         E.janela_escura(d)
@@ -85,7 +88,7 @@ class DialogoPedido:
         tx.pack(side="left", padx=(E.px(18), 0), fill="x", expand=True)
         tk.Label(tx, text=info.get("nome") or "Alguém", bg=E.FUNDO, fg=E.TEXTO, font=E.fonte(17, "bold"),
                  anchor="w", wraplength=E.px(330), justify="left").pack(fill="x")
-        tk.Label(tx, text="quer acessar este computador", bg=E.FUNDO, fg=E.APAGADO, font=E.fonte(11),
+        tk.Label(tx, text=self.FRASE, bg=E.FUNDO, fg=E.APAGADO, font=E.fonte(11),
                  anchor="w").pack(fill="x", pady=(E.px(2), E.px(10)))
         chips = tk.Frame(tx, bg=E.FUNDO)
         chips.pack(anchor="w")
@@ -96,12 +99,11 @@ class DialogoPedido:
 
         op = tk.Frame(cx, bg=E.FUNDO)
         op.pack(fill="x", pady=(E.px(20), 0))
-        self.controle = self._opcao(op, "Controlar mouse e teclado", "Desligado: a pessoa só vê a tela", True)
-        self.sempre = self._opcao(op, "Sempre aceitar deste aparelho", "Entra direto nas próximas vezes", False)
+        self._opcoes(op, info)
 
         bt = tk.Frame(cx, bg=E.FUNDO)
         bt.pack(fill="x", pady=(E.px(18), 0))
-        _botao(bt, "Aceitar", lambda: self.responder(True), VERDE, VERDE_HOVER).pack(
+        _botao(bt, self.ACEITAR, lambda: self.responder(True), VERDE, VERDE_HOVER).pack(
             side="left", fill="x", expand=True)
         _botao(bt, "Recusar", lambda: self.responder(False), VERMELHO, VERMELHO_HOVER, padx=34).pack(
             side="left", padx=(E.px(10), 0))
@@ -122,6 +124,13 @@ class DialogoPedido:
         except Exception:
             pass
 
+    def _opcoes(self, op, info):
+        self.controle = self._opcao(op, "Controlar mouse e teclado", "Desligado: a pessoa só vê a tela", True)
+        self.sempre = self._opcao(op, "Sempre aceitar deste aparelho", "Entra direto nas próximas vezes", False)
+
+    def _resposta(self, aceito):
+        return {"aceito": aceito, "controle": self.controle.valor, "sempre": aceito and self.sempre.valor}
+
     def _opcao(self, pai, titulo, sub, valor):
         linha = tk.Frame(pai, bg=E.CARTAO, padx=E.px(14), pady=E.px(10))
         linha.pack(fill="x", pady=(0, E.px(8)))
@@ -129,6 +138,8 @@ class DialogoPedido:
         t.pack(side="left", fill="x", expand=True)
         tk.Label(t, text=titulo, bg=E.CARTAO, fg=E.TEXTO, font=E.fonte(10), anchor="w").pack(fill="x")
         tk.Label(t, text=sub, bg=E.CARTAO, fg="#77787C", font=E.fonte(8), anchor="w").pack(fill="x")
+        if valor is None:
+            return None
         sw = E.Interruptor(linha, valor)
         sw.pack(side="right")
         return sw
@@ -149,8 +160,7 @@ class DialogoPedido:
         if self._respondido:
             return
         self._respondido = True
-        self._responder({"aceito": aceito, "controle": self.controle.valor,
-                         "sempre": aceito and self.sempre.valor})
+        self._responder(self._resposta(aceito))
         self.janela.destroy()
 
     def cancelar(self):
@@ -159,6 +169,22 @@ class DialogoPedido:
             self.janela.destroy()
         except tk.TclError:
             pass
+
+
+class DialogoArquivos(DialogoPedido):
+    """Pedido para ver os arquivos deste computador. responder(dict): {aceito, gravar, sempre, respondeu}."""
+    TITULO = "Simba Remoto - pedido de arquivos"
+    FRASE = "quer acessar os arquivos deste computador"
+    ACEITAR = "Permitir"
+
+    def _opcoes(self, op, info):
+        self._opcao(op, "Ver e copiar arquivos", ", ".join(info.get("pastas") or []) or "Nenhuma pasta escolhida", None)
+        self.gravar = self._opcao(op, "Enviar arquivos para cá", "Desligado: a pessoa só vê e copia", True)
+        self.sempre = self._opcao(op, "Nunca mais perguntar para este aparelho", "Entra direto nas próximas vezes", False)
+
+    def _resposta(self, aceito):
+        return {"aceito": aceito, "gravar": self.gravar.valor, "respondeu": self.restante > 0,
+                "sempre": aceito and self.sempre.valor}
 
 
 def _area_util(janela):

@@ -38,6 +38,10 @@ def main():
         from .bandeja import main as bandeja_main
         bandeja_main()
         return
+    if "--arquivos" in args or "--arquivos-pedido" in args:
+        from . import rede_linux
+        (rede_linux.pedido if "--arquivos-pedido" in args else rede_linux.main)()
+        return
     if "--servidor" in args or "--aceitar-tudo" in args:
         import asyncio
         import logging

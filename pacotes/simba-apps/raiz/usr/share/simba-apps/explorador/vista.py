@@ -9,6 +9,7 @@ import utilidades as u
 import sys as _sys, os as _os  # noqa: E401
 _sys.path.insert(0, _os.path.expanduser("/usr/share/simba-apps/idiomas"))
 from simba_i18n import t as _t  # noqa: E402  (traduções: /usr/share/simba-apps/idiomas)
+import remoto  # noqa: E402
 
 # visão → (tamanho do ícone, largura do item) da grade
 GRADE = {
@@ -37,6 +38,7 @@ class Vista(Gtk.Overlay):
     def __init__(self, janela, gfile=None, lista=None, mostrar_local=False):
         super().__init__()
         self._sinais_modelo = []
+        self.aberta = True                     # fechada: as miniaturas que faltavam saem da fila
         self.janela = janela
         self.gfile = gfile
         self.mostrar_local = mostrar_local
@@ -54,10 +56,14 @@ class Vista(Gtk.Overlay):
             self.fonte = lista
             self.dirlist = None
         else:
-            self.dirlist = Gtk.DirectoryList.new(u.ATRIBUTOS, gfile)
-            self.dirlist.set_monitored(True)
-            self.dirlist.set_io_priority(GLib.PRIORITY_DEFAULT)
-            self.fonte = self.dirlist
+            if remoto.dentro(gfile.get_path()) and remoto.rapido():
+                self.dirlist = remoto.Lista(gfile, self._ordenar)
+                self.fonte = self.dirlist.loja
+            else:
+                self.dirlist = Gtk.DirectoryList.new(u.ATRIBUTOS, gfile)
+                self.dirlist.set_monitored(True)
+                self.dirlist.set_io_priority(GLib.PRIORITY_DEFAULT)
+                self.fonte = self.dirlist
             self._ligar(self.dirlist, "notify::loading", lambda *a: self._atualizar_vazio())
             self._ligar(self.dirlist, "notify::error", lambda *a: self._atualizar_vazio())
 
@@ -73,12 +79,18 @@ class Vista(Gtk.Overlay):
         self.set_child(self.rolagem)
         self.vazio = Gtk.Label(css_classes=["vazio"], valign=Gtk.Align.START, margin_top=60, visible=False)
         self.add_overlay(self.vazio)
-        self.carregando = Gtk.Spinner(spinning=True, valign=Gtk.Align.START, halign=Gtk.Align.CENTER, margin_top=40,
-                                      width_request=28, height_request=28, visible=False)
+        self.carregando = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.START,
+                                  halign=Gtk.Align.CENTER, margin_top=60, visible=False)
+        self.carregando.append(Gtk.Spinner(spinning=True, halign=Gtk.Align.CENTER, width_request=32, height_request=32))
+        if gfile is not None and remoto.dentro(gfile.get_path()):
+            self.carregando.append(Gtk.Label(label=_t("Buscando os arquivos no aparelho…"), css_classes=["vazio"]))
         self.add_overlay(self.carregando)
 
         self._montar_view()
         self._controles()
+        self._ligar(self.rolagem.get_hadjustment(), "notify::page-size", self._largura_mudou)
+        # a pasta já nasce carregando, sem sinal nenhum: sem isto uma pasta demorada parecia vazia
+        GLib.timeout_add(150, lambda: (self._sinais_modelo and self._atualizar_vazio(), False)[1])
 
     # ── modelo ─────────────────────────────────────────────────────────────
     def _filtrar(self, info, *_):
@@ -108,6 +120,14 @@ class Vista(Gtk.Overlay):
             va, vb = self._chave_nome(a), self._chave_nome(b)
         r = (va > vb) - (va < vb)
         return -r if self.desc else r
+
+    def _ordenar(self, infos):
+        """A mesma ordem de _comparar, para listas grandes (fora do laço do GTK)."""
+        infos.sort(key=self._chave_nome, reverse=self.desc)
+        if self.ordem != "nome":
+            infos.sort(key={"data": lambda i: i.get_attribute_uint64("time::modified"), "tamanho": lambda i: i.get_size(),
+                            "tipo": u.tipo_desc}[self.ordem], reverse=self.desc)
+        infos.sort(key=u.eh_pasta, reverse=True)
 
     def definir_ordem(self, ordem=None, desc=None):
         if ordem is not None:
@@ -143,9 +163,24 @@ class Vista(Gtk.Overlay):
             self.vazio.set_visible(False)
 
     def recarregar(self):
-        if self.dirlist:
+        if isinstance(self.dirlist, remoto.Lista):
+            self.dirlist.recarregar()
+        elif self.dirlist:
             self.dirlist.set_file(None)
             self.dirlist.set_file(self.gfile)
+
+    def _max_colunas(self):
+        """Quantas colunas cabem (com folga). O GridView monta umas 32 linhas inteiras de max_columns: com um número
+        grande fixo, abrir uma pasta cheia criava 2 mil itens (e pedia 2 mil miniaturas) para mostrar 50."""
+        larg = self.rolagem.get_width() or self.janela.get_width() or self.janela.get_default_size()[0] or 1200
+        return max(4, min(64, larg // (270 if self.visao == "blocos" else GRADE[self.visao][1])) + 1)
+
+    def _largura_mudou(self, *_):
+        def acertar():
+            if isinstance(self.view, Gtk.GridView) and self._sinais_modelo and self.view.get_max_columns() != self._max_colunas():
+                self.view.set_max_columns(self._max_colunas())
+            return False
+        GLib.idle_add(acertar)                 # o aviso chega no meio da distribuição do espaço
 
     # ── views ──────────────────────────────────────────────────────────────
     def _montar_view(self):
@@ -157,7 +192,7 @@ class Vista(Gtk.Overlay):
             self.view = Gtk.ListView(model=self.selecao, factory=self._fabrica(self._item_lista, self._ligar_lista),
                                      css_classes=["arquivos"], enable_rubberband=True)
         else:
-            self.view = Gtk.GridView(model=self.selecao, max_columns=64, min_columns=1, enable_rubberband=True,
+            self.view = Gtk.GridView(model=self.selecao, max_columns=self._max_colunas(), min_columns=1, enable_rubberband=True,
                                      css_classes=["arquivos"],
                                      factory=self._fabrica(self._item_bloco if v == "blocos" else self._item_grade,
                                                            self._ligar_bloco if v == "blocos" else self._ligar_grade))
@@ -221,7 +256,7 @@ class Vista(Gtk.Overlay):
                     pic.set_visible(True)
                     img.set_visible(False)
                 return False
-            u.pedir_miniatura(info, tam > 128, pronto)
+            u.pedir_miniatura(info, tam > 128, pronto, lambda: self.aberta and getattr(img, "_token", None) is token)
         else:
             img._token = None
 
@@ -546,6 +581,7 @@ class Vista(Gtk.Overlay):
             if GObject.signal_handler_is_connected(obj, hid):
                 obj.disconnect(hid)
         self._sinais_modelo = []
+        self.aberta = False
         self.filtro.set_filter_func(None)
         self.sorter.set_sort_func(None)
         if self.dirlist is not None:

@@ -205,6 +205,8 @@ def abrir_terminal(pasta):
 CACHE_MINI = HOME / ".cache/thumbnails"
 _falhas = set()
 _executor = ThreadPoolExecutor(max_workers=3)
+_executor_remoto = ThreadPoolExecutor(max_workers=6)      # esperam a rede, não o processador
+MAX_INTEIRO = 8 << 20
 IMAGENS = ("image/",)
 VIDEOS = ("video/",)
 
@@ -337,7 +339,35 @@ def status_arquivo(caminho_, info_=None):
     return None
 
 
-def _gerar(gfile, ct, mtime, grande, local=None):
+def _gerar_remota(origem, ct, uri, mtime, lado, destino, tam):
+    """Foto de um aparelho do Simba Remoto: ele manda a prévia pronta (alguns KB), não o arquivo."""
+    import remoto                              # aqui: o remoto usa este módulo
+    tmp = destino.with_suffix(f".{os.getpid()}.{threading.get_ident()}.png")
+    try:
+        b = remoto.miniatura(origem, lado)
+        if b:
+            ld = GdkPixbuf.PixbufLoader()
+            ld.write(b)
+            ld.close()
+            pb = ld.get_pixbuf()
+        elif ct.startswith(IMAGENS) and tam <= MAX_INTEIRO:      # aparelho que ainda não faz prévias
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(origem, lado, lado, True)
+            pb = pb.apply_embedded_orientation() or pb
+        else:
+            _falhas.add(uri)
+            return None
+        pb.savev(str(tmp), "png", ["tEXt::Thumb::URI", "tEXt::Thumb::MTime", "compression"], [uri, str(mtime), "1"])
+        tmp.replace(destino)
+        return str(destino)
+    except GLib.Error:
+        _falhas.add(uri)
+    except Exception:  # noqa: BLE001            a rede caiu: vale tentar de novo depois
+        pass
+    tmp.unlink(missing_ok=True)
+    return None
+
+
+def _gerar(gfile, ct, mtime, grande, local=None, mini=None):
     uri = gfile.get_uri()
     destino = _arquivo_mini(uri, grande)
     try:
@@ -352,6 +382,8 @@ def _gerar(gfile, ct, mtime, grande, local=None):
         return None
     lado = 512 if grande else 256
     destino.parent.mkdir(parents=True, exist_ok=True)
+    if mini is not None:
+        return _gerar_remota(origem, ct, uri, mtime, lado, destino, mini)
     tmp = destino.with_suffix(f".{os.getpid()}.{threading.get_ident()}.png")
     try:
         if ct == APK:
@@ -389,8 +421,9 @@ def _textura(caminho):
         return None
 
 
-def pedir_miniatura(info, grande, pronto):
+def pedir_miniatura(info, grande, pronto, vivo=None):
     """Gera/acha a miniatura em segundo plano; pronto(textura) no laço do GTK.
+    vivo(): o item ainda está na tela? (rolando rápido, os que já passaram não entram na frente)
     Nada de decodificar imagem na thread principal: abrir pasta/Início não engasga."""
     gfile = arquivo_de(info)
     ct = tipo(info)
@@ -407,12 +440,19 @@ def pedir_miniatura(info, grande, pronto):
     if not grande:
         pronta = info.get_attribute_byte_string("thumbnail::path") if info.has_attribute("thumbnail::path") else None
 
+    import remoto                              # aqui: o remoto usa este módulo
+    distante = remoto.dentro(gfile.get_path()) and remoto.rapido()
+
     def trabalho():
-        r = pronta if pronta and os.path.exists(pronta) else _gerar(gfile, ct, mtime, grande, local)
+        if vivo and not vivo():
+            return
+        r = pronta if pronta and os.path.exists(pronta) else _gerar(gfile, ct, mtime, grande, local,
+                                                                    info.get_size() if distante else None)
         tex = _textura(r) if r else None
         if tex is not None:
             GLib.idle_add(pronto, tex)
-    _executor.submit(trabalho)
+    # só depois de a janela montar os itens: as threads disputariam o Python com ela e a pasta demoraria a aparecer
+    GLib.idle_add(lambda: ((_executor_remoto if distante else _executor).submit(trabalho), False)[1], priority=GLib.PRIORITY_LOW)
 
 
 def mostrar_uso(barra, legenda, usado, total, curto=False):
@@ -446,7 +486,7 @@ def mini_no_icone(info, img):
         if getattr(img, "_token_mini", None) is token:
             img.set_from_paintable(tex)
         return False
-    pedir_miniatura(info, False, pronto)
+    pedir_miniatura(info, False, pronto, lambda: getattr(img, "_token_mini", None) is token)
 
 
 def tempo():

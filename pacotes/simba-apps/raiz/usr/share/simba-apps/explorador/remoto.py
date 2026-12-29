@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango
 
 import utilidades as u
 from operacoes import Cancelado
@@ -78,6 +78,136 @@ def api(acao, dados=None, prazo=100):
     if r.status >= 400:
         raise Falha(d.get("motivo") or "", r.status)
     return d
+
+
+# ── conteúdo das pastas dos aparelhos (direto do serviço: a montagem perguntaria arquivo por arquivo)
+def rapido():
+    """O serviço instalado já sabe dar a lista inteira e as miniaturas? (Simba Remoto 1.19)"""
+    try:
+        return bool(json.loads((BASE / "arquivos.json").read_text()).get("lista"))
+    except (OSError, ValueError):
+        return False
+
+
+_listas = {}          # caminho -> itens da última vez: reabrir uma pasta é na hora
+_icones = {}
+
+
+def _info(pasta, i):
+    f = Gio.FileInfo()
+    n, dir_ = i["n"], bool(i["d"])
+    ct = "inode/directory" if dir_ else Gio.content_type_guess(n, None)[0]
+    ic = _icones.get(ct)
+    if ic is None:
+        ic = _icones[ct] = (Gio.content_type_get_icon(ct), Gio.content_type_get_symbolic_icon(ct))
+    f.set_name(n)
+    f.set_display_name(n)
+    f.set_edit_name(n)
+    f.set_file_type(Gio.FileType.DIRECTORY if dir_ else Gio.FileType.REGULAR)
+    f.set_size(int(i["t"]))
+    f.set_icon(ic[0])
+    f.set_symbolic_icon(ic[1])
+    f.set_is_hidden(False)
+    f.set_is_symlink(False)
+    f.set_attribute_boolean("standard::is-backup", n.endswith("~"))
+    f.set_attribute_string("standard::fast-content-type", ct)
+    f.set_attribute_uint64("time::modified", max(0, int(i["m"])))
+    f.set_attribute_uint32("unix::mode", 0o40500 if dir_ else 0o100400)
+    for a, v in (("read", True), ("write", False), ("execute", dir_), ("trash", False), ("delete", False), ("rename", False)):
+        f.set_attribute_boolean(f"access::can-{a}", v)
+    f.set_attribute_object("standard::file", pasta.get_child(n))
+    return f
+
+
+class Lista(GObject.Object):
+    """Faz o papel do Gtk.DirectoryList para a pasta de um aparelho; os itens ficam em `loja`."""
+    loading = GObject.Property(type=bool, default=False)
+    error = GObject.Property(type=object)
+
+    def __init__(self, gfile, ordenar):
+        super().__init__()
+        self.gfile, self.ordenar = gfile, ordenar
+        self.loja = Gio.ListStore(item_type=Gio.FileInfo)
+        self.vez = 0
+        self.itens = None
+        self.recarregar()
+
+    def is_loading(self):
+        return self.loading
+
+    def get_error(self):
+        return self.error
+
+    def set_monitored(self, _sim):
+        self.vez += 1                          # página fechada: o que ainda vier não interessa
+
+    def recarregar(self):
+        self.vez += 1
+        vez, cam = self.vez, self.gfile.get_path()
+        self.error = None
+        self.loading = True
+
+        def mostrar(itens, infos):
+            if vez == self.vez and itens is not None:
+                self.itens = itens
+                self.loja.splice(0, self.loja.get_n_items(), infos)
+            return False
+
+        def fim(erro):
+            if vez == self.vez:
+                if erro:                       # saiu da rede ou tiraram a permissão: a lista guardada não vale mais
+                    _listas.pop(cam, None)
+                    self.itens = None
+                    self.loja.remove_all()
+                    self.error = GLib.Error(erro)
+                self.loading = False
+            return False
+
+        def corpo():
+            def preparar(itens):
+                infos = [_info(self.gfile, i) for i in itens]
+                self.ordenar(infos)            # chegar em ordem poupa a janela de ordenar milhares de itens
+                GLib.idle_add(mostrar, itens, infos)
+            erro = None
+            try:
+                velha = _listas.get(cam)
+                if velha is not None and self.itens is None:
+                    preparar(velha)
+                a, dentro_ = aparelho_de(cam)
+                if a is None:
+                    raise Falha(_t("O aparelho saiu da rede"))
+                nova = api("lista", {"id": a["id"], "c": dentro_ or "/"})["itens"]
+                _listas.pop(cam, None)
+                _listas[cam] = nova
+                while len(_listas) > 12:
+                    _listas.pop(next(iter(_listas)), None)
+                if nova != (velha if self.itens is None else self.itens):
+                    preparar(nova)
+            except Falha as e:
+                erro = str(e) or _t("O Simba Remoto não está respondendo")
+            GLib.idle_add(fim, erro)
+        threading.Thread(target=corpo, daemon=True).start()
+
+
+def miniatura(caminho, lado):
+    """JPEG da prévia feita no próprio aparelho; None se ele não sabe fazer desta."""
+    a, dentro_ = aparelho_de(caminho)
+    if a is None:
+        raise Falha("")
+    f = json.loads((BASE / "arquivos.json").read_text())
+    con = http.client.HTTPConnection("127.0.0.1", f["porta"], timeout=40)
+    try:
+        con.request("POST", "/api/mini", json.dumps({"id": a["id"], "c": dentro_, "lado": lado}),
+                    {"Authorization": "Basic " + base64.b64encode(f"simba:{f['senha']}".encode()).decode()})
+        r = con.getresponse()
+        b = r.read()
+    finally:
+        con.close()
+    if r.status in (404, 415):
+        return None
+    if r.status != 200:
+        raise Falha("", r.status)
+    return b
 
 
 def em_segundo_plano(fn, pronto):

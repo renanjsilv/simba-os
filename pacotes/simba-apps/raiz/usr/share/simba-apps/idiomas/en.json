@@ -3954,5 +3954,7 @@
   "O aparelho não está mais na rede": "The device is no longer on the network",
   "%1 não aceita receber arquivos seus": "%1 does not accept files from you",
   "Ver todos os aparelhos…": "See all devices…",
-  "Enviar com o Simba Remoto": "Send with Simba Remoto"
+  "Enviar com o Simba Remoto": "Send with Simba Remoto",
+  "Buscando os arquivos no aparelho…": "Getting the files from the device…",
+  "O aparelho saiu da rede": "The device left the network"
 }

@@ -21,6 +21,7 @@ import mimetypes
 import os
 import secrets
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -421,10 +422,18 @@ class _Local(_Base):
         def fn():
             self._entrar()
             d, rede = self._corpo(4 << 20), self.server.rede
+            if self.path == "/api/mini":
+                b = rede.miniatura(d.get("id"), str(d.get("c")), int(d.get("lado") or 256))
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                return self.wfile.write(b)
             acao = {"/api/pedir": lambda: rede.pedir(d["id"]),
                     "/api/abrir": lambda: rede.abrir(d["id"]),
                     "/api/enviar": lambda: rede.enviar(d["id"], d["arquivos"], d.get("destino") or ""),
                     "/api/cancelar": lambda: rede.cancelar(d["tid"]),
+                    "/api/lista": lambda: rede.listar_agora(d["id"], d["c"]),
                     "/api/ajustes": lambda: rede.ajustar(d)}.get(self.path)
             if not acao:
                 raise Erro(404, "não encontrado")
@@ -555,6 +564,7 @@ class Rede:
         self.castigo = {}           # ip -> até quando não pergunta de novo
         self.transf = {}            # tid -> dict
         self.cache = {}             # (id, caminho) -> (quando, itens)
+        self.abertas = {}           # id -> [(conexão, desde quando)] prontas para mais miniaturas
         self.senha = secrets.token_urlsafe(24)
         self.sair = threading.Event()
         self.sock = None
@@ -815,6 +825,48 @@ class Rede:
         self.cache[k] = (time.time(), itens)
         return itens
 
+    def listar_agora(self, aid, caminho):
+        """Para o explorador: a lista de uma vez, sem passar pela montagem (que perguntaria arquivo por arquivo)."""
+        antes = (self.cache.get((aid, caminho)) or (0, None))[1]
+        itens = self.listar_em(aid, caminho, novo=True)
+        if antes is not None and antes != itens and self.montador:
+            self.montador.renovar(aid)         # senão um arquivo novo aparece aqui e não abre lá
+        return {"itens": itens}
+
+    def miniatura(self, aid, caminho, lado):
+        """JPEG pequeno feito pelo outro aparelho. As conexões ficam abertas um pouco: vêm muitas em seguida."""
+        ficha = self._ficha(aid)
+        if not ficha:
+            raise Erro(401, "precisa de permissão")
+        while True:
+            with self.trava:
+                vivas = self.abertas.setdefault(aid, [])
+                con, quando = vivas.pop() if vivas else (None, 0)
+            if con and time.monotonic() - quando > 12:       # o outro lado fecha aos 20 s
+                con.close()
+                continue
+            usada = con is not None
+            con = con or self.ligar(aid)
+            try:
+                con.sock.settimeout(30)
+                con.request("GET", f"/mini?c={quote(caminho, safe='')}&l={lado}", None,
+                            {"Authorization": f"Bearer {ficha}", "Connection": "keep-alive"})
+                r = con.getresponse()
+                b = r.read(4 << 20)
+            except (OSError, http.client.HTTPException):
+                con.close()
+                if usada:
+                    continue                   # caiu enquanto esperava: tenta numa nova
+                raise Erro(503, "a conexão com o aparelho caiu")
+            if r.status == 200 and not r.will_close and r.isclosed():
+                with self.trava:
+                    vivas.append((con, time.monotonic()))
+            else:
+                con.close()
+            if r.status != 200:
+                raise Erro(r.status, "sem prévia")
+            return b
+
     def esquecer(self, aid):
         with self.trava:
             self.fichas_curtas.pop(aid, None)
@@ -1010,7 +1062,7 @@ def publicar_aparelhos(rede):
 
 
 def publicar_local(rede):
-    _privado(_ficha_local(), json.dumps({"porta": rede.porta_local, "senha": rede.senha, "pid": os.getpid()}))
+    _privado(_ficha_local(), json.dumps({"porta": rede.porta_local, "senha": rede.senha, "pid": os.getpid(), "lista": 1}))
 
 
 def local(acao, dados=None, prazo=100):
@@ -1074,7 +1126,7 @@ class MontagemRclone:
                    "RCLONE_WEBDAV_USER": "simba", "RCLONE_WEBDAV_PASS": oculta, "RCLONE_WEBDAV_VENDOR": "other",
                    "RCLONE_CONFIG": "/dev/null", "GOMEMLIMIT": "64MiB"}
             proc = subprocess.Popen(
-                ["rclone", "mount", ":webdav:", str(p), "--read-only", "--vfs-cache-mode", "off", "--dir-cache-time", "1s",
+                ["rclone", "mount", ":webdav:", str(p), "--read-only", "--vfs-cache-mode", "off", "--dir-cache-time", "3s",
                  "--attr-timeout", "1s", "--poll-interval", "0", "--retries", "1", "--low-level-retries", "2",
                  "--timeout", "30s", "--contimeout", "5s", "--buffer-size", "4M", "--no-checksum", "--umask", "077",
                  "--log-level", "ERROR"], env=amb, stdin=subprocess.DEVNULL)
@@ -1088,6 +1140,12 @@ class MontagemRclone:
             proc.kill()
             proc.wait()
             raise Erro(500, "não consegui abrir a pasta do aparelho")
+
+    def renovar(self, aid):
+        """A pasta mudou no aparelho: a montagem esquece as listas que guardou."""
+        m = self.ativas.get(aid)
+        if m and m[0].poll() is None:
+            m[0].send_signal(signal.SIGHUP)
 
     def soltar(self, aid):
         with self.trava:

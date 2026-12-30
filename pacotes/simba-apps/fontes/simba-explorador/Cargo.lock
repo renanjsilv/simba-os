@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "simba-explorador"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "gdk-pixbuf",
  "gtk4",

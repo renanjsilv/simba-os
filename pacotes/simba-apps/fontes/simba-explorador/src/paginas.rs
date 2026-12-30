@@ -715,7 +715,14 @@ impl Lateral {
                     b.connect_clicked(fr!(j, _ => { cfg::grava(k, !cfg::b(k)); glib::idle_add_local_once(crate::janela::atualizar_laterais) }));
                     c.append(&b);
                 }
-                let row = gtk::ListBoxRow::builder().child(&c).tooltip_text(&i.nome).build();
+                let row = gtk::ListBoxRow::builder().child(&c).has_tooltip(true).build();
+                // o nome inteiro só aparece quando não coube: a dica cobria o item de baixo e engolia o clique
+                let l = l.downgrade();
+                row.connect_query_tooltip(move |_, _, _, _, d| {
+                    let Some(l) = l.upgrade().filter(|l| l.layout().is_ellipsized()) else { return false };
+                    d.set_text(Some(&l.label()));
+                    true
+                });
                 if let Some(p) = i.solta {
                     j.alvo_pasta(&row, p);
                 }

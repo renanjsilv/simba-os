@@ -88,7 +88,7 @@ impl Local {
     /// Só os lugares do sistema têm capa; pastas comuns, discos e buscas ficam com o título simples.
     pub fn tem_capa(&self) -> bool {
         match self {
-            Local::Busca(..) => false,
+            Local::Busca(..) | Local::Galeria => false,
             Local::Arq(f) => matches!(f.uri().as_str(), "network:///" | "trash:///"),
             _ => true,
         }
@@ -130,7 +130,13 @@ impl Local {
         gio::ThemedIcon::new(n).upcast()
     }
     /// Caminho clicável até aqui (sem o próprio lugar, que é o título).
+    /// Caminho até aqui, com o lugar atual no fim.
     fn migalhas(&self) -> Vec<(String, Local)> {
+        let mut v = self.pais();
+        v.push((self.titulo(), self.clone()));
+        v
+    }
+    fn pais(&self) -> Vec<(String, Local)> {
         match self {
             Local::Busca(p, _) => vec![(pasta(p).titulo(), pasta(p))],
             Local::Arq(f) => {
@@ -281,34 +287,45 @@ impl Janela {
     pub fn nova(app: &adw::Application) -> Rc<Self> {
         let win = adw::ApplicationWindow::builder().application(app).title(t("Explorador de Arquivos")).default_width(1280).default_height(820).width_request(420).height_request(360).icon_name(APP_ID).css_classes(["explorador"]).build();
         let caixa = |v: bool, n: i32| gtk::Box::new(if v { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }, n);
-        // topo: navegação, abas (só com mais de uma) e botões da janela
+        // topo: abas e botões da janela; embaixo, a navegação: setas, caminho e pesquisa
         let abas = adw::TabView::new();
         let topo = caixa(false, 2);
         topo.add_css_class("topo");
+        let nav = caixa(false, 2);
+        nav.add_css_class("navegacao");
         for (i, a, d) in [("go-previous-symbolic", "win.voltar", "Voltar (Alt+←)"), ("go-next-symbolic", "win.avancar", "Avançar (Alt+→)"), ("go-up-symbolic", "win.acima", "Subir um nível (Alt+↑)"), ("view-refresh-symbolic", "win.atualizar", "Atualizar (F5)")] {
-            topo.append(&botao(i, a, &t(d)));
+            nav.append(&botao(i, a, &t(d)));
         }
-        let faixa = adw::TabBar::builder().view(&abas).autohide(true).expand_tabs(false).hexpand(true).build();
-        topo.append(&faixa);
-        topo.append(&botao("tab-new-symbolic", "win.nova-aba", &t("Nova aba (Ctrl+T)")));
+        let faixa = adw::TabBar::builder().view(&abas).autohide(false).expand_tabs(false).build();
+        // largura só das abas que existem (o "+" fica logo depois da última), encolhendo quando são muitas
+        let so_abas = arte::SoAbas::nova(&faixa);
+        topo.append(&so_abas);
+        topo.append(&botao("list-add-symbolic", "win.nova-aba", &t("Nova aba (Ctrl+T)")));
+        topo.append(&gtk::Box::builder().hexpand(true).build());
         topo.append(&gtk::WindowControls::new(gtk::PackType::End));
 
-        // capa: caminho, título e resumo por cima do desenho
-        let capa = arte::Capa::nova();
         let migalhas = caixa(false, 0);
         migalhas.add_css_class("caminho");
         let endereco = gtk::Entry::builder().hexpand(true).css_classes(["endereco"]).build();
         let pilha = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).transition_duration(100).vhomogeneous(false).build();
         let rol = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).hexpand(true).child(&migalhas).build();
-        rol.hadjustment().connect_changed(|a| a.set_value(a.upper() - a.page_size())); // caminho comprido: mostra o final
+        rol.hadjustment().connect_changed(|a| { let a = a.clone(); glib::idle_add_local_once(move || a.set_value(a.upper() - a.page_size())); }); // caminho comprido: mostra o final
         pilha.add_named(&rol, Some("migalhas"));
         pilha.add_named(&endereco, Some("entrada"));
+        pilha.add_css_class("barra-caminho");
+        nav.append(&pilha);
+        let pesquisa = gtk::SearchEntry::builder().css_classes(["procurar"]).width_chars(10).max_width_chars(28).build();
+        nav.append(&pesquisa);
+
+        // capa (só nos lugares do sistema): título e resumo por cima do desenho
+        let capa = arte::Capa::nova();
         let titulo = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["capa-titulo", "serifa"]).build();
         let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["capa-sub"]).build();
         let txt = caixa(true, 0);
         txt.add_css_class("capa-texto");
         txt.set_valign(gtk::Align::End);
-        [pilha.upcast_ref::<gtk::Widget>(), titulo.upcast_ref(), sub.upcast_ref()].into_iter().for_each(|w| txt.append(w));
+        txt.append(&titulo);
+        txt.append(&sub);
         let sobre = gtk::Overlay::builder().child(&capa).build();
         sobre.add_overlay(&txt);
 
@@ -342,8 +359,6 @@ impl Janela {
         }
         com.append(&da_lixeira);
         com.append(&gtk::Box::builder().hexpand(true).build());
-        let pesquisa = gtk::SearchEntry::builder().css_classes(["procurar"]).width_chars(10).max_width_chars(30).build();
-        com.append(&pesquisa);
         let bt_painel = gtk::ToggleButton::builder().icon_name("sidebar-show-right-symbolic").tooltip_text(t("Painel de detalhes (Alt+Shift+P)")).css_classes(["flat", "icone"]).build();
         com.append(&bt_painel);
 
@@ -378,7 +393,9 @@ impl Janela {
         meio.set_margin_end(26);
         est.set_margin_end(26);
         let alca = gtk::WindowHandle::builder().child(&topo).margin_end(10).build();
+        nav.set_margin_end(26);
         centro.append(&alca);
+        centro.append(&nav);
         centro.append(&meio);
         centro.append(&est);
         let paned = gtk::Paned::builder().start_child(&lateral.raiz).end_child(&centro).position(cfg::v("lateral").as_i64().unwrap_or(230) as i32).shrink_start_child(false).shrink_end_child(false).resize_start_child(false).css_classes(["sem-linha"]).build();
@@ -405,6 +422,7 @@ impl Janela {
         for w in [&rot_ordem, &rot_visao, &rot_novo] {
             b.add_setter(w, "visible", Some(&nao));
         }
+        b.add_setter(&pesquisa, "max-width-chars", Some(&14.to_value()));
         b.add_setter(&ao_lado, "visible", Some(&nao));
         b.add_setter(&lateral.raiz, "visible", Some(&nao));
         win.add_breakpoint(b);
@@ -477,10 +495,6 @@ impl Janela {
             }
         }));
         rol.add_controller(g);
-        self.titulo.set_tooltip_text(Some(&t("Clique para digitar um endereço (Ctrl+L)")));
-        let g = gtk::GestureClick::new();
-        g.connect_released(fr!(j, _, _, _, _ => j.editar_caminho(true)));
-        self.titulo.add_controller(g);
         self.endereco.connect_activate(fr!(j, e => j.digitado(&e.text())));
         let k = gtk::EventControllerKey::new();
         let f = Rc::downgrade(self);
@@ -886,8 +900,10 @@ impl Janela {
         while let Some(c) = self.migalhas.first_child() {
             self.migalhas.remove(&c);
         }
-        for (r, d) in l.migalhas() {
-            let b = gtk::Button::builder().label(r).css_classes(["flat"]).build();
+        let v = l.migalhas();
+        let ultimo = v.len() - 1;
+        for (i, (r, d)) in v.into_iter().enumerate() {
+            let b = gtk::Button::builder().label(r).css_classes(if i == ultimo { vec!["flat", "atual"] } else { vec!["flat"] }).build();
             let (j, d2) = (self.clone(), d.clone());
             b.connect_clicked(fr!(j, _ => j.ir(d2.clone(), None)));
             if let Some(p) = d.caminho() {
@@ -900,6 +916,7 @@ impl Janela {
                     let j = self.clone();
                     s.set_create_popup_func(fr!(j, mb => j.subpastas(mb, &p)));
                 }
+                None if i == ultimo => continue,
                 None => s.set_sensitive(false),
             }
             self.migalhas.append(&s);
@@ -996,20 +1013,20 @@ impl Janela {
         let baixa = self.win.height().max(if self.win.is_mapped() { 0 } else { self.win.default_height() }) < 640;
         let sem = modo == "nenhuma" || !self.aba().is_some_and(|a| a.local().tem_capa());
         if sem { self.centro.add_css_class("sem-capa") } else { self.centro.remove_css_class("sem-capa") }
-        self.capa.set_opacity(if sem { 0.0 } else { 1.0 });
-        let r = self.centro.has_css_class("recolhida");
-        self.sub.set_visible(!r);
-        let alvo = match (modo.as_str(), r) {
-            (_, true) => 78,
-            _ if sem => 104,
-            ("grande", _) if !baixa => 208,
-            _ => 148,
+        if let Some(p) = self.capa.parent() {
+            p.set_visible(!sem);
+        }
+        // descendo a lista, a capa sai de vez e deixa o espaço para os arquivos
+        let alvo = match modo.as_str() {
+            _ if self.centro.has_css_class("recolhida") => 0,
+            "grande" if !baixa => arte::ALTURA,
+            _ => 88,
         };
         if let Some(a) = self.anim.take() {
             a.skip();
         }
         let de = self.capa.height();
-        if !anima || de == 0 || de == alvo {
+        if !anima || sem || de == alvo {
             return self.capa.altura(alvo);
         }
         let c = self.capa.downgrade();
@@ -1069,8 +1086,9 @@ impl Janela {
         self.da_selecao.set_visible(tem && !lixo);
         self.pode_colar();
         let Some(v) = v else {
-            self.estado.set_label("");
-            self.sub.set_label(&paginas::resumo(&l));
+            let r = paginas::resumo(&l);
+            self.estado.set_label(if l.tem_capa() { "" } else { &r });
+            self.sub.set_label(&r);
             self.painel.mostrar(&[], None);
             return;
         };
@@ -1083,7 +1101,6 @@ impl Janela {
                 s += &format!(", {}", u::tamanho(b));
             }
         }
-        self.estado.set_label(&s);
         let sub = match &l {
             Local::Busca(p, _) if v.carregando() => tf!("Procurando em %1…", pasta(p).titulo()),
             Local::Busca(..) => match n {
@@ -1111,6 +1128,7 @@ impl Janela {
                 s
             }
         };
+        self.estado.set_label(if tem { &s } else { &sub });
         self.sub.set_label(&sub);
         if self.painel.raiz.is_visible() {
             let pasta = if let Local::Arq(f) = &l { u::info_de(f) } else { None };

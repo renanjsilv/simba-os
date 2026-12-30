@@ -121,6 +121,8 @@ fn com_alfa(c: gdk::RGBA, a: f32) -> gdk::RGBA {
 }
 
 // ── capas ───────────────────────────────────────────────────────────────────
+/// Altura da capa grande.
+pub const ALTURA: i32 = 120;
 /// (id, nome, escura, foco vertical, PNG 640×360 em pixel art)
 pub static CENAS: [(&str, &str, bool, f32, &[u8]); 9] = [
     ("claro-floresta", "Floresta clara", false, 0.62, include_bytes!("../dados/capas/claro-floresta.png")),
@@ -139,8 +141,8 @@ macro_rules! lugares {
         [$(($chave, include_bytes!(concat!("../dados/lugares/", $n, "-claro.png")), include_bytes!(concat!("../dados/lugares/", $n, "-escuro.png")))),*]
     };
 }
-static LUGARES: [(&str, &[u8], &[u8]); 7] = lugares!(
-    "inicio" => "inicio", "galeria" => "galeria", "computador" => "computador", "remoto" => "remoto",
+static LUGARES: [(&str, &[u8], &[u8]); 6] = lugares!(
+    "inicio" => "inicio", "computador" => "computador", "remoto" => "remoto",
     "nuvem" => "nuvem", "network:///" => "rede", "trash:///" => "lixeira"
 );
 
@@ -151,7 +153,7 @@ mod imp_capa {
         pub tex: RefCell<Option<gdk::Texture>>,
         pub foco: Cell<f32>,
         pub pixel: Cell<bool>,
-        /// Arte larga feita para a capa: presa embaixo à direita, 1 ponto do desenho = 2 da tela.
+        /// Arte larga feita para a capa: presa à direita, 1 ponto do desenho = 1,5 da tela.
         pub faixa: Cell<bool>,
         pub altura: Cell<i32>,
         pub vez: Cell<u64>,
@@ -179,17 +181,18 @@ mod imp_capa {
             s.push_rounded_clip(&gsk::RoundedRect::from_rect(ret(0.0, 0.0, l, a), 16.0));
             let (tl, ta) = (tex.width() as f32, tex.height() as f32);
             // a escala usa a altura da capa aberta: recolher não faz a imagem mudar de tamanho
-            let mut k = (l / tl).max(a.max(200.0) / ta);
+            let mut k = (l / tl).max(a.max(ALTURA as f32) / ta);
             if self.pixel.get() {
                 let d = w.native().and_then(|n| n.surface()).map(|x| x.scale() as f32).unwrap_or(1.0);
                 k = (k * d).ceil() / d; // pixels inteiros: a arte fica nítida em qualquer tela
             }
             if self.faixa.get() {
                 let d = w.native().and_then(|n| n.surface()).map(|x| x.scale() as f32).unwrap_or(1.0);
-                k = (2.0 * d).round().max((l * d / tl).ceil()) / d;
+                // o que faltar à esquerda fica debaixo do degradê; só janela enorme aumenta o desenho
+                k = ((1.5 * d * 2.0).round() / (2.0 * d)).max(l * 0.72 * 3.0 / tl) / 3.0; // a textura vem com cada ponto em 3×3
             }
             let (il, ia) = (tl * k, ta * k);
-            let filtro = if self.pixel.get() { gsk::ScalingFilter::Nearest } else { gsk::ScalingFilter::Trilinear };
+            let filtro = if self.pixel.get() && !self.faixa.get() { gsk::ScalingFilter::Nearest } else { gsk::ScalingFilter::Trilinear };
             s.append_scaled_texture(&tex, filtro, &ret(l - il, -((ia - a) * self.foco.get()).round(), il, ia));
             let c = cores();
             let f = mix(c.fundo, c.texto, if c.escuro { 0.045 } else { 0.015 });
@@ -225,7 +228,14 @@ impl Capa {
         let vez = i.vez.get() + 1;
         i.vez.set(vez);
         let desenho = |png: &'static [u8], foco: f32, faixa: bool| {
-            *i.tex.borrow_mut() = gdk::Texture::from_bytes(&glib::Bytes::from_static(png)).ok();
+            let b = glib::Bytes::from_static(png);
+            *i.tex.borrow_mut() = if faixa {
+                // 3× em blocos e depois reduzida: em 1,5 os pontos continuam nítidos e do mesmo tamanho
+                Pixbuf::from_stream(&gio::MemoryInputStream::from_bytes(&b), gio::Cancellable::NONE).ok()
+                    .and_then(|p| p.scale_simple(p.width() * 3, p.height() * 3, gdk_pixbuf::InterpType::Nearest)).map(|p| mini::textura(&p))
+            } else {
+                gdk::Texture::from_bytes(&b).ok()
+            };
             i.foco.set(foco);
             i.pixel.set(true);
             i.faixa.set(faixa);
@@ -233,7 +243,7 @@ impl Capa {
         };
         if escolha.is_empty() {
             let l = LUGARES.iter().find(|l| l.0 == lugar).unwrap_or(&LUGARES[0]);
-            return desenho(if cores().escuro { l.2 } else { l.1 }, 1.0, true);
+            return desenho(if cores().escuro { l.2 } else { l.1 }, 0.42, true);
         }
         if let Some(id) = escolha.strip_prefix("cena:") {
             let c = CENAS.iter().find(|c| c.0 == id).unwrap_or(&CENAS[0]);
@@ -259,6 +269,59 @@ impl Capa {
                 }
             }
         });
+    }
+}
+
+// ── faixa de abas ───────────────────────────────────────────────────────────
+mod imp_abas {
+    use super::*;
+    use adw::prelude::*;
+    #[derive(Default)]
+    pub struct SoAbas {
+        pub faixa: RefCell<Option<adw::TabBar>>,
+    }
+    #[glib::object_subclass]
+    impl ObjectSubclass for SoAbas {
+        const NAME: &'static str = "SimbaSoAbas";
+        type Type = super::SoAbas;
+        type ParentType = gtk::Widget;
+    }
+    impl ObjectImpl for SoAbas {
+        fn dispose(&self) {
+            if let Some(f) = self.faixa.take() {
+                f.unparent();
+            }
+        }
+    }
+    impl WidgetImpl for SoAbas {
+        fn measure(&self, o: gtk::Orientation, n: i32) -> (i32, i32, i32, i32) {
+            let f = self.faixa.borrow();
+            let Some(f) = f.as_ref() else { return (0, 0, -1, -1) };
+            let (min, nat, _, _) = f.measure(o, n);
+            let abas = f.view().map_or(1, |v| v.n_pages().max(1));
+            (min, if o == gtk::Orientation::Vertical { nat } else { min.max(212 * abas + 6) }, -1, -1)
+        }
+        fn size_allocate(&self, l: i32, a: i32, b: i32) {
+            if let Some(f) = &*self.faixa.borrow() {
+                f.allocate(l, a, b, None);
+            }
+        }
+    }
+}
+glib::wrapper! {
+    /// Barra de abas com a largura só das que existem (a do Adwaita pede sempre a mesma).
+    pub struct SoAbas(ObjectSubclass<imp_abas::SoAbas>) @extends gtk::Widget, @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+impl SoAbas {
+    pub fn nova(f: &adw::TabBar) -> Self {
+        let s: Self = glib::Object::new();
+        f.set_parent(&s);
+        *s.imp().faixa.borrow_mut() = Some(f.clone());
+        let w = s.downgrade();
+        if let Some(v) = f.view() {
+            v.connect_n_pages_notify(move |_| if let Some(w) = w.upgrade() { w.queue_resize(); });
+        }
+        s
     }
 }
 

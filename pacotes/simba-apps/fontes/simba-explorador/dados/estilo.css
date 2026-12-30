@@ -8,8 +8,13 @@ window.explorador { background: @FUNDO@; }
 window, dialog, popover > contents, popover > arrow { color: @TEXTO@; }
 .serifa { font-family: "Noto Serif Display", "Noto Serif", "Liberation Serif", serif; }
 
-/* topo: navegação, abas e botões da janela */
-.topo { min-height: 44px; padding: 4px 0 0 0; }
+/* topo: abas e botões da janela; navegação: setas, caminho e pesquisa */
+.topo { min-height: 38px; padding: 4px 0 0 0; }
+.navegacao { padding: 4px 0 8px 0; }
+.navegacao .procurar { margin-left: 14px; }
+.navegacao button.flat { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; }
+.navegacao button.flat image { -gtk-icon-size: 15px; }
+.barra-caminho { margin-left: 8px; min-height: 34px; background: @PAPEL@; border-radius: 9px; box-shadow: inset 0 0 0 1px @LINHA@; }
 .topo button.flat { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; }
 .topo button.flat image { -gtk-icon-size: 15px; }
 windowcontrols > button { min-width: 34px; min-height: 32px; padding: 0; margin: 0 1px; border-radius: 8px; background: none; box-shadow: none; }
@@ -24,22 +29,20 @@ tabbar tab:selected { background: none; color: @TEXTO@; font-weight: 700; box-sh
 tabbar .separator { opacity: 0; }
 
 /* capa */
-.capa-texto { padding: 0 30px 24px 30px; transition: padding 200ms ease-out; }
-.capa-titulo { font-size: 46px; font-weight: 500; letter-spacing: -0.5px; margin: 2px 0 6px 0; transition: font-size 200ms ease-out; }
+.capa-texto { padding: 0 24px 16px 24px; }
+.capa-titulo { font-size: 31px; font-weight: 500; letter-spacing: -0.3px; margin: 0 0 3px 0; }
 .capa-sub { font-size: 13px; color: mix(@FUNDO@, @TEXTO@, 0.72); }
-.recolhida .capa-texto { padding: 0 24px 9px 24px; }
-.recolhida .capa-titulo { font-size: 25px; margin: 0; }
-.sem-capa .capa-texto { padding: 0 4px 10px 4px; }
-.sem-capa .capa-titulo { font-size: 30px; margin: 0 0 3px 0; }
-.sem-capa.recolhida .capa-titulo { font-size: 25px; margin: 0; }
-.caminho button { min-height: 24px; padding: 0 4px; font-weight: normal; font-size: 13px; border-radius: 6px; color: mix(@FUNDO@, @TEXTO@, 0.72); }
-.caminho button:hover { color: @TEXTO@; }
-.caminho menubutton > button { min-width: 16px; padding: 0; }
-.caminho menubutton image { -gtk-icon-size: 10px; }
-entry.endereco { min-height: 30px; font-size: 13px; background: @PAPEL@; border-radius: 8px; box-shadow: inset 0 0 0 1px @FORTE@; outline: none; }
+.recolhida .capa-texto { opacity: 0; }
+.caminho { padding: 0 6px; }
+.caminho button.flat { min-width: 0; min-height: 26px; padding: 0 6px; font-weight: normal; font-size: 14px; border-radius: 6px; color: mix(@FUNDO@, @TEXTO@, 0.72); }
+.caminho button.flat:hover { color: @TEXTO@; }
+.caminho button.flat.atual { color: @TEXTO@; font-weight: 600; }
+.caminho menubutton > button { min-width: 18px; min-height: 26px; padding: 0; }
+.caminho menubutton > button image { -gtk-icon-size: 10px; }
+entry.endereco { min-height: 34px; font-size: 14px; background: @PAPEL@; border-radius: 8px; box-shadow: inset 0 0 0 1px @FORTE@; outline: none; }
 
 /* comandos */
-.comandos { padding: 12px 0 10px 0; }
+.comandos { padding: 4px 0 8px 0; }
 .comandos button { min-height: 32px; padding: 0 10px; border-radius: 8px; font-weight: normal; font-size: 14px; }
 .comandos .icone > button, .comandos button.icone { padding: 0 8px; }
 .comandos .novo label { font-weight: 700; }

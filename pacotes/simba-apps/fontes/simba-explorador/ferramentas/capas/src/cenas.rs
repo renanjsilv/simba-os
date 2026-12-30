@@ -514,10 +514,10 @@ fn lixeira_b(t: &mut Tela, m: &Tom) {
     // trajetória
     for k in 0..46 { let f = k as f32 / 45.0; if k % 2 == 0 { t.px(596 + (f * 196.0) as i32, (58.0 - 50.0 * (f * 2.6).sin() * f.sqrt() + 14.0 * f) as i32, m.c[6]); } }
     let folha = |t: &mut Tela, x: i32, y: i32, inc: i32| { for j in 0..20 { let dx = j * inc / 10; t.ret(x + dx - 1, y + j, 17, 1, m.c[8]); if j > 0 && j < 19 { t.ret(x + dx, y + j, 15, 1, m.papel); if j % 4 == 2 { t.ret(x + dx + 3, y + j, if j > 13 { 5 } else { 9 }, 1, m.c[7]); } } } };
-    folha(t, 628, 40, 5); folha(t, 672, 14, -6); folha(t, 738, 6, 4); folha(t, 880, 24, -5);
+    folha(t, 628, 44, 5); folha(t, 672, 21, -6); folha(t, 738, 15, 4); folha(t, 880, 32, -5);
     // avião de papel
-    for k in 0..11 { t.ret(842 + k, 9 + k / 2, 30 - k * 5 / 2, 1, m.papel); }
-    for (a, b, c, d) in [(842, 9, 872, 9), (842, 9, 853, 15), (853, 15, 872, 9), (853, 15, 855, 21), (855, 21, 861, 13)] { t.linha(a, b, c, d, m.c[9]); }
+    for k in 0..11 { t.ret(842 + k, 16 + k / 2, 30 - k * 5 / 2, 1, m.papel); }
+    for (a, b, c, d) in [(842, 16, 872, 16), (842, 16, 853, 22), (853, 22, 872, 16), (853, 22, 855, 28), (855, 28, 861, 20)] { t.linha(a, b, c, d, m.c[9]); }
     // cesto aramado
     for y in 48..94i32 { let l = 27 - (y - 48) / 6; for x in (800 - l)..=(800i32 + l) { let d = (x + y).rem_euclid(7) == 0 || (x - y).rem_euclid(7) == 0; t.px(x, y, if (x - 800).abs() >= l - 1 { m.c[9] } else if d { m.c[8] } else { m.c[4] }); } }
     for (x, y) in [(784, 46), (793, 43), (803, 45), (813, 46), (798, 38), (808, 39)] { papel_bola(t, m, x, y, 5.0); }

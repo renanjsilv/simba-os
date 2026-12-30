@@ -22,6 +22,9 @@ from gi.repository import Adw, Gdk, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, "/usr/share/simba-apps/idiomas")
 from simba_i18n import t as _t  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anexos  # noqa: E402
+
 try:
     gi.require_version("GtkSource", "5")
     from gi.repository import GtkSource  # noqa: E402
@@ -211,8 +214,7 @@ def abrir_link(janela, url):
         return
     caminho = url[7:] if url.startswith("file://") else url
     if Path(caminho).expanduser().exists():
-        subprocess.Popen(["xdg-open", str(Path(caminho).expanduser())], start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        anexos.abrir(caminho)
     else:
         Gtk.show_uri(janela, url, Gdk.CURRENT_TIME)
 

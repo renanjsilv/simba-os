@@ -20,15 +20,15 @@ from simba_i18n import t as _t  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ia_local  # noqa: E402
 import ia_nuvem  # noqa: E402
+import contas  # noqa: E402
+from contas import base  # noqa: E402
 
 HOME = Path.home()
 CONFIG = HOME / ".config/agentes/config.json"
 ESTADO = HOME / ".local/state/agentes"
 USO = HOME / ".local/state/simba/agents/usage"
 SIMBA_PADRAO = HOME / ".config/simba/defaults/agent"
-USO_ID = {"cursor-agent": "cursor"}  # nome do arquivo de uso quando difere do id
-SIMBA_CONHECE = {"pi", "omp", "opencode", "claude", "codex", "grok", "agy", "openclaw", "hermes", "copilot",
-                 "crush", "cursor-agent", "muse"}
+SIMBA_CONHECE = {"omp", "opencode", "claude", "codex", "grok", "agy", "openclaw", "hermes"}
 
 # Campos de cada agente:
 #   cmd         comando base (modo livre: o agente edita e executa sem perguntar)
@@ -75,18 +75,6 @@ AGENTES = {
                  "verifica": ["opencode", "auth", "list", "--format", "json"], "verificaJson": "connections",
                  # Sem conta, usa os modelos grátis do OpenCode ("…-free"): é o "Começar grátis".
                  "gratis": True},
-    "copilot":  {"nome": "GitHub Copilot", "modelo": "GitHub",
-                 "cmd": ["copilot", "--allow-all"],
-                 # sem --allow-all, o modo -p nega as ferramentas que pediriam aprovação
-                 "cmdSeguro": ["copilot"],
-                 "prompt": ["-p", "{p}"], "continue": ["--continue", "-p", "{p}"],
-                 "login": ["copilot", "login"], "conta": [".copilot/config.json"]},
-    "cursor-agent": {"nome": "Cursor", "modelo": "Cursor",
-                     "cmd": ["cursor-agent", "--yolo", "--trust"],
-                     # sem --force/--yolo, comandos não são executados no modo print
-                     "cmdSeguro": ["cursor-agent", "--trust"],
-                     "prompt": ["agent", "-p", "{p}"], "continue": ["agent", "-p", "{p}"],
-                     "login": ["cursor-agent", "login"], "conta": [".cursor/cli-config.json"]},
     "grok":     {"nome": "Grok", "modelo": "xAI",
                  "cmd": ["grok", "--permission-mode", "bypassPermissions"],
                  "prompt": ["--", "{p}"], "continue": ["--", "{p}"],
@@ -94,32 +82,6 @@ AGENTES = {
                  # `grok models` sempre sai com 0; o texto é que diz se entrou ("You are not authenticated.")
                  "verifica": ["grok", "models"], "verificaSaida": r"\byou are logged in\b",
                  "verificaSaidaNegada": r"\bnot (authenticated|logged in)\b|\bsign in\b"},
-    # Muse Code (Meta). O contributor mode (a Meta treina com o que for enviado) vem ligado nas
-    # assinaturas: aqui fica sempre desligado.
-    "muse":     {"nome": "Muse Code", "modelo": "Meta",
-                 "cmd": ["muse", "exec", "--json", "--contributor-mode", "off", "--disable-request-user-input",
-                         "--yolo"],
-                 # sem escrita e sem terminal; "never" porque não há quem responda a um pedido de aprovação
-                 "cmdSeguro": ["muse", "exec", "--json", "--contributor-mode", "off", "--disable-request-user-input",
-                               "--disable-write", "--disable-shell", "--approval-mode", "never"],
-                 "prompt": ["{p}"], "retomar": ["--session-id", "{s}", "--allow-workspace-switch", "{p}"],
-                 "login": ["muse", "login"], "conta": [".config/muse/auth.json"], "contaJson": "providers",
-                 "env": "META_API_KEY"},
-    # O Muse sem conta, sem chave e sem custo: o modelo grátis da Meta servido pelo OpenCode. Só
-    # aparece enquanto a lista do OpenCode tiver um (ver modelo_muse_gratis).
-    "muse-gratis": {"nome": "Muse grátis", "modelo": "Meta",
-                    "cmd": ["opencode", "run", "--format", "json"],
-                    "cmdSeguro": ["opencode", "run", "--format", "json", "--agent", "plan"],
-                    "prompt": ["{p}"], "retomar": ["-s", "{s}", "{p}"], "continue": ["-c", "{p}"],
-                    "login": [], "conta": [], "semConta": True, "manual": True},
-    "crush":    {"nome": "Crush", "modelo": "Charm",
-                 "cmd": ["crush", "run"],
-                 "prompt": ["{p}"], "continue": ["{p}"],
-                 "login": ["crush"], "conta": []},
-    "pi":       {"nome": "Pi", "modelo": "Pi",
-                 "cmd": ["pi"],
-                 "prompt": ["--", "{p}"], "continue": ["--", "{p}"],
-                 "login": ["pi"], "conta": []},
     # IA local (Ollama + modelos do Hugging Face; ver ia_local.py). Só aparecem com o Ollama
     # instalado e pelo menos um modelo baixado. Têm ferramentas (Bash/Read/Write/Edit, como os
     # outros agentes), mas ficam fora da cascata automática ("manual"): um modelo pequeno local
@@ -128,7 +90,7 @@ AGENTES = {
                  "cmd": ["simba-ia-local"], "cmdSeguro": ["simba-ia-local", "--seguro"],
                  "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
                  "login": [], "conta": [], "local": True, "manual": True},
-    "livre":    {"nome": "Sem censura", "modelo": "IA local",
+    "livre":    {"nome": "IA local", "modelo": "IA local",
                  "cmd": ["simba-ia-local", "--livre"], "cmdSeguro": ["simba-ia-local", "--livre", "--seguro"],
                  "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
                  "login": [], "conta": [], "local": True, "manual": True},
@@ -140,6 +102,7 @@ AGENTES = {
                  "prompt": ["-p", "{p}"], "retomar": ["--resume", "{s}", "-p", "{p}"],
                  "login": [], "conta": [], "nuvem": True, "manual": True},
 }
+contas.registrar(AGENTES)   # contas a mais do Claude e do ChatGPT: "claude-2", "codex-2"…
 
 
 def suporta_seguro(a):
@@ -153,8 +116,7 @@ def montar_comando(a, pedido, cfg, sessao=None, continuar=False, seguro=False):
     por agentes que não informam o id da sessão.
     """
     info = AGENTES[a]
-    base = info.get("cmdSeguro") if seguro else info["cmd"]
-    cmd = aplicar_modelo(a, list(base), modelo_efetivo(a, cfg))
+    cmd = aplicar_modelo(a, list(info.get("cmdSeguro") if seguro else info["cmd"]), modelo_efetivo(a, cfg))
     if sessao and info.get("retomar"):
         modelo = info["retomar"]
     elif continuar and info.get("continue"):
@@ -178,30 +140,19 @@ MODELO_FLAG = {
     "codex": ["-m", "{m}"],
     "agy": ["--model", "{m}"],
     "opencode": ["--model", "{m}"],
-    "copilot": ["--model", "{m}"],
-    "cursor-agent": ["--model", "{m}"],
     "grok": ["-m", "{m}"],
-    "muse": ["--model", "{m}"],
-    "muse-gratis": ["--model", "{m}"],
-    "crush": ["-m", "{m}"],
-    "pi": ["--model", "{m}"],
     "local": ["--model", "{m}"],
     "livre": ["--model", "{m}"],
     "nuvem": ["--model", "{m}"],
 }
-# No modo interativo (TUI), estes CLIs aceitam a flag de modelo. OpenCode e
-# Crush escolhem no próprio aplicativo; o chat gráfico usa o modo print deles.
-MODELO_INTERATIVO = {"claude", "codex", "agy", "copilot", "cursor-agent", "grok", "muse", "pi"}
+# No modo interativo (TUI), estes CLIs aceitam a flag de modelo. O OpenCode
+# escolhe no próprio aplicativo; o chat gráfico usa o modo print dele.
+MODELO_INTERATIVO = {"claude", "codex", "agy", "grok"}
 MODELO_COMANDO = {
     "claude": ["claude"],   # sem comando de listar: lê a página pública de modelos (_modelos_claude)
     "agy": ["agy", "models"],
     "opencode": ["opencode", "models"],
     "grok": ["grok", "models"],
-    "muse": ["muse", "exec", "--list-models"],
-    "crush": ["crush", "models"],
-    "cursor-agent": ["cursor-agent", "models"],
-    "pi": ["pi", "--list-models"],
-    "copilot": ["copilot", "help", "config"],
 }
 MODELOS_ESTATICOS = {
     "claude": ["fable", "opus", "sonnet", "haiku",
@@ -218,18 +169,7 @@ MODELOS_ESTATICOS = {
                  "opencode/nemotron-3.5-super-vl-free", "opencode/claude-sonnet-5-5",
                  "opencode/claude-opus-5-5", "opencode/gpt-5.5", "opencode/gpt-5.3-codex",
                  "opencode/gemini-3.1-pro", "opencode/grok-4.7", "opencode/kimi-k3"],
-    "copilot": ["auto", "claude-sonnet-5.5", "claude-opus-5.5", "claude-haiku-5.5",
-                "gpt-6.1-sol", "gpt-6-luna", "gpt-5.3-codex", "gemini-4-argon",
-                "grok-4.7", "kimi-k3"],
-    "cursor-agent": ["auto", "gpt-5", "gpt-5.3-codex", "gpt-5.4", "gpt-5.5",
-                     "claude-opus-4-8", "claude-opus-4-6", "claude-sonnet-4-6",
-                     "gemini-3.1-pro", "gemini-3.8-flash", "grok-4.7"],
     "grok": ["grok-4.7"],
-    "muse": ["muse-spark-1.3", "muse-spark-1.2", "muse-wonder-1.0", "muse-ember-1.1"],
-    "crush": [],
-    "pi": ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5",
-           "openai/gpt-5.5", "openai/gpt-5.3-codex", "google/gemini-3.1-pro",
-           "xai/grok-4.7"],
 }
 CACHE_MODELOS = ESTADO / "modelos.json"
 
@@ -258,19 +198,6 @@ def _unicos(opcoes):
 def _parsear_modelos(a, texto):
     """Transforma a saída textual de cada CLI em opções do seletor."""
     out = []
-    if a == "copilot":
-        dentro = False
-        for linha in texto.splitlines():
-            if re.match(r"\s*`model`\s*:", linha):
-                dentro = True
-                continue
-            if dentro and re.match(r"\s*`[A-Za-z]", linha) and not linha.lstrip().startswith("-"):
-                break
-            if dentro:
-                m = re.match(r'\s*-\s*"([^"]+)"', linha)
-                if m:
-                    out.append(_opcao_modelo(m.group(1)))
-        return _unicos(out)
     if a == "agy":
         for linha in texto.splitlines():
             if "\t" not in linha:
@@ -281,7 +208,7 @@ def _parsear_modelos(a, texto):
                 continue
             out.append({"valor": valor, "rotulo": rotulo or valor, "detalhe": ""})
         return _unicos(out)
-    if a in ("opencode", "crush"):
+    if a == "opencode":
         for linha in texto.splitlines():
             valor = linha.strip()
             if "/" in valor and not valor.startswith(("Error", "Warning", "Use ", "See ")):
@@ -299,10 +226,7 @@ def _parsear_modelos(a, texto):
             if m and not m.group(1).lower().startswith(("error", "you", "http")):
                 out.append(_opcao_modelo(m.group(1)))
         return _unicos(out)
-    if a == "muse":  # um id por linha; avisos ("muse: …") têm espaços
-        return _unicos([_opcao_modelo(s) for s in map(str.strip, texto.splitlines())
-                        if re.fullmatch(r"[A-Za-z0-9][\w./-]*", s)])
-    # Cursor e Pi imprimem tabelas/listas; o primeiro token de cada linha útil serve.
+    # Tabelas/listas: o primeiro token de cada linha útil serve.
     for linha in texto.splitlines():
         s = linha.strip().lstrip("*-• ").strip()
         if not s or s.startswith(("Error", "Available", "Loading", "No models", "Use ", "See ", "Model")):
@@ -379,12 +303,13 @@ def _gravar_cache_modelos(d):
 
 def modelos_estaticos(a):
     """Lista curta de reserva, para a página abrir na hora antes da consulta."""
-    return _unicos([_opcao_modelo(v) for v in MODELOS_ESTATICOS.get(a, [])])
+    return _unicos([_opcao_modelo(v) for v in MODELOS_ESTATICOS.get(base(a), [])])
 
 
 def modelos(a, atualizar=False, forcar=False):
     """Opções de modelo do agente (cache em disco; consulta a CLI só se pedido).
     forcar: consulta mesmo com a lista guardada ainda dentro do prazo."""
+    a = base(a)   # a lista é da ferramenta, igual em todas as contas
     if AGENTES.get(a, {}).get("nuvem"):
         try:
             return ia_nuvem.opcoes_modelo()
@@ -468,11 +393,11 @@ def validar_modelo(a, cfg=None, consultar=False):
     if cfg is None:
         cfg = ler_config(verificar=False)
     m = modelo_escolhido(a, cfg)
-    if not m or a not in MODELO_COMANDO or usa_gratis(a, cfg):
+    if not m or base(a) not in MODELO_COMANDO or usa_gratis(a, cfg):
         return m
     if consultar:
         modelos(a, forcar=True)
-    item = _ler_cache_modelos().get(a)
+    item = _ler_cache_modelos().get(base(a))
     if not (isinstance(item, dict) and item.get("opcoes")) or item.get("falhou"):
         return m
     if any(o.get("valor") == m for o in item["opcoes"]):
@@ -593,20 +518,11 @@ def usa_gratis(a, cfg=None):
     return not m or eh_gratis(m)
 
 
-def modelo_muse_gratis():
-    """O Muse grátis mais novo da lista guardada do OpenCode ("" se não há)."""
-    vals = [str(o.get("valor", "")) for o in modelos("opencode")]
-    return max((v for v in vals if eh_gratis(v) and v.split("/")[-1].startswith("muse-")),
-               key=lambda v: [int(n) for n in re.findall(r"\d+", v)], default="")
-
-
 def modelo_efetivo(a, cfg):
     """O modelo que vai rodar: o escolhido (conferido com a lista guardada da ferramenta);
     na cascata grátis, o melhor grátis disponível."""
     if AGENTES.get(a, {}).get("nuvem"):
         return modelo_escolhido(a, cfg) or ""
-    if a == "muse-gratis":
-        return modelo_muse_gratis()
     if AGENTES.get(a, {}).get("local"):
         # o escolhido, se ainda estiver baixado; senão a CLI usa o melhor instalado
         m = modelo_escolhido(a, cfg)
@@ -623,9 +539,9 @@ def aplicar_modelo(a, cmd, modelo, interativo=False):
     """Acrescenta a flag de modelo ao comando, quando o CLI aceita."""
     if not modelo:
         return cmd
-    if interativo and a not in MODELO_INTERATIVO:
+    if interativo and base(a) not in MODELO_INTERATIVO:
         return cmd
-    flag = MODELO_FLAG.get(a)
+    flag = MODELO_FLAG.get(base(a))
     if not flag:
         return cmd
     return list(cmd) + [x.replace("{m}", modelo) for x in flag]
@@ -636,15 +552,9 @@ INSTALAR = {
     "agy": {"script": "https://antigravity.google/cli/install.sh", "bin": HOME / ".local/bin/agy",
             "sobre": "Google · conta Google"},
     "codex": {"mise": '"latest"', "sobre": "OpenAI · conta ChatGPT"},
-    "copilot": {"mise": '"latest"', "sobre": "GitHub · conta GitHub com Copilot"},
-    "cursor-agent": {"mise": r"""{ version = "latest", bin_path = "bin", strip_components = 0, url = 'https://downloads.cursor.com/lab/{{ version }}/{{ os(macos="darwin") }}/{{ arch(x64="x64", arm64="arm64") }}/agent-cli-package.tar.gz', version_date_expr = 'map(versions, { [#, replace(#[:10], ".", "-")] })', version_list_url = "https://cursor.com/install", version_regex = 'downloads\.cursor\.com/lab/([0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+)/', postinstall = 'mkdir -p "$MISE_TOOL_INSTALL_PATH/bin" && ln -sfn ../dist-package/cursor-agent "$MISE_TOOL_INSTALL_PATH/bin/cursor-agent"' }""",
-                     "sobre": "Cursor · conta Cursor"},
     "grok": {"mise": """{ version = "latest", bin = "grok", url = 'https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-{{ version }}-{{ os() }}-{{ arch(x64="x86_64", arm64="aarch64") }}', version_list_url = "https://x.ai/cli/stable" }""",
              "sobre": "xAI · conta do Grok"},
-    "muse": {"mise": '"latest"', "sobre": "Meta · pago (assinatura ou chave de API)"},
     "opencode": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
-    "crush": {"mise": '"latest"', "sobre": "Charm · vários provedores"},
-    "pi": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
 }
 MISE_CONFIG = HOME / ".config/mise/config.toml"
 
@@ -714,8 +624,6 @@ class TerminalCleaner:
 def _achar(a):
     """O comando do agente, mesmo antes de o PATH desta sessão ter os atalhos novos."""
     cmd = AGENTES[a]["cmd"][0]
-    if a == "muse-gratis" and not modelo_muse_gratis():
-        return None
     if AGENTES[a].get("nuvem"):
         try:
             return shutil.which(cmd) if ia_nuvem.configurado() else None
@@ -729,7 +637,23 @@ def _achar(a):
     return shutil.which(cmd) or shutil.which(cmd, path=f"{HOME}/.local/share/mise/shims:{HOME}/.local/bin")
 
 
+# Saíram do app (2026-12-30): somem da lista guardada, mas as conversas antigas mantêm o nome.
+APOSENTADOS = {"copilot": "GitHub Copilot", "cursor-agent": "Cursor", "muse": "Muse Code",
+               "muse-gratis": "Muse grátis", "crush": "Crush", "pi": "Pi"}
+
+
+def nome_agente(a, padrao=None):
+    return AGENTES.get(a, {}).get("nome") or APOSENTADOS.get(a) or (a if padrao is None else padrao)
+
+
+def sem_aposentados(c):
+    for k in ("ordem", "inativos"):
+        c[k] = [a for a in c[k] if a not in APOSENTADOS]
+    return c
+
+
 def ler_config(verificar=True):
+    contas.registrar(AGENTES)
     instalados = [a for a in AGENTES if _achar(a)]
     if "opencode" in instalados:
         instalados = ["opencode"] + [a for a in instalados if a != "opencode"]
@@ -746,7 +670,7 @@ def ler_config(verificar=True):
     if not existe or not c:
         c["ordem"] = list(instalados)
         c["inativos"] = [a for a in instalados if verificar and conectado(a) is not True
-                         and not AGENTES[a].get("gratis") and not AGENTES[a].get("semConta")]
+                         and not AGENTES[a].get("gratis")]
     else:
         c.setdefault("ordem", list(instalados))
         c.setdefault("inativos", [])
@@ -754,11 +678,12 @@ def ler_config(verificar=True):
     c.setdefault("esperar", 8)
     c.setdefault("modelos", {})
     c.setdefault("seguro", False)
+    sem_aposentados(c)
     # agentes instalados depois entram no fim da lista, desligados até você ligar
     for a in instalados:
         if a not in c["ordem"]:
             c["ordem"].append(a)
-            if a not in c["inativos"] and not AGENTES[a].get("semConta"):
+            if a not in c["inativos"]:
                 c["inativos"].append(a)
     return c
 
@@ -804,22 +729,13 @@ def _verificar(a, info):
 
 
 def _tem_conta(info):
-    """O arquivo de login existe e tem algo dentro. `contaJson`: campo que precisa ter conteúdo
-    (o `muse logout` esvazia "providers", mas deixa o arquivo)."""
+    """O arquivo de login existe e tem algo dentro."""
     for f in info["conta"]:
-        f = HOME / f
         try:
-            if f.stat().st_size <= 2:
-                continue
-            if not info.get("contaJson"):
+            if (HOME / f).stat().st_size > 2:
                 return True
-            dados = json.loads(f.read_text())
         except OSError:
             continue
-        except ValueError:
-            return True   # formato novo: na dúvida, conta como conectado
-        if not isinstance(dados, dict) or dados.get(info["contaJson"]):
-            return True
     return False
 
 
@@ -867,8 +783,8 @@ def status_login(a):
     if a not in AGENTES:
         return {"conectado": None, "expirando": False, "expirado": False, "dias": None, "expira_em": None, "texto": ""}
 
-    if a == "claude":
-        f = HOME / ".claude/.credentials.json"
+    if base(a) == "claude":
+        f = HOME / AGENTES[a]["conta"][0]
         if f.exists():
             try:
                 d = json.loads(f.read_text())
@@ -911,10 +827,6 @@ def status_login(a):
             except Exception:
                 pass
 
-    if AGENTES[a].get("semConta"):
-        return {"conectado": None, "expirando": False, "expirado": False, "dias": None, "expira_em": None,
-                "texto": _t("Grátis, sem conta")}
-
     if a == "opencode" and modo_gratis(a):
         return {"conectado": None, "expirando": False, "expirado": False, "dias": None, "expira_em": None,
                 "texto": _t("Modo grátis (sem conta)")}
@@ -924,12 +836,10 @@ def status_login(a):
         nome_conta = _t("Conta conectada")
         if a == "agy":
             nome_conta = _t("Conta Google conectada")
-        elif a == "codex":
+        elif base(a) == "codex":
             nome_conta = _t("Conta OpenAI conectada")
         elif a == "grok":
             nome_conta = _t("Conta Grok conectada")
-        elif a == "muse":
-            nome_conta = _t("Conta Meta conectada")
         return {"conectado": True, "expirando": False, "expirado": False, "dias": None, "expira_em": None,
                 "texto": nome_conta}
     if conn is False:
@@ -1005,6 +915,7 @@ def verificar_atualizacao(a, forcar=False, so_cache=False):
             "texto": str
         }
     """
+    a = base(a)
     if a not in AGENTES or not _achar(a):
         return {"instalado": False, "versao_atual": "", "versao_nova": "", "pendente": False, "texto": ""}
 
@@ -1065,7 +976,7 @@ def uso(a):
     `windows` [{label, usedPercent, resetsAt}]. Os dois formatos são aceitos.
     """
     try:
-        d = json.loads((USO / f"{USO_ID.get(a, a)}.json").read_text())
+        d = json.loads((USO / f"{a}.json").read_text())
         out = {}
         for w in d.get("limits") or []:
             label, pct = str(w.get("label", "")).lower(), w.get("percent")
@@ -1139,18 +1050,55 @@ def marcar_esgotado(a, ate_iso=None):
     f.write_text(json.dumps(marcas))
 
 
+def na_cascata(a, c=None):
+    """O Automático pode usar este agente? A pessoa escolhe na Visão geral (`cascata` na configuração).
+    Sem escolha: os agentes sim, as contas a mais não. IA local e nuvem, só à mão."""
+    if AGENTES.get(a, {}).get("manual"):
+        return False
+    escolhas = (c if c is not None else ler_config(verificar=False)).get("cascata")
+    escolhas = escolhas if isinstance(escolhas, dict) else {}
+    return bool(escolhas.get(a, not contas.eh_extra(a)))
+
+
+def definir_cascata(c, a, entra):
+    """Põe ou tira da fila do Automático. Entrar na fila também liga o agente."""
+    if not isinstance(c.get("cascata"), dict):
+        c["cascata"] = {}
+    c["cascata"][a] = bool(entra)
+    if entra:
+        c["inativos"] = [x for x in c["inativos"] if x != a]
+        if a not in c["ordem"]:
+            c["ordem"].append(a)
+
+
 def candidatos(c, pular=(), verificar=True, seguro=False, cascata=False):
-    """Agentes prontos na ordem da configuração. cascata=True: só os que o Automático
-    pode usar (a IA local fica de fora: é escolhida à mão)."""
+    """Agentes prontos na ordem da configuração. cascata=True: só os que estão na fila do Automático."""
     return [a for a in c["ordem"] if a in AGENTES and a not in c["inativos"] and a not in pular
             and _achar(a) and (not seguro or suporta_seguro(a))
-            and not (cascata and AGENTES[a].get("manual"))
+            and not (cascata and not na_cascata(a, c))
             and (not verificar or AGENTES[a].get("gratis") or conectado(a) is not False)]
 
 
-def ativar_ia_local():
-    """Depois do 1º modelo baixado: a IA local e a sessão sem censura entram no seletor."""
+LOCAIS = ("local", "livre")   # a mesma "IA local" para a pessoa; "livre" = modelo sem censura
+
+
+def ia_local_atual(c):
+    """Qual dos dois agentes internos atende a "IA local": depende só do modelo escolhido."""
+    mods = c.get("modelos") if isinstance(c.get("modelos"), dict) else {}
+    modelo = mods.get("local") or mods.get("livre")
+    if not modelo:
+        try:
+            modelo = ia_local.melhor_instalado()
+        except Exception:  # noqa: BLE001
+            modelo = ""
+    return "livre" if ia_local.eh_livre(modelo) else "local"
+
+
+def ativar_ia_local(modelo=None):
+    """Depois do 1º modelo baixado: a IA local entra no seletor. `modelo`: passa a usar este."""
     c = ler_config(verificar=False)
+    if modelo:
+        c["modelos"].update({a: modelo for a in LOCAIS})
     for a in ("local", "livre"):
         if a not in c["ordem"]:
             c["ordem"].append(a)
@@ -1165,6 +1113,72 @@ def ativar_agente(a):
         c["ordem"].append(a)
     c["inativos"] = [x for x in c["inativos"] if x != a]
     gravar_config(c)
+
+
+def testar(a, limite=90):
+    """Manda um pedido mínimo ao agente e diz se ele respondeu: {"ok", "texto", "seg"}.
+    Bloqueia: só fora da thread da interface. Usa o modo somente leitura quando existe."""
+    from parser import AgentStreamParser
+    cfg = ler_config(verificar=False)
+    cmd = montar_comando(a, "Responda somente com a palavra: ok", cfg, seguro=suporta_seguro(a))
+    cmd[0] = _achar(a) or cmd[0]
+    if base(a) == "claude":
+        cmd.append("--no-session-persistence")
+    pasta = ESTADO / "teste"   # vazia: o agente não lê projeto nenhum
+    pasta.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, **contas.ambiente(a))
+    for k in ("SIMBA_NAVEGADOR", "SIMBA_CHAT"):
+        env.pop(k, None)
+    inicio = time.monotonic()
+    try:
+        p = subprocess.Popen(cmd, cwd=pasta, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        return {"ok": False, "texto": str(e), "seg": 0}
+    try:
+        saida = p.communicate(timeout=limite)[0].decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, 9)
+        except OSError:
+            pass
+        p.communicate()
+        return {"ok": False, "texto": _t("Não respondeu em %1 s.", limite), "seg": limite}
+    leitor = AgentStreamParser(lambda _s: None, lambda _x: None, lambda _d: None, agente=base(a))
+    leitor.feed(saida)
+    leitor.finish()
+    texto = leitor.texto.strip()
+    if leitor.limite or (p.returncode and detectar_limite(saida)):
+        return {"ok": False, "texto": _t("O limite de uso acabou por enquanto."), "seg": 0}
+    if p.returncode or leitor.erro or not texto:
+        fim = [x for x in tela_limpa(saida.encode()) if x.strip()][-4:]
+        return {"ok": False, "texto": (leitor.erro or "\n".join(fim) or _t("Terminou sem responder."))[:600], "seg": 0}
+    return {"ok": True, "texto": texto, "seg": round(time.monotonic() - inicio, 1)}
+
+
+def adicionar_conta(b, nome=""):
+    """Mais uma conta do Claude ou do ChatGPT; entra na lista logo depois das outras dele."""
+    a = contas.criar(b, nome)
+    c = ler_config(verificar=False)
+    ordem = [x for x in c["ordem"] if x != a]
+    irmas = [i for i, x in enumerate(ordem) if base(x) == b]
+    ordem.insert(irmas[-1] + 1 if irmas else len(ordem), a)
+    c["ordem"] = ordem
+    gravar_config(c)
+    return a
+
+
+def remover_conta(a):
+    if not contas.remover(a):
+        return False
+    c = ler_config(verificar=False)
+    c["ordem"] = [x for x in c["ordem"] if x != a]
+    c["inativos"] = [x for x in c["inativos"] if x != a]
+    c["modelos"].pop(a, None)
+    if isinstance(c.get("cascata"), dict):
+        c["cascata"].pop(a, None)
+    gravar_config(c)
+    return True
 
 
 def ativar_ia_nuvem():
@@ -1370,39 +1384,18 @@ def _limpar_avisos_de_limite(linhas):
     return [l for l in linhas if not aviso(l)]
 
 
-def transcricao_muse(tela):
-    """A conversa a partir do próprio `muse exec --json` (o JSON cru não serve de contexto)."""
-    out = []
-    for l in ANSI.sub("", tela).splitlines():
-        try:
-            d = json.loads(l)
-            p, t = d["payload"], d["payload_type"]
-        except (ValueError, KeyError, TypeError):
-            continue
-        if t == "turn.input.user":
-            out.append(f"### {_t('Usuário')}\n{_corta(p.get('prompt', ''), 6000)}")
-        elif t == "tool.result":
-            nome = (p.get("correlation_facts") or {}).get("tool_name", "")
-            out.append(f"[{nome}] {_corta(p.get('text', ''), 1500)}")
-        elif t.startswith("run.terminal.") and p.get("text"):
-            out.append(f"### {_t('Agente')}\n{_corta(p['text'], 6000)}")
-    return out
-
-
 def passagem(agente, cwd, desde, tela, anterior=None):
     ESTADO.mkdir(parents=True, exist_ok=True)
     linhas = None
     try:
-        if agente == "claude":
+        if base(agente) == "claude":
             linhas = transcricao_claude(cwd, desde)
-        elif agente == "codex":
+        elif base(agente) == "codex":
             linhas = transcricao_codex(cwd, desde)
         elif agente == "agy":
             linhas = transcricao_agy(cwd, desde)
-        elif agente in ("opencode", "muse-gratis"):
+        elif agente == "opencode":
             linhas = transcricao_opencode(cwd, desde)
-        elif agente == "muse":
-            linhas = transcricao_muse(tela)
     except Exception:  # noqa: BLE001
         linhas = None
     fonte = _t("transcrição da sessão")

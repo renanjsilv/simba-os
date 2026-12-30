@@ -90,6 +90,27 @@ class TestNuvem(unittest.TestCase):
         self.N._gravar_estado({"modelo": "m", "pedido": time.time(), "pid": 999999})
         self.assertFalse(self.N.estado()["ligando"])
 
+    def test_etapa_e_falha_ficam_guardadas(self):
+        vistas = []
+
+        def ligar(_modelo, avisar, _esperar):
+            self.N._gravar_estado({"modelo": "m", "pedido": time.time(), "pid": os.getpid()})
+            avisar("Baixando o modelo na nuvem…", 30)
+            vistas.append(self.N.estado())
+            raise self.N.ErroNuvem("A cota acabou.")
+        with mock.patch.object(self.N, "_ligar", ligar), self.assertRaises(self.N.ErroNuvem):
+            self.N.ligar("m")
+        self.assertEqual((vistas[0]["ligando"], vistas[0]["etapa"], vistas[0]["pct"]), (True, "Baixando o modelo na nuvem…", 30))
+        self.assertEqual((self.N.estado()["ligando"], self.N.estado()["erro"]), (False, "A cota acabou."))
+
+    def test_pausa_nao_vira_falha(self):
+        def ligar(_modelo, _avisar, _esperar):
+            self.N._gravar_estado({"modelo": "m", "pedido": time.time(), "pid": os.getpid(), "pausado": True})
+            raise self.N.ErroNuvem("GPU da nuvem pausada.")
+        with mock.patch.object(self.N, "_ligar", ligar), self.assertRaises(self.N.ErroNuvem):
+            self.N.ligar("m")
+        self.assertEqual(self.N.estado()["erro"], "")
+
     def test_notebook_compila(self):
         compile(self.N.script("hf.co/x/y:Q4_K_M", "senha"), "notebook", "exec")
 

@@ -11,7 +11,7 @@ VITRINE_TEMA=claro|escuro, VITRINE_FIXTURE=claude-ferramenta.ndjson (outra grava
 VITRINE_SEGURO=1 (modo somente leitura), VITRINE_EXPANDIR=1 (abre o bloco "Pensando" e
 os cartões), VITRINE_IMAGEM=/img.png (simula o agente lendo uma imagem),
 VITRINE_REABRIR=1 (depois da resposta, recarrega a conversa salva),
-VITRINE_AGENTE=muse (outro agente),
+VITRINE_AGENTE=opencode (outro agente),
 VITRINE_LETRA=0.73 (tamanho do texto do sistema), VITRINE_USO=0.51 (limite de 5 h usado),
 VITRINE_MEDIR=1 (diz a largura mínima de cada parte e acusa se não couber na janela),
 VITRINE_SEM_ANIMACAO=1 (preferência do sistema de reduzir animações).

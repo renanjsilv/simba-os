@@ -7,6 +7,9 @@ chat aberto mais recente deste usuário.
   simba-chat perguntar "Pergunta?" "Opção 1" "Opção 2" ...   (espera a resposta; imprime a escolha)
   simba-chat mostrar <arquivo> [--linha N]                   (painel de código ao lado da conversa)
   simba-chat codigo <linguagem> [título] < arquivo           (mostra um texto no painel)
+  simba-chat plano "Etapa 1" "Etapa 2" ...                   (plano da tarefa, em Detalhes)
+  simba-chat passo N | fim                                    (começa a etapa N; fim conclui todas)
+  simba-chat resultado <imagem ou vídeo> ["legenda"]         (o que foi criado, no fim da resposta; vídeo toca ali)
   simba-chat notificar "texto"
   simba-chat fechar                                           (fecha o painel de código)
   --json   resposta crua em JSON
@@ -79,10 +82,25 @@ def main(args):
                  "texto": texto}
     elif cmd == "notificar":
         dados = {"cmd": "notificar", "texto": " ".join(resto)}
+    elif cmd == "plano":
+        if not resto:
+            sys.exit('uso: simba-chat plano "Etapa 1" "Etapa 2" ...')
+        dados = {"cmd": "plano", "itens": resto}
+    elif cmd == "passo":
+        if not resto:
+            sys.exit("uso: simba-chat passo N (ou: simba-chat passo fim)")
+        dados = {"cmd": "passo", "n": resto[0]}
+    elif cmd == "resultado":
+        if not resto:
+            sys.exit('uso: simba-chat resultado <imagem ou vídeo> ["legenda"]')
+        dados = {"cmd": "resultado", "arquivo": os.path.abspath(os.path.expanduser(resto[0])),
+                 "legenda": " ".join(resto[1:])}
     elif cmd in ("fechar", "estado"):
         dados = {"cmd": cmd}
     else:
         sys.exit(f"simba-chat: comando desconhecido: {cmd} (veja simba-chat --help)")
+    if os.environ.get("SIMBA_CHAT_CONVERSA"):   # várias conversas podem responder ao mesmo tempo
+        dados["conversa"] = os.environ["SIMBA_CHAT_CONVERSA"]
     try:
         r = pedir(dados, espera)
     except (OSError, socket.timeout) as e:

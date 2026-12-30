@@ -38,7 +38,7 @@ class Provedor(unittest.TestCase):
     def setUp(self):
         self.chamados = []
         self.orig = (TIT._claude, TIT._opencode, TIT._groq)
-        TIT._claude = lambda p: self.chamados.append("claude")
+        TIT._claude = lambda p, a="claude": self.chamados.append("claude")
         TIT._opencode = lambda p, m: self.chamados.append(("opencode", m))
         TIT._groq = lambda p: self.chamados.append("groq") or "Título da Groq"
 
@@ -99,7 +99,16 @@ class Fila(unittest.TestCase):
                 def _conversas_mudaram(self):
                     self.mudou += 1
 
+                def _pref(self, _chave, padrao=None):
+                    return self.prefs.get(_chave, padrao)
+
+                prefs = {"titulosIA": False}
+
             app = App()
+            app._titulos_antigos()
+            app._pedir_titulo_ia()
+            self.assertFalse(getattr(app, "_titulos_fila", None))   # desligado nas Preferências
+            app.prefs = {}
             app._titulos_antigos()
             app._pedir_titulo_ia()
             ctx = GLib.MainContext.default()

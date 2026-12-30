@@ -3,7 +3,7 @@
 Os números vêm das conversas salvas (cada resposta guarda tokens e custo quando o
 agente informa) e do widget de limites do Simba (janelas de 5 h e 7 dias).
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -85,20 +85,17 @@ def coletar(agora=None):
 
 class PainelMixin:
     def _abrir_painel_uso(self):
-        dialog = Adw.Dialog()
-        dialog.set_title(_t("Uso e custo"))
-        dialog.set_content_width(780)
-        dialog.set_content_height(640)
-        toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(Adw.HeaderBar())
-        rolagem = Gtk.ScrolledWindow()
-        rolagem.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        carregando = Gtk.Spinner(spinning=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        carregando.set_size_request(32, 32)
-        rolagem.set_child(carregando)
-        toolbar.set_content(rolagem)
-        dialog.set_child(toolbar)
-        dialog.present(self)
+        self._abrir_central("uso")
+
+    def _uso_montar(self):
+        self.uso_rolagem = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.uso_rolagem.set_child(Adw.Spinner(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                                               width_request=36, height_request=36))
+        return self.uso_rolagem
+
+    def _uso_ler(self):
+        """A cada entrada na tela: os números podem ter mudado."""
+        rolagem = self.uso_rolagem
 
         def ler():
             dados = coletar()
@@ -153,7 +150,9 @@ class PainelMixin:
             t2.add_css_class("heading")
             caixa.append(t2)
             caixa.append(limites)
-        return caixa
+        clamp = Adw.Clamp(maximum_size=1000, tightening_threshold=900)
+        clamp.set_child(caixa)
+        return clamp
 
     def _painel_tabela(self, agentes):
         grade = Gtk.Grid(column_spacing=16, row_spacing=10)
@@ -171,7 +170,7 @@ class PainelMixin:
         for linha, (aid, a) in enumerate(ordem, start=1):
             nome = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             nome.append(marcas.imagem(marcas.icone_agente(aid, a["modelo"]), 18))
-            n = Gtk.Label(label=M.AGENTES.get(aid, {}).get("nome", aid), xalign=0)
+            n = Gtk.Label(label=M.nome_agente(aid), xalign=0)
             n.set_ellipsize(Pango.EllipsizeMode.END)
             nome.append(n)
             grade.attach(nome, 0, linha, 1, 1)
@@ -193,14 +192,7 @@ class PainelMixin:
     def _painel_limites(self):
         linhas = []
         for aid in M.AGENTES:
-            janelas = dict(getattr(self, "janelas_uso", {}).get(aid) or {})
-            voltas = {}
-            if not janelas:
-                u = M.uso(aid)
-                for chave, rotulo in (("sessao", "5h"), ("semana", "7d")):
-                    if chave in u and M._futuro(u.get(f"{chave}Volta") or ""):
-                        janelas[rotulo] = u[chave]
-                        voltas[rotulo] = u[f"{chave}Volta"]
+            janelas, voltas = self._uso_de(aid)
             janelas = {k: v for k, v in janelas.items() if k in ("5h", "7d")}
             if janelas:
                 linhas.append((aid, janelas, voltas))
@@ -244,15 +236,7 @@ class PainelMixin:
         barra.add_css_class("uso-medidor")
         caixa.append(barra)
         if volta:
-            try:
-                quando = datetime.fromisoformat(volta.replace("Z", "+00:00")).astimezone()
-                hoje = datetime.now(timezone.utc).astimezone().date()
-                texto = quando.strftime("%H:%M") if quando.date() == hoje else \
-                    (_t("amanhã") + quando.strftime(" %H:%M") if quando.date() == hoje + timedelta(days=1)
-                     else quando.strftime("%d/%m %H:%M"))
-                lbl = Gtk.Label(label=f"{_t('Renova')} {texto}", xalign=0)
-                lbl.add_css_class("uso-detalhe")
-                caixa.append(lbl)
-            except ValueError:
-                pass
+            lbl = Gtk.Label(label=self._texto_volta(volta), xalign=0, wrap=True)
+            lbl.add_css_class("uso-detalhe")
+            caixa.append(lbl)
         return caixa

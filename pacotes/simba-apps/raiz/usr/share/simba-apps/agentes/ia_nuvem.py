@@ -40,6 +40,10 @@ class ErroNuvem(Exception):
     pass
 
 
+class ErroEspera(ErroNuvem):
+    """A GPU pedida por outro processo não veio (pausada ou falhou lá): não é falha desta tentativa."""
+
+
 # ── configuração e credenciais ───────────────────────────────────────────────
 def config():
     try:
@@ -159,7 +163,7 @@ def _api(servico, metodo, corpo=None, timeout=30, auth=None):
     if not auth:
         auth, _ = _credenciais()
     if not auth:
-        raise ErroNuvem("Conta do Kaggle não ligada. Abra “Nuvem grátis” na Central de agentes.")
+        raise ErroNuvem("Conta do Kaggle não ligada. Abra “Sem censura na nuvem” na Central de agentes.")
     req = urllib.request.Request(f"{API}/{servico}/{metodo}", data=json.dumps(corpo or {}).encode(),
                                  headers={"Authorization": auth, "Content-Type": "application/json", **L.UA})
     try:
@@ -172,7 +176,8 @@ def _api(servico, metodo, corpo=None, timeout=30, auth=None):
         except (ValueError, OSError):
             msg = str(e)
         if e.code in (401, 403):
-            msg = "O Kaggle recusou a conta (token vencido ou telefone não verificado). " + msg
+            msg = ("O Kaggle recusou a conta (token vencido ou telefone não verificado). "
+                   + ("" if msg.startswith("HTTP Error") else msg)).strip()
         raise ErroNuvem(msg) from e
 
 
@@ -309,7 +314,10 @@ def _ler_estado():
 
 def _gravar_estado(d):
     ESTADO.mkdir(parents=True, exist_ok=True)
-    ARQ_ESTADO.write_text(json.dumps(d, ensure_ascii=False))
+    # troca atômica: quem lê no meio da escrita veria "sem pedido" e desistiria de esperar
+    tmp = ARQ_ESTADO.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False))
+    tmp.replace(ARQ_ESTADO)
 
 
 def _servidor(url, caminho, timeout=8):
@@ -320,7 +328,8 @@ def _servidor(url, caminho, timeout=8):
 
 
 def estado():
-    """{"ligado", "ligando", "url", "modelo", "ocioso"} — confere no próprio servidor."""
+    """{"ligado", "ligando", "url", "modelo", "ocioso"} — confere no próprio servidor.
+    Ligando, traz também "etapa" e "pct"; se a última tentativa falhou, "erro"."""
     e = _ler_estado()
     if e.get("url"):
         try:
@@ -333,7 +342,9 @@ def estado():
                 _gravar_estado({"modelo": e.get("modelo", "")})
     ligando = bool(e.get("pedido")) and not e.get("url") and time.time() - float(e["pedido"]) < 1500 \
         and _ligando_vivo(e)
-    return {"ligado": False, "ligando": ligando, "url": "", "modelo": e.get("modelo", "")}
+    return {"ligado": False, "ligando": ligando, "url": "", "modelo": e.get("modelo", ""),
+            "etapa": e.get("etapa", "") if ligando else "", "pct": e.get("pct") if ligando else None,
+            "erro": "" if ligando else e.get("erro", "")}
 
 
 def _ligando_vivo(e):
@@ -402,7 +413,26 @@ def recomendados(forcar=False):
 
 
 def ligar(modelo="", avisar=lambda etapa, pct=None: None, esperar=1500):
-    """Liga (ou reaproveita) o servidor na nuvem e devolve {"url", "modelo"}."""
+    """Liga (ou reaproveita) o servidor na nuvem e devolve {"url", "modelo"}. A etapa e a falha ficam
+    no estado, para o painel e a barra do chat mostrarem (quem liga pode ser outro processo)."""
+    def avisar_e_guardar(etapa, pct=None):
+        avisar(etapa, pct)
+        e = _ler_estado()
+        if e.get("pid") == os.getpid() and e.get("pedido") and not e.get("pausado") \
+                and (e.get("etapa"), e.get("pct")) != (etapa, pct):
+            _gravar_estado(dict(e, etapa=etapa, pct=pct))
+    try:
+        return _ligar(modelo, avisar_e_guardar, esperar)
+    except (ErroNuvem, OSError) as ex:
+        e = _ler_estado()
+        if not isinstance(ex, ErroEspera) and not e.get("url") and not e.get("pausado"):
+            _gravar_estado({"modelo": e.get("modelo", ""),
+                            "erro": str(ex) if isinstance(ex, ErroNuvem) else
+                            "Sem conexão com o Kaggle. Verifique a internet."})
+        raise
+
+
+def _ligar(modelo, avisar, esperar):
     e = estado()
     if e.get("ligando"):
         # outra janela/processo já pediu a GPU: espera por ela em vez de pedir outra
@@ -414,7 +444,7 @@ def ligar(modelo="", avisar=lambda etapa, pct=None: None, esperar=1500):
             if bruto.get("url"):
                 break
             if not bruto.get("pedido") or bruto.get("pausado") or not _ligando_vivo(bruto):
-                raise ErroNuvem("A GPU da nuvem foi pausada ou não ligou. Tente de novo.")
+                raise ErroEspera("A GPU da nuvem foi pausada ou não ligou. Tente de novo.")
         for _ in range(40):
             e = estado()
             if e["ligado"]:
@@ -427,7 +457,8 @@ def ligar(modelo="", avisar=lambda etapa, pct=None: None, esperar=1500):
     if e["ligado"]:
         desligar()
     if not configurado():
-        raise ErroNuvem("Conta do Kaggle não ligada. Abra “Nuvem grátis” na Central de agentes.")
+        raise ErroNuvem("Conta do Kaggle não ligada. Abra “Sem censura na nuvem” na Central de agentes.")
+    _gravar_estado({"modelo": modelo, "pedido": time.time(), "pid": os.getpid()})
     avisar("Pedindo uma GPU grátis ao Kaggle…")
     r = _api("kernels.KernelsApiService", "SaveKernel", {
         "slug": f"{_credenciais()[1]}/{SLUG}", "newTitle": SLUG, "text": script(modelo, config()["senha"]),

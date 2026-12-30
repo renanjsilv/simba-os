@@ -78,7 +78,7 @@ class Vitrine(A.App):
             return False
 
         def pagina():
-            return w.nuvem_nav.get_visible_page().get_tag() if w.nuvem_dialog else None
+            return w.nuvem_nav.get_visible_page().get_tag() if w.nuvem_aberta else None
 
         def token_falso():
             w.nuvem_row_usuario.set_text("usuario-teste")
@@ -110,18 +110,18 @@ class Vitrine(A.App):
             (20, lambda: foto("6-modelo")),
             (0, lambda: w._nuvem_ir_pronto()),
             (1, lambda: foto("7-pronto")),
-            (0, lambda: w.nuvem_dialog.close()),
+            (0, lambda: w._fechar_central()),
             (1, configurado_falso),
             (1, lambda: w._abrir_sessao_nuvem()),
             (5, lambda: (foto("8-chat-barra"), print("barra:", w.barra_nuvem_lbl.get_label(),
                                                       w.barra_nuvem_btn.get_label(), flush=True))),
             (0, lambda: w._abrir_nuvem()),
             (6, lambda: foto("9-painel")),
-            (0, lambda: w.nuvem_dialog.close()),
+            (0, lambda: w._fechar_central()),
             (1, lambda: w._abrir_central()),
             (1, lambda: foto("10-central-instantanea")),
             (8, lambda: foto("11-central")),
-            (0, lambda: w.central_dialog.close()),
+            (0, lambda: w._fechar_central()),
             (1, lambda: w._entrar_agente("claude")),
             (1, lambda: foto("12-login-rodando")),
             (5, lambda: (foto("13-login-fim"), print("login:", w.login_status.get_label(), flush=True))),

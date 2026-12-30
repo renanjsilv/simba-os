@@ -32,7 +32,9 @@ ANSI_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-_
 
 # Agentes cuja resposta chega só em JSON: qualquer linha de texto puro é log da
 # CLI (stderr misturado no pty) e não pode virar texto da conversa.
-SO_JSON = {"claude", "codex", "opencode", "muse", "muse-gratis", "local", "livre", "nuvem"}
+FERRAMENTAS_PLANO = ("todowrite", "todo", "todo_list", "todo_write", "update_plan")
+PLANO_MAX = 12
+SO_JSON = {"claude", "codex", "opencode", "local", "livre", "nuvem"}
 
 
 def _curto(texto, n):
@@ -165,8 +167,6 @@ def resumir_entrada(tipo, entrada):
                 r["cortado"] = len(linhas) - DIFF_MAX
                 linhas = linhas[:DIFF_MAX]
             r["diff"] = "\n".join(linhas)
-        if not linhas:   # Muse Code: só a contagem, sem o texto do diff
-            mais, menos = entrada.get("added") or 0, entrada.get("removed") or 0
         if mais or menos:
             r["mais"], r["menos"] = mais, menos
     return r
@@ -190,6 +190,37 @@ _NEGADO_RE = re.compile(r"requested permissions? to|haven't granted|permission t
                         r"requires approval|approval (was )?(denied|rejected)", re.I)
 
 
+_ESTADO_PLANO = {"completed": "feito", "done": "feito", "in_progress": "fazendo", "inprogress": "fazendo"}
+
+
+def ler_plano(entrada):
+    """Lista de tarefas de um agente (Codex, OpenCode, Claude…) no formato do painel Detalhes.
+    None se `entrada` não for uma lista de tarefas."""
+    entrada = entrada if isinstance(entrada, dict) else {}
+    lista = next((entrada[k] for k in ("todos", "items", "plan") if isinstance(entrada.get(k), list)), None)
+    if lista is None:
+        return None
+    itens = []
+    for t in lista[:PLANO_MAX]:
+        if not isinstance(t, dict):
+            continue
+        if isinstance(t.get("completed"), bool):
+            estado = "feito" if t["completed"] else "pendente"
+        else:
+            estado = _ESTADO_PLANO.get(str(t.get("status") or "").lower().replace("-", "_"), "pendente")
+        texto = (t.get("activeForm") if estado == "fazendo" else None) or t.get("content") or t.get("text") \
+            or t.get("step") or t.get("title") or ""
+        if str(texto).strip():
+            itens.append({"texto": _curto(texto, 120), "estado": estado})
+    # quem só diz feito/não feito (Codex): a primeira que falta é a que está em andamento
+    if itens and any(isinstance(t, dict) and "completed" in t for t in lista):
+        for i in itens:
+            if i["estado"] == "pendente":
+                i["estado"] = "fazendo"
+                break
+    return itens
+
+
 def descrever_ferramenta(nome, entrada):
     """Frase curta para a pílula de atividade, a partir do nome e da entrada da ferramenta."""
     entrada = entrada if isinstance(entrada, dict) else {}
@@ -201,6 +232,12 @@ def descrever_ferramenta(nome, entrada):
                or entrada.get("Path") or entrada.get("notebook_path") or "")
     arquivo = Path(str(caminho)).name or str(caminho)
     consulta = entrada.get("query") or entrada.get("pattern") or entrada.get("url") or ""
+    if cmd and re.match(r"\s*(\S*/)?simba-chat\s+(plano|passo)\b", str(cmd)):
+        return _t("Atualizando o plano")
+    if cmd and re.match(r"\s*(\S*/)?simba-chat\s+resultado\b", str(cmd)):
+        return _t("Mostrando o resultado")
+    if cmd and isinstance(entrada.get("description"), str) and entrada["description"].strip():
+        return _curto(entrada["description"], 90)   # o próprio agente diz, em palavras, o que o comando faz
     if cmd or low in ("bash", "shell", "run_command", "command_execution"):
         return f"{_t('Executando:')} {_curto(cmd or nome, 60)}"
     if low in ("read", "read_file", "view_file", "view"):
@@ -219,10 +256,13 @@ def descrever_ferramenta(nome, entrada):
     if low in ("task", "agent"):
         desc = entrada.get("description") or entrada.get("prompt") or ""
         return f"{_t('Subagente:')} {_curto(desc, 50)}"
-    if low in ("todowrite", "todo", "todo_list"):
+    if low in FERRAMENTAS_PLANO:
         return f"{_t('Atualizando a lista de tarefas')}"
     alvo = arquivo or consulta
     return f"{nome}{': ' + _curto(alvo, 50) if alvo else ''}"
+
+
+RECADO_MAX = 700   # maior que isso é raciocínio, não um recado
 
 
 class AgentStreamParser:
@@ -234,6 +274,7 @@ class AgentStreamParser:
       on_done(texto)    fim da resposta (texto final, se a CLI informar)
       on_meta(dict)     metadados novos (sessao, modelo, uso, janelas…)
       on_evento(dict)   opcional: passos estruturados e raciocínio
+          {"ev": "plano", "itens": [{"texto", "estado"}]}  etapas da tarefa (feito, fazendo, pendente)
           {"ev": "passo", "id", ...}  cria ou atualiza um passo. Campos (todos opcionais
               depois do id): tipo, nome, texto, pai (id do subagente), entrada (ver
               resumir_entrada), estado ("rodando" | "ok" | "erro" | "negado"), saida,
@@ -253,6 +294,9 @@ class AgentStreamParser:
         self.ultimo_status = None
         self._seq = 0
         self._pensou_parcial = False
+        self._msg = self._msg_vazia = None   # Claude: mensagem atual / a que trouxe raciocínio vazio
+        self._recado = None                  # Claude: recado para a pessoa sendo recebido
+        self._pensando = False
         self.agente = agente
         self.buffer = ""
         self.actions = []
@@ -320,12 +364,19 @@ class AgentStreamParser:
                 self._tipos[pid] = tipo
             ev["tipo"] = self._tipos[pid]
             ev["nome"] = str(nome)
+            if str(nome).lower() in FERRAMENTAS_PLANO and not campos.get("pai"):
+                self._plano(entrada)
             resumo = resumir_entrada(ev["tipo"], entrada)
             if resumo:
                 ev["entrada"] = resumo
         ev.update({k: v for k, v in campos.items() if v is not None})
         self.on_evento(ev)
         return pid
+
+    def _plano(self, entrada):
+        itens = ler_plano(entrada)
+        if itens is not None:
+            self.on_evento({"ev": "plano", "itens": itens})
 
     def _resultado(self, pid, saida="", erro=False, negado=False):
         """Fim de um passo: estado e, para comandos e edições, a saída."""
@@ -358,6 +409,18 @@ class AgentStreamParser:
     def _raciocinio(self, texto):
         if texto:
             self.on_evento({"ev": "raciocinio", "texto": str(texto)})
+
+    def _pensamento(self, texto):
+        """Claude: bloco de raciocínio inteiro, que pode ser um recado para a pessoa.
+
+        Entre uma ação e outra, o Claude às vezes manda o recado ("Achei a causa…") num bloco de
+        raciocínio, logo depois de outro vazio na mesma mensagem. Só no painel, ninguém via.
+        """
+        texto = texto.strip()
+        if len(texto) <= RECADO_MAX:
+            self._texto(texto, separar=True)
+        else:
+            self._raciocinio(texto + "\n\n")
 
     def _meta(self, **kw):
         mudou = {k: v for k, v in kw.items() if v is not None and getattr(self, k, None) != v}
@@ -427,9 +490,6 @@ class AgentStreamParser:
         if isinstance(sessao, str) and sessao:
             self._meta(sessao=sessao)
 
-        if isinstance(data.get("payload_type"), str):  # Muse Code (diário de eventos)
-            self._muse(data["payload_type"], data)
-            return
         if isinstance(data.get("event"), str):  # Antigravity ("event": "step_update")
             self._antigravity(data)
             return
@@ -486,92 +546,6 @@ class AgentStreamParser:
             for k in ("conversation_id", "conversationId", "cascade_id"):
                 if isinstance(res.get(k), str):
                     self._meta(sessao=res[k])
-
-    def _muse(self, t, data):
-        p = data.get("payload") if isinstance(data.get("payload"), dict) else {}
-        stream = data.get("stream") or {}
-        if stream.get("kind") == "session":
-            self._meta(sessao=stream.get("id"))
-        if t == "run.model.configured":
-            self._meta(modelo=p.get("model_id"))
-        elif t == "run.lifecycle.started":
-            self.fim_rodada = False
-            self.on_status(_t("✦ Pensando na resposta..."))
-        elif t == "run.output.delta":
-            self._texto(p.get("text"), separar=self._bloco_novo)
-            self._bloco_novo = False
-        elif t == "task.lifecycle.side_effect_intent":
-            # início de uma ferramenta: só o nome; os argumentos vêm (em parte) no resultado
-            ev = p.get("event") or {}
-            nome, chave = str(ev.get("operation") or ""), str(ev.get("idempotency_key") or "")
-            if nome.startswith("tool:") and chave.startswith("tool:"):
-                desc = descrever_ferramenta(nome[5:], {})
-                self._status(desc)
-                self._passo(chave[5:], nome[5:], {}, texto=desc, estado="rodando")
-        elif t == "task.lifecycle.status":
-            ev = p.get("event") or {}
-            m = re.search(r"attempt (\d+)/\d+", str(ev.get("message") or ""))
-            if m and int(m.group(1)) > 1:   # o modelo não respondeu e a CLI está tentando de novo
-                self.on_status(f"⚠ {_curto(ev['message'], 70)}")
-        elif t == "tool.result":
-            self._muse_resultado(p)
-        elif t == "run.usage":
-            modelos = [m for m in p.get("models") or [] if isinstance(m, dict)]
-            entrada = sum(int(m.get("input_tokens") or 0) for m in modelos)
-            self._somar_uso(entrada, sum(int(m.get("output_tokens") or 0) for m in modelos))
-            if p.get("calls") == 1 and entrada:   # com várias chamadas, a soma não é o contexto
-                self._meta(contexto=entrada)
-            janelas, voltas = {}, {}
-            for chave, rotulo in (("window", "5h"), ("weekly", "7d")):
-                w = (p.get("allowance") or {}).get(chave)
-                if isinstance(w, dict) and w.get("used_percent") is not None:
-                    janelas[rotulo] = float(w["used_percent"]) / 100
-                    if w.get("resets_at_ms"):
-                        voltas[rotulo] = int(w["resets_at_ms"]) // 1000
-            if janelas:
-                self._meta(janelas=janelas, voltas=voltas or None)
-        elif t.startswith("run.terminal."):
-            self.last_response = str(p.get("text") or "")
-            if t != "run.terminal.completed":
-                self._erro(p.get("reason") or self.last_response or t)
-                cheias = [r for r, v in (self.janelas or {}).items() if v >= 1]
-                if cheias:
-                    self.limite = True
-                    self.limite_ate = max((getattr(self, "voltas", None) or {}).get(r, 0) for r in cheias) or None
-            elif not self.has_text:
-                self._texto(self.last_response)
-            self._done = True
-            self.fim_rodada = True
-            self.on_done(self.last_response)
-
-    def _muse_resultado(self, p):
-        fatos, edicao = p.get("correlation_facts") or {}, p.get("edit_facts") or {}
-        pid, texto = p.get("call_id"), str(p.get("text") or "")
-        nome = fatos.get("tool_name") or edicao.get("tool_name")
-        erro = fatos.get("outcome", "success") != "success" or texto.startswith("tool failed:")
-        entrada, saida = {}, texto
-        if edicao.get("path"):
-            entrada = {k: edicao[k] for k in ("path", "added", "removed") if edicao.get(k)}
-        elif nome == "read_file":
-            m = re.match(r"Read [^`\n]*`([^`\n]+)`", texto)
-            entrada = {"path": m.group(1)} if m else {}
-        elif nome == "bash":
-            try:
-                d = json.loads(texto)
-            except ValueError:
-                d = None
-            if isinstance(d, dict):
-                entrada = {k: d[k] for k in ("command", "description") if d.get(k)}
-                saida = str(d.get("output") or "")
-                erro = erro or d.get("exit_code") not in (0, None)
-        if nome:
-            self._contar_repeticao(nome, entrada or texto)
-            desc = descrever_ferramenta(nome, entrada)
-            self._status(desc, acao=True)
-            pid = self._passo(pid, nome, entrada, texto=desc)
-        self._resultado(pid, saida, erro=erro)
-        self._bloco_novo = True
-        self.on_status(_t("✦ Pensando na resposta..."))
 
     def tarefas_pendentes(self, tipo=None):
         """Descrições do que ainda roda em segundo plano (opcionalmente só de um tipo)."""
@@ -697,6 +671,7 @@ class AgentStreamParser:
             if data.get("parent_tool_use_id"):
                 return  # texto de subagente: fica fora da resposta
             if et == "message_start":
+                self._msg = (ev.get("message") or {}).get("id")
                 self._contexto((ev.get("message") or {}).get("usage"))
             if et == "content_block_start":
                 bloco = ev.get("content_block") or {}
@@ -708,9 +683,15 @@ class AgentStreamParser:
                     self._passo(bloco.get("id"), bloco.get("name", ""), {}, texto=desc, estado="rodando")
                 elif bloco.get("type") == "thinking":
                     self.on_status(_t("✦ Pensando..."))
+                    self._recado = "" if self._msg and self._msg == self._msg_vazia else None
+                    self._pensou_parcial = False
+                    self._pensando = True
                     if bloco.get("thinking"):
                         self._pensou_parcial = True
-                        self._raciocinio(bloco["thinking"])
+                        if self._recado is not None:
+                            self._recado += bloco["thinking"]
+                        else:
+                            self._raciocinio(bloco["thinking"])
             elif et == "content_block_delta":
                 delta = ev.get("delta") or {}
                 if delta.get("type") == "text_delta" and delta.get("text"):
@@ -719,9 +700,20 @@ class AgentStreamParser:
                     self._bloco_novo = False
                 elif delta.get("type") == "thinking_delta" and delta.get("thinking"):
                     self._pensou_parcial = True
-                    self._raciocinio(delta["thinking"])
-            elif et == "content_block_stop" and self._pensou_parcial:
-                self._raciocinio("\n\n")   # separa um bloco de raciocínio do seguinte
+                    if self._recado is not None:
+                        self._recado += delta["thinking"]
+                    else:
+                        self._raciocinio(delta["thinking"])
+            elif et == "content_block_stop" and self._pensando:
+                self._pensando = False
+                if not self._pensou_parcial:
+                    self._msg_vazia = self._msg
+                    return
+                if self._recado is not None:
+                    self._pensamento(self._recado)
+                    self._recado = None
+                else:
+                    self._raciocinio("\n\n")   # separa um bloco de raciocínio do seguinte
                 self._pensou_parcial = None  # None: já chegou por deltas nesta mensagem
             return
         if t == "assistant":
@@ -748,10 +740,13 @@ class AgentStreamParser:
                     desc = descrever_ferramenta(c.get("name", ""), c.get("input"))
                     self._status(desc, acao=True)
                     self._passo(c.get("id"), c.get("name", ""), c.get("input"), texto=desc, estado="rodando")
-                elif c.get("type") == "thinking" and c.get("thinking") and self._pensou_parcial is False:
-                    self._raciocinio(c["thinking"] + "\n\n")  # sem mensagens parciais
-            if self._pensou_parcial is None:
-                self._pensou_parcial = False
+                elif c.get("type") == "thinking" and self._msg is None:   # sem mensagens parciais
+                    if not c.get("thinking"):
+                        self._msg_vazia = msg.get("id")
+                    elif msg.get("id") and msg.get("id") == self._msg_vazia:
+                        self._pensamento(c["thinking"])
+                    else:
+                        self._raciocinio(c["thinking"] + "\n\n")
             if msg.get("error") or data.get("error"):
                 self._erro(msg.get("error") or data.get("error"))
             return
@@ -856,6 +851,7 @@ class AgentStreamParser:
                 self._resultado(pid, erro=item.get("status") == "failed")
         elif it == "todo_list":
             self._status(descrever_ferramenta("todo", {}))
+            self._plano(item)
         elif it == "error":
             self.on_status(f"⚠ {_curto(item.get('message', ''), 70)}")
 

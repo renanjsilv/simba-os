@@ -181,8 +181,7 @@ padroes() {
     --argjson nvim "$(present nvim)" --argjson code "$(present code)" --argjson cursor "$(present cursor)" --argjson zed "$(present zeditor)" \
     --argjson subl "$(present sublime_text)" --argjson helix "$(present helix)" --argjson vim "$(present vim)" --argjson emacs "$(present emacs)" \
     --argjson claude "$(present claude)" --argjson codex "$(present codex)" --argjson agy "$(present agy)" --argjson opencode "$(present opencode)" \
-    --argjson copilot "$(present copilot)" --argjson crush "$(present crush)" --argjson grok "$(present grok)" --argjson pi "$(present pi)" \
-    --argjson omp "$(present omp)" --argjson muse "$(present muse)" --argjson cagent "$(present cursor-agent)" '{
+    --argjson grok "$(present grok)" --argjson omp "$(present omp)" '{
     navegador: { atual: $b, opcoes: ([
       {valor:"simba-web", rotulo:"Simba Web", ok:$simbaweb}, {valor:"chromium", rotulo:"Chromium", ok:$chromium}, {valor:"chrome", rotulo:"Google Chrome", ok:$chrome},
       {valor:"brave", rotulo:"Brave", ok:$brave}, {valor:"brave-origin", rotulo:"Brave Origin", ok:$braveo},
@@ -199,9 +198,8 @@ padroes() {
     ] | map(select(.ok))) },
     agente: { atual: $a, opcoes: ([
       {valor:"claude", rotulo:"Claude Code", ok:$claude}, {valor:"codex", rotulo:"Codex", ok:$codex}, {valor:"agy", rotulo:"Antigravity", ok:$agy},
-      {valor:"opencode", rotulo:"OpenCode", ok:$opencode}, {valor:"copilot", rotulo:"Copilot", ok:$copilot}, {valor:"crush", rotulo:"Crush", ok:$crush},
-      {valor:"grok", rotulo:"Grok", ok:$grok}, {valor:"pi", rotulo:"Pi", ok:$pi}, {valor:"omp", rotulo:"omp", ok:$omp},
-      {valor:"muse", rotulo:"Muse Code", ok:$muse}, {valor:"cursor-agent", rotulo:"Cursor CLI", ok:$cagent}
+      {valor:"opencode", rotulo:"OpenCode", ok:$opencode},
+      {valor:"grok", rotulo:"Grok", ok:$grok}, {valor:"omp", rotulo:"omp", ok:$omp}
     ] | map(select(.ok))) }
   }'
 }

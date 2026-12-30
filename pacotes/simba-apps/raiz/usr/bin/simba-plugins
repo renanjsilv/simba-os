@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""simba-plugins — plugins dos Agentes de IA, para os próprios agentes.
+
+  simba-plugins                                        (plugins e situação de cada um)
+  simba-plugins higgsfield video "descrição" [opções]  (custo → confirmação → cria → salva → mostra na conversa)
+      --modelo ID          padrão seedance_2_5 (veja: modelos)
+      --duracao N          segundos
+      --formato 16:9       16:9, 9:16 ou 1:1
+      --resolucao 1080p
+      --imagem ARQUIVO     primeira imagem do vídeo
+      --sim                não pergunta: só se a pessoa já aprovou o custo deste pedido
+  simba-plugins higgsfield esperar <id>                (continua um pedido em andamento)
+  simba-plugins higgsfield custo "descrição" [opções]
+  simba-plugins higgsfield modelos | conta | lista
+
+  simba-plugins telegram enviar "texto" [--arquivo ARQ]   (para o celular da pessoa)
+  simba-plugins telegram recebidas [--pasta .]            (o que ela mandou para o robô)
+
+  simba-plugins google-drive lista [texto]
+  simba-plugins google-drive baixar <id> [--formato pdf] [--pasta .]
+  simba-plugins google-drive enviar <arquivo> [--nome X] [--google]
+  simba-plugins google-drive atualizar <id> <arquivo>     (pede a confirmação da pessoa)
+
+  simba-plugins canva ferramentas [nome]                  (com o nome: campos aceitos)
+  simba-plugins canva usar <ferramenta> '<json>'          (apagar ou publicar pede confirmação)
+
+  GitHub: use o programa gh.
+"""
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.environ.get("AGENTES_LIB") or "/usr/share/simba-apps/agentes")
+import plugins as P  # noqa: E402
+import plugins_mais as X  # noqa: E402
+
+H = P.HIGGSFIELD
+CHAT = os.environ.get("SIMBA_CHAT_BIN") or str(Path(__file__).resolve().parent / "simba-chat")
+
+
+def num(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def confirmar(texto, sim="Criar agora", nada="Nada foi criado nem gasto."):
+    """A pessoa aprova na conversa. Sem resposta clara, não faz."""
+    try:
+        r = subprocess.run([CHAT, "perguntar", texto, sim, "Cancelar"], capture_output=True, text=True, timeout=3600)
+    except (OSError, subprocess.SubprocessError):
+        r = None
+    if r is None or r.returncode:
+        sys.exit(f"Não consegui pedir a confirmação da pessoa. {nada}")
+    escolha = r.stdout.strip()
+    if escolha != sim:
+        sys.exit(f"A pessoa não aprovou (resposta: {escolha or 'nenhuma'}). {nada}")
+
+
+def esperar(jid, limite=1800):
+    fim, dito, falhas = time.monotonic() + limite, "", 0
+    while time.monotonic() < fim:
+        try:
+            t = H.acompanhar(jid)
+            falhas = 0
+        except P.Erro as e:
+            falhas += 1
+            if e.tipo in ("login", "espaco", "instalar") or falhas > 8:
+                raise
+            time.sleep(10)
+            continue
+        if t.get("erro"):
+            sys.exit(f"Não deu certo: {t['erro']}")
+        if t.get("arquivo"):
+            print(f"Pronto: {t['arquivo']}")
+            if os.environ.get("SIMBA_CHAT"):
+                subprocess.run([CHAT, "resultado", t["arquivo"], (t.get("prompt") or "")[:120]],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            return 0
+        if t["status"] != dito:
+            dito = t["status"]
+            print({"queued": "Na fila do Higgsfield…"}.get(dito, "Criando o vídeo…"), flush=True)
+        time.sleep(P.Vigia.INTERVALO)
+    print(f"Ainda em andamento. Continue com: simba-plugins higgsfield esperar {jid}")
+    return 3
+
+
+def telegram(cmd, resto):
+    a = argparse.ArgumentParser(prog=f"simba-plugins telegram {cmd}")
+    if cmd == "enviar":
+        a.add_argument("texto", nargs="?", default="")
+        a.add_argument("--arquivo")
+        o = a.parse_args(resto)
+        if not o.texto.strip() and not o.arquivo:
+            a.error("diga o texto ou o arquivo")
+        X.TELEGRAM.enviar(o.texto, o.arquivo)
+        print("Enviado para o celular da pessoa.")
+        return 0
+    if cmd in ("recebidas", "recebidos"):
+        a.add_argument("--pasta", default=".")
+        ms = X.TELEGRAM.recebidas(a.parse_args(resto).pasta)
+        for m in ms:
+            print(time.strftime("%d/%m %H:%M", time.localtime(m["quando"])), X.limpo(m["texto"]), m.get("arquivo") or m.get("erro") or "", sep="\t")
+        if not ms:
+            print("Nenhuma mensagem nova.")
+        return 0
+    sys.exit(__doc__.strip())
+
+
+def drive(cmd, resto):
+    a = argparse.ArgumentParser(prog=f"simba-plugins google-drive {cmd}")
+    D = X.DRIVE
+
+    def mostrar(f):
+        print(X.limpo(f["name"]), f["id"], f["mimeType"].replace("application/vnd.google-apps.", "google "), f.get("webViewLink", ""), sep="\t")
+    if cmd == "lista":
+        a.add_argument("texto", nargs="?", default="")
+        fs = D.arquivos(a.parse_args(resto).texto)
+        for f in fs:
+            mostrar(f)
+        if not fs:
+            print("Nenhum arquivo. A pessoa libera em Plugins › Google Drive › Escolher arquivos, no app Agentes de IA.")
+        return 0
+    if cmd == "baixar":
+        a.add_argument("id")
+        a.add_argument("--formato")
+        a.add_argument("--pasta", default=".")
+        o = a.parse_args(resto)
+        print(f"Baixado: {D.baixar(o.id, o.pasta, o.formato).resolve()}")
+        return 0
+    if cmd == "enviar":
+        a.add_argument("arquivo")
+        a.add_argument("--nome")
+        a.add_argument("--google", action="store_true")
+        o = a.parse_args(resto)
+        mostrar(D.enviar(o.arquivo, o.nome, o.google))
+        return 0
+    if cmd == "atualizar":
+        a.add_argument("id")
+        a.add_argument("arquivo")
+        o = a.parse_args(resto)
+        f = D._liberado(o.id)
+        confirmar(f"Trocar o conteúdo de “{X.limpo(f['name'])}” no seu Google Drive por {Path(o.arquivo).name}? "
+                  "A versão atual fica no histórico do Drive.", "Trocar", "Nada foi alterado.")
+        mostrar(D.atualizar(o.id, o.arquivo))
+        return 0
+    sys.exit(__doc__.strip())
+
+
+def canva(cmd, resto):
+    C = X.CANVA
+    if cmd == "ferramentas":
+        lista = C.ferramentas()
+        if resto:
+            f = next((x for x in lista if x["name"] == resto[0]), None)
+            if f is None:
+                sys.exit("Ferramenta não encontrada. Veja: simba-plugins canva ferramentas")
+            print(f["name"], f.get("description", ""), json.dumps(f.get("inputSchema", {}), ensure_ascii=False, indent=1), sep="\n\n")
+        else:
+            for f in lista:
+                print(f"{f['name']}: {' '.join(f.get('description', '').split())[:160]}" + ("  [pede confirmação]" if C.delicada(f) else ""))
+        return 0
+    if cmd == "usar" and resto:
+        f = next((x for x in C.ferramentas() if x["name"] == resto[0]), None)
+        if f is None:
+            sys.exit("Ferramenta não encontrada. Veja: simba-plugins canva ferramentas")
+        try:
+            dados = json.loads(resto[1]) if len(resto) > 1 else {}
+            assert isinstance(dados, dict)
+        except (ValueError, AssertionError):
+            sys.exit("Os dados precisam ser um objeto JSON. Ex.: '{\"query\": \"festa\"}'")
+        if C.delicada(f):
+            confirmar(f"O agente quer fazer isto no seu Canva: {f.get('title') or (f.get('annotations') or {}).get('title') or f['name']}. "
+                      f"Dados: {json.dumps(dados, ensure_ascii=False)[:300]}. Pode fazer?", "Pode fazer", "Nada foi alterado.")
+        r = C.usar(f["name"], dados)
+        disse = False
+        for i, c in enumerate(r.get("content") or []):
+            if c.get("type") == "text":
+                print(c["text"])
+                disse = True
+            elif c.get("type") == "image" and c.get("data"):
+                p = X._nome_livre(".", f"canva-{i + 1}.{(c.get('mimeType') or 'image/png').split('/')[-1]}")
+                p.write_bytes(base64.b64decode(c["data"]))
+                print(f"Imagem salva: {p.resolve()}")
+                disse = True
+        if not disse:
+            print(json.dumps(r.get("structuredContent") or {}, ensure_ascii=False))
+        return 1 if r.get("isError") else 0
+    sys.exit(__doc__.strip())
+
+
+def main(args):
+    if args and args[0] in ("-h", "--help", "ajuda"):
+        print(__doc__.strip())
+        return 0
+    if not args:
+        for p in P.TODOS:
+            print(f"{p.id}: {'pronto' if p.disponivel() else 'não conectado (a pessoa conecta em Plugins, no app Agentes de IA)'}")
+        return 0
+    outros = {"telegram": telegram, "google-drive": drive, "canva": canva}
+    if args[0] not in ("higgsfield", *outros) or len(args) < 2:
+        sys.exit(__doc__.strip())
+    cmd, resto = args[1], args[2:]
+    if args[0] in outros:
+        p = next(x for x in P.TODOS if x.id == args[0])
+        if not p.ligado():
+            sys.exit(f"O plugin {p.nome} está desligado. A pessoa liga em Plugins › {p.nome}, no app Agentes de IA.")
+        return outros[args[0]](cmd, resto)
+    if not H.ligado():
+        sys.exit("O plugin Higgsfield está desligado. A pessoa liga em Plugins › Higgsfield, no app Agentes de IA.")
+    if cmd == "modelos":
+        for m in P.MODELOS:
+            print(f"{m['id']}: {m['nome']}. {m['sobre']} Duração (s): {', '.join(map(str, m['duracao']))}. Formato: "
+                  f"{', '.join(m['formato'])}." + (f" Resolução: {', '.join(m['resolucao'])}." if m["resolucao"] else ""))
+        print("Catálogo completo: higgsfield model list")
+        return 0
+    if cmd == "conta":
+        c = H.conta()
+        print(f"Plano: {c['plano'] or 'não informado'}. Créditos: {num(c['creditos']) if c['creditos'] is not None else 'não informado'}")
+        return 0
+    if cmd == "lista":
+        for t in H.trabalhos()[:20]:
+            print(t["id"], t["status"], t.get("arquivo") or t.get("erro") or "", (t.get("prompt") or "")[:60], sep="\t")
+        return 0
+    if cmd == "esperar" and resto:
+        return esperar(resto[0])
+    if cmd in ("video", "custo"):
+        a = argparse.ArgumentParser(prog=f"simba-plugins higgsfield {cmd}")
+        a.add_argument("prompt")
+        a.add_argument("--modelo", default=P.MODELOS[0]["id"])
+        a.add_argument("--duracao", type=int)
+        a.add_argument("--formato", default="16:9")
+        a.add_argument("--resolucao")
+        a.add_argument("--imagem")
+        a.add_argument("--sim", action="store_true")
+        o = a.parse_args(resto)
+        m = P.modelo(o.modelo)
+        if o.imagem and not Path(o.imagem).is_file():
+            sys.exit(f"Imagem não encontrada: {o.imagem}")
+        op = {"duracao": o.duracao or (m["duracao"][0] if m else None), "formato": o.formato,
+              "resolucao": o.resolucao or (m["resolucao"][0] if m and m["resolucao"] else None),
+              "imagem": str(Path(o.imagem).resolve()) if o.imagem else None}
+        try:
+            custo = H.custo(o.modelo, o.prompt, **op)
+        except P.Erro as e:
+            if cmd == "custo" or e.tipo in ("login", "espaco", "instalar", "pedido"):
+                raise
+            custo = None
+        if cmd == "custo":
+            print(f"{num(custo)} créditos" if custo is not None else "O Higgsfield não informou o custo.")
+            return 0
+        if not o.sim:
+            quanto = f"vai gastar {num(custo)} créditos" if custo is not None else "vai gastar créditos (o Higgsfield não informou quantos)"
+            tempo = f" de {op['duracao']} segundos" if op["duracao"] else ""
+            confirmar(f"Criar um vídeo{tempo} no Higgsfield ({m['nome'] if m else o.modelo}, {o.formato})? Isso {quanto}.")
+        t = H.criar(o.modelo, o.prompt, origem="chat", **op)
+        print(f"Pedido {t['id']} enviado.", flush=True)
+        return esperar(t["id"])
+    sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except P.Erro as e:
+        sys.exit(f"{e}" + (f" Peça para a pessoa abrir Plugins › {next((p.nome for p in P.TODOS if p.id == sys.argv[1]), '')} no app Agentes de IA."
+                          if e.tipo in ("login", "espaco", "instalar") else "") + (f"\nDetalhe: {e.detalhe}" if e.detalhe else ""))

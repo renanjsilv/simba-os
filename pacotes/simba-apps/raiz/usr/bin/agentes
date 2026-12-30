@@ -11,7 +11,8 @@ continua o trabalho com o contexto (Configurações › Agentes de IA).
     agentes modelo <id> <nome>   escolhe o modelo do agente ("" usa o padrão dele)
     agentes modelos              JSON com os modelos disponíveis em cada agente
     agentes opcao <chave> <json> trocaAutomatica (bool), esperar (segundos)
-    agentes entrar <id>          abre o login do agente num terminal
+    agentes entrar <id>          abre a tela de entrar na conta do agente
+    agentes cascata <id> 1|0      põe ou tira da fila do Automático
     agentes instalar <id>        baixa e instala o agente (sem terminal; avisa ao terminar)
     agentes atualizar <id>       atualiza o agente para a versão mais recente
     agentes remover <id>         desinstala o agente
@@ -77,8 +78,7 @@ CONFIG = HOME / ".config/agentes/config.json"
 ESTADO = HOME / ".local/state/agentes"
 USO = HOME / ".local/state/simba/agents/usage"
 SIMBA_PADRAO = HOME / ".config/simba/defaults/agent"
-SIMBA_CONHECE = {"pi", "omp", "opencode", "claude", "codex", "grok", "agy", "openclaw", "hermes", "copilot",
-                   "crush", "cursor-agent", "muse"}
+SIMBA_CONHECE = {"omp", "opencode", "claude", "codex", "grok", "agy", "openclaw", "hermes"}
 
 # id → nome, comando (as mesmas opções que o simba-agent usa), como passar o pedido,
 # login e arquivo que indica login feito
@@ -97,22 +97,15 @@ AGENTES = {
                  # OpenCode 2 guarda a conta no banco (opencode.db), não em auth.json; a lista
                  # de credenciais abaixo é a fonte oficial (auth.json fica só como reserva)
                  "verifica": ["opencode", "auth", "list", "--format", "json"], "verificaJson": "connections"},
-    "copilot":  {"nome": "GitHub Copilot", "cmd": ["copilot", "--allow-all"], "prompt": ["--interactive", "{p}"],
-                 "login": ["copilot", "login"], "conta": [".copilot/config.json"]},
-    "cursor-agent": {"nome": "Cursor", "cmd": ["cursor-agent", "--yolo", "--trust"], "prompt": ["agent", "--", "{p}"],
-                     "login": ["cursor-agent", "login"], "conta": [".cursor/cli-config.json"]},
     "grok":     {"nome": "Grok", "cmd": ["grok", "--permission-mode", "bypassPermissions"], "prompt": ["--", "{p}"],
                  "login": ["grok", "login"], "conta": [".grok/auth.json"],
                  # `grok models` sempre sai com 0; o texto é que diz se entrou ("You are not authenticated.")
                  "verifica": ["grok", "models"], "verificaSaida": r"\byou are logged in\b",
                  "verificaSaidaNegada": r"\bnot (authenticated|logged in)\b|\bsign in\b"},
-    # contributor mode (a Meta treina com o que for enviado) sempre desligado
-    "muse":     {"nome": "Muse Code", "cmd": ["muse", "--approval-mode", "never", "--contributor-mode", "off"],
-                 "prompt": ["{p}"], "login": ["muse", "login"], "conta": [".config/muse/auth.json"],
-                 "contaJson": "providers", "env": "META_API_KEY"},
-    "crush":    {"nome": "Crush", "cmd": ["crush", "--yolo"], "prompt": None, "login": ["crush"], "conta": []},
-    "pi":       {"nome": "Pi", "cmd": ["pi"], "prompt": ["{p}"], "login": ["pi"], "conta": []},
 }
+
+if _M and hasattr(_M, "contas"):
+    _M.contas.registrar(AGENTES)   # contas a mais do Claude e do ChatGPT ("claude-2"…)
 
 # Como instalar cada um (Configurações › Agentes de IA › Instalar): pelo mise, com o valor
 # que vai em [tools] do ~/.config/mise/config.toml, ou pelo instalador oficial (Antigravity).
@@ -121,15 +114,9 @@ INSTALAR = {
     "agy": {"script": "https://antigravity.google/cli/install.sh", "bin": HOME / ".local/bin/agy",
             "sobre": "Google · conta Google"},
     "codex": {"mise": '"latest"', "sobre": "OpenAI · conta ChatGPT"},
-    "copilot": {"mise": '"latest"', "sobre": "GitHub · conta GitHub com Copilot"},
-    "cursor-agent": {"mise": r"""{ version = "latest", bin_path = "bin", strip_components = 0, url = 'https://downloads.cursor.com/lab/{{ version }}/{{ os(macos="darwin") }}/{{ arch(x64="x64", arm64="arm64") }}/agent-cli-package.tar.gz', version_date_expr = 'map(versions, { [#, replace(#[:10], ".", "-")] })', version_list_url = "https://cursor.com/install", version_regex = 'downloads\.cursor\.com/lab/([0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]+)/', postinstall = 'mkdir -p "$MISE_TOOL_INSTALL_PATH/bin" && ln -sfn ../dist-package/cursor-agent "$MISE_TOOL_INSTALL_PATH/bin/cursor-agent"' }""",
-                     "sobre": "Cursor · conta Cursor"},
     "grok": {"mise": """{ version = "latest", bin = "grok", url = 'https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-{{ version }}-{{ os() }}-{{ arch(x64="x86_64", arm64="aarch64") }}', version_list_url = "https://x.ai/cli/stable" }""",
              "sobre": "xAI · conta do Grok"},
-    "muse": {"mise": '"latest"', "sobre": "Meta · pago (assinatura ou chave de API)"},
     "opencode": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
-    "crush": {"mise": '"latest"', "sobre": "Charm · vários provedores"},
-    "pi": {"mise": '"latest"', "sobre": "Código aberto · vários provedores"},
 }
 MISE_CONFIG = HOME / ".config/mise/config.toml"
 
@@ -172,6 +159,8 @@ def ler_config(verificar=True):
     c.setdefault("trocaAutomatica", True)
     c.setdefault("esperar", 8)
     c.setdefault("modelos", {})
+    if _M and hasattr(_M, "sem_aposentados"):
+        _M.sem_aposentados(c)
     # agentes instalados depois entram no fim da lista, desligados até você ligar
     for a in instalados:
         if a not in c["ordem"]:
@@ -225,22 +214,13 @@ def _verificar(a, info):
 
 
 def _tem_conta(info):
-    """O arquivo de login existe e tem algo dentro. `contaJson`: campo que precisa ter conteúdo
-    (o `muse logout` esvazia "providers", mas deixa o arquivo)."""
+    """O arquivo de login existe e tem algo dentro."""
     for f in info["conta"]:
-        f = HOME / f
         try:
-            if f.stat().st_size <= 2:
-                continue
-            if not info.get("contaJson"):
+            if (HOME / f).stat().st_size > 2:
                 return True
-            dados = json.loads(f.read_text())
         except OSError:
             continue
-        except ValueError:
-            return True   # formato novo: na dúvida, conta como conectado
-        if not isinstance(dados, dict) or dados.get(info["contaJson"]):
-            return True
     return False
 
 
@@ -334,9 +314,15 @@ def _gratis(a):
         return a == "opencode"
 
 
+def _na_cascata(a, c):
+    if _M and hasattr(_M, "na_cascata"):
+        return _M.na_cascata(a, c)
+    return not AGENTES[a].get("manual")
+
+
 def candidatos(c, pular=(), verificar=True):
     return [a for a in c["ordem"] if a in AGENTES and a not in c["inativos"] and a not in pular
-            and _achar(a)
+            and _achar(a) and _na_cascata(a, c)
             and (not verificar or _gratis(a) or conectado(a) is not False)]
 
 
@@ -618,14 +604,14 @@ def rodar(agente, pedido, cfg):
     if pedido:
         if info["prompt"]:
             cmd += [x.replace("{p}", pedido) for x in info["prompt"]]
-        elif agente == "crush":
-            cmd = ["crush", "run", pedido]
     modelo = _modelo(agente, cfg)
     cmd = _aplicar_modelo(agente, cmd, modelo)
     inicio = time.time()
     pid, mestre = pty.fork()
     if pid == 0:
         os.environ["AGENTES_ATUAL"] = agente
+        if _M and hasattr(_M, "contas"):
+            os.environ.update(_M.contas.ambiente(agente))   # conta a mais: o login dela
         # O OpenCode escolhe o modelo pelo próprio config; passamos um conteúdo
         # mesclado para não perder o que já está em ~/.config/opencode/opencode.json.
         if agente == "opencode" and modelo:
@@ -1034,6 +1020,10 @@ def progresso(a, tipo):
 CACHE_ESTADO = ESTADO / "estado.json"
 
 
+def _email(a):
+    return _M.contas.identidade(a)[0] if _M and hasattr(_M, "contas") else ""
+
+
 def estado(rapido=False):
     """JSON da Central. rapido: sem rodar nenhuma CLI de agente (login/versão só do cache)."""
     c = ler_config(verificar=False)
@@ -1068,9 +1058,10 @@ def estado(rapido=False):
                     "sobre": _t(INSTALAR.get(a, {}).get("sobre", "")),
                     "instalando": instalando, "atualizando": atualizando, "progresso": prog,
                     "versao": up_info.get("versao_atual", ""),
+                    "contaExtra": AGENTES[a].get("contaNome", ""), "contaEmail": _email(a),
                     "atualizacao": up_info, "loginStatus": login_st, "modelo": _modelo(a, c),
                     "modelos": _modelos_estaticos(a) if i else [],
-                    "ativo": a not in c["inativos"] and a in c["ordem"], "uso": uso(a), "esgotadoAte": ate,
+                    "cascata": _na_cascata(a, c), "ativo": a not in c["inativos"] and a in c["ordem"], "uso": uso(a), "esgotadoAte": ate,
                     "esgotadoTexto": hora(ate) if ate else "", "icone": icone if os.path.exists(icone) else ""})
     dados = {"agentes": out, "trocaAutomatica": c["trocaAutomatica"], "esperar": c["esperar"]}
     if not rapido:
@@ -1116,6 +1107,9 @@ def main():
         elif a[1] not in c["inativos"]:
             c["inativos"].append(a[1])
         gravar_config(c)
+    elif a[0] == "cascata" and len(a) == 3 and a[1] in AGENTES:
+        _M.definir_cascata(c, a[1], a[2] == "1")
+        gravar_config(c)
     elif a[0] == "modelo" and len(a) == 3 and a[1] in AGENTES:
         mods = c.get("modelos")
         if not isinstance(mods, dict):
@@ -1146,13 +1140,9 @@ def main():
             print(_t("Vem com o Simba OS e não pode ser removido."), file=sys.stderr)
         return r
     elif a[0] == "entrar" and len(a) == 2 and a[1] in AGENTES:
-        login = " ".join(AGENTES[a[1]]["login"])
-        nome = AGENTES[a[1]]["nome"]
-        subprocess.Popen(["simba-launch-tui", "--app-id=org.simba.agent", "bash", "-c",
-                          f"echo 'Entrar no {nome}…'; {login}; rm -f '{ESTADO}/login-{a[1]}'; echo; "
-                          "read -n1 -rsp '" + _t("Pronto. Tecle algo para fechar.") + "'"],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        # a tela de entrar é a do app (sem terminal)
+        subprocess.Popen(["/usr/bin/simba-agentes", "--entrar", a[1]], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     else:
         print(__doc__, file=sys.stderr)
         return 2

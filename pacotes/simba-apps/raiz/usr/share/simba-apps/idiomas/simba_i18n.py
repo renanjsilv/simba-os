@@ -38,6 +38,7 @@ def _carregar():
 _MAPA = _carregar()
 # separador decimal do idioma da sessão: f"{x:.1f}".replace(".", DECIMAL)
 DECIMAL = "," if idioma().startswith("pt") or not idioma() else "."
+_ARGS = re.compile(r"%(\d+)")
 _PONTAS = re.compile(r"^(\s*)(.*?)(\s*)$", re.S)
 
 
@@ -49,8 +50,8 @@ def t(s, *args):
             a, meio, b = _PONTAS.match(s).groups()
             v = a + _MAPA[meio] + b if meio in _MAPA else s
         s = v
-    for k, a in enumerate(args, 1):
-        s = s.replace(f"%{k}", str(a))
+    if args:    # de uma vez só: trocar %1 antes estragava o %10 em diante
+        s = _ARGS.sub(lambda m: str(args[int(m[1]) - 1]) if 0 < int(m[1]) <= len(args) else m[0], s)
     return s
 
 

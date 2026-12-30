@@ -3,14 +3,14 @@
 # bloqueio, sistema de idiomas (catálogos), atualização ("Atualizar tudo") e utilitários.
 pkgname=simba-apps
 pkgver=1.2.1
-pkgrel=19
+pkgrel=34
 pkgdesc="Simba OS: apps e ferramentas próprios (Configurações, Explorador, Gerenciador de Tarefas…)"
 arch=('x86_64')   # mini game do instalador (simba-jogo-telhados) é compilado aqui
 url="https://github.com/SIMBA_GH_USER/simba-os"
 license=('MIT')
 makedepends=('gcc' 'glib2' 'pkgconf' 'rust')
 options=('!debug' '!strip')
-depends=('simba>=1.2.1' 'libpulse' 'simba-remoto' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'libayatana-appindicator' 'jq' 'curl' 'yay' 'bazaar' 'mise'
+depends=('simba>=1.2.1' 'libpulse' 'simba-remoto' 'python' 'python-gobject' 'gtk4' 'libadwaita' 'libayatana-appindicator' 'jq' 'curl' 'qrencode' 'yay' 'bazaar' 'mise'
          # Agentes de IA: OpenCode vem instalado (modo grátis, sem conta); versão nova pelo mise
          'opencode'
          'pacman-contrib' 'wl-clipboard' 'libnotify'
@@ -18,10 +18,10 @@ depends=('simba>=1.2.1' 'libpulse' 'simba-remoto' 'python' 'python-gobject' 'gtk
          'webkitgtk-6.0'
          # realce de código nas respostas e no painel de código do chat
          'gtksourceview5'
+         # vídeo dentro da conversa (o GTK toca pelo GStreamer; a capa vem do ffmpeg)
+         'gst-plugins-base' 'gst-plugins-good' 'gst-libav' 'ffmpeg'
          # Explorador (Rust): fonte dos títulos, zip e extração
-         'noto-fonts' 'zip' 'libarchive'
-         # tela de login de cada agente (terminal embutido no chat dos Agentes)
-         'vte4')
+         'noto-fonts' 'zip' 'libarchive')
 optdepends=('rclone: nuvens no Explorador e backup da Conta no Google Drive'
             'flatpak: Loja de Apps (apps Linux do Flathub; os Android vêm do F-Droid/Google Play pelo waydroid)'
             'fwupd: atualização de firmware em "Atualizar tudo"'
@@ -31,8 +31,7 @@ optdepends=('rclone: nuvens no Explorador e backup da Conta no Google Drive'
             'umu-launcher: execução de jogos Windows com Proton e DXVK'
             'waydroid: apps Android (.apk) com dois cliques (simba-apk; instalado sob demanda)'
             'android-tools: escala e tamanho das janelas dos apps Android (instalado sob demanda)'
-            'ollama: IA local e sessão sem censura nos Agentes (instalado sob demanda)'
-            'ffmpeg: vídeo como plano de fundo (simba-fundo video)')
+            'ollama: IA local e sessão sem censura nos Agentes (instalado sob demanda)')
 install=simba-apps.install
 
 build() {

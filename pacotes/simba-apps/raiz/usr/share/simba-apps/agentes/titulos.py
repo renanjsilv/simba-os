@@ -70,18 +70,20 @@ def limpar(texto):
     return t[0].upper() + t[1:]
 
 
-def _rodar(cmd, timeout=60):
+def _rodar(cmd, timeout=60, env=None):
     CWD.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(cmd, cwd=CWD, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(cmd, cwd=CWD, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+                       env=dict(os.environ, **(env or {})))
     return r.stdout if r.returncode == 0 else ""
 
 
-def _claude(prompt):
+def _claude(prompt, agente="claude"):
     exe = M._achar("claude")
     if not exe:
         return None
     # sem ferramentas e sem gravar sessão: só o texto
-    return limpar(_rodar([exe, "-p", "--model", "haiku", "--no-session-persistence", "--tools=", prompt]))
+    return limpar(_rodar([exe, "-p", "--model", "haiku", "--no-session-persistence", "--tools=", prompt],
+                         env=M.contas.ambiente(agente)))   # a mesma conta que respondeu a conversa
 
 
 def _opencode(prompt, modelo):
@@ -126,8 +128,8 @@ def gerar(mensagens):
     prompt = PROMPT.format(contexto=ctx)
     agente, modelo = agente_da_conversa(mensagens)
     caminhos = []
-    if agente == "claude":
-        caminhos.append(lambda: _claude(prompt))
+    if agente in M.AGENTES and M.base(agente) == "claude":
+        caminhos.append(lambda: _claude(prompt, agente))
     elif agente == "opencode":
         caminhos.append(lambda: _opencode(prompt, modelo))
     caminhos.append(lambda: _groq(prompt))

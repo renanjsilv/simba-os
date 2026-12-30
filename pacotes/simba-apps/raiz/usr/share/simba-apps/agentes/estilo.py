@@ -233,18 +233,47 @@ headerbar {
 .model-chip image { opacity: 0.75; }
 
 /* Central de agentes */
-.central-hero {
-  padding: 18px 16px 14px 16px;
-}
 .central-icone {
-  min-width: 56px;
-  min-height: 56px;
-  background-color: alpha(@accent_bg_color, 0.14);
-  border: 1px solid alpha(@accent_bg_color, 0.24);
-  border-radius: 16px;
+  min-width: 68px;
+  min-height: 68px;
+  background-color: alpha(@window_fg_color, 0.05);
+  border: 1px solid alpha(@window_fg_color, 0.09);
+  border-radius: 18px;
 }
-.central-titulo { font-size: 19px; font-weight: 800; }
-.central-sub { font-size: 12.5px; opacity: 0.62; }
+.central-titulo { font-size: 24px; font-weight: 700; }
+.central-sub { font-size: 13px; color: alpha(@window_fg_color, 0.66); }
+.central-nome { font-size: 15.5px; font-weight: 650; }
+.central-secao { font-size: 12px; font-weight: 600; color: alpha(@window_fg_color, 0.55); margin: 14px 12px 4px 12px; }
+.central-item { min-height: 34px; }
+.central-medida { padding: 12px 14px; }
+.central-cartao {
+  background-color: alpha(@window_fg_color, 0.045);
+  border: 1px solid alpha(@window_fg_color, 0.09);
+  border-radius: 14px;
+  padding: 16px 18px;
+  font-weight: 400;
+  box-shadow: none;
+}
+button.central-cartao:hover { background-color: alpha(@window_fg_color, 0.075); }
+.central-ficha { padding: 8px 8px 8px 12px; border-radius: 14px; background-color: alpha(@window_fg_color, 0.05);
+  border: 1px solid alpha(@window_fg_color, 0.10); }
+.central-ficha:hover { background-color: alpha(@window_fg_color, 0.09); }
+.central-ficha.reserva { opacity: 0.55; }
+.central-ficha-nome { font-size: 14px; font-weight: 650; }
+.central-num { min-width: 22px; min-height: 22px; border-radius: 99px; font-size: 12px; font-weight: 700;
+  background-color: alpha(@window_fg_color, 0.10); }
+.central-num.primeiro { background-color: @accent_bg_color; color: @accent_fg_color; }
+.central-fora { padding: 3px 10px; border-radius: 99px; font-size: 13px; font-weight: 400;
+  color: alpha(@window_fg_color, 0.70); }
+.central-pilula { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px;
+  background-color: alpha(@window_fg_color, 0.08); color: alpha(@window_fg_color, 0.75); }
+.central-pilula.ok { background-color: alpha(@success_color, 0.14); color: @success_color; }
+.central-pilula.aviso { background-color: alpha(@warning_color, 0.14); color: @warning_color; }
+.central-pilula.erro { background-color: alpha(@error_color, 0.14); color: @error_color; }
+.central-ponto { min-width: 8px; min-height: 8px; border-radius: 99px; background-color: alpha(@window_fg_color, 0.25); }
+.central-ponto.ok { background-color: @success_color; }
+.central-ponto.aviso { background-color: @warning_color; }
+.central-ponto.erro { background-color: @error_color; }
 
 .send-button {
   min-width: 34px;
@@ -475,6 +504,7 @@ CSS += """
 .pensando-cabecalho:hover { background-color: alpha(@window_fg_color, 0.055); color: @window_fg_color; }
 .pensando-cabecalho:checked { background: none; color: @window_fg_color; }
 .pensando-atual { font-size: 14px; font-weight: 500; }
+.pensando-etapa { font-size: 12.5px; font-weight: 600; color: alpha(@window_fg_color, 0.75); margin: 2px 0 0 6px; }
 .pensando-tempo { font-size: 12.5px; color: alpha(@window_fg_color, 0.48); margin-left: 2px; }
 .pensando-tempo.aviso { color: @warning_color; }
 .pensando-icone { color: alpha(@window_fg_color, 0.55); }
@@ -558,7 +588,7 @@ CSS += """
 }
 .passo-saida-texto { font-family: monospace; font-size: 12px; color: #e6e6e6; }
 
-/* imagem que o agente está lendo: miniatura clicável (abre o visualizador) */
+/* imagem que o agente está lendo: miniatura clicável (abre no programa padrão) */
 .passo-imagem { animation: surgir-suave 240ms ease-out; }
 .passo-imagem-botao {
   padding: 0;
@@ -592,24 +622,29 @@ CSS += """
   background-color: alpha(@accent_bg_color, 0.92);
 }
 
-/* visualizador da imagem (janela própria) */
-window.visor-imagem { background-color: #0f1115; }
-.visor-cabecalho {
-  background-color: alpha(#0f1115, 0.96);
-  border-bottom: 1px solid alpha(#ffffff, 0.08);
-  box-shadow: none;
-}
-.visor-cabecalho button { color: alpha(#ffffff, 0.85); }
-.visor-cabecalho button:hover { background-color: alpha(#ffffff, 0.10); }
-.visor-titulo { color: #f6f6f6; font-weight: 600; }
-.visor-corpo { background-color: #0f1115; padding: 10px 12px 6px 12px; }
-.visor-rodape {
-  color: alpha(#ffffff, 0.50);
-  font-size: 11.5px;
-  margin: 6px 2px 2px 2px;
-  font-feature-settings: "tnum";
-}
-.visor-erro { color: alpha(#ffffff, 0.72); font-size: 14px; padding: 40px; }
+/* imagem do que foi criado, no fim da resposta */
+.resultado { margin-top: 6px; }
+.video { border-radius: 12px; border: 1px solid alpha(@window_fg_color, 0.12); background-color: alpha(@window_fg_color, 0.05); }
+.video-foto { background-color: #000000; }
+.video-play { min-width: 60px; min-height: 60px; padding: 0; border-radius: 999px; color: #ffffff;
+  background-color: alpha(#000000, 0.62); border: 1px solid alpha(#ffffff, 0.35); -gtk-icon-size: 26px; }
+.video-play:hover { background-color: alpha(#000000, 0.82); }
+.video-barra { padding: 3px 6px; min-height: 36px; }
+.video-aviso { font-size: 12.5px; margin: 0 8px; color: alpha(@window_fg_color, 0.70); }
+.resultado-legenda { font-size: 12.5px; color: alpha(@window_fg_color, 0.62); margin: 0 2px; }
+
+/* Detalhes › Plano */
+.plano-lista { padding: 6px 0; }
+.plano-item { padding: 5px 12px; min-height: 20px; }
+.plano-texto { font-size: 13px; }
+.plano-item.feito .plano-texto { color: alpha(@window_fg_color, 0.50); }
+.plano-item.feito image { color: @success_color; }
+.plano-item.fazendo { background-color: alpha(@accent_bg_color, 0.09); }
+.plano-item.fazendo .plano-texto { font-weight: 650; }
+.plano-item.pendente .plano-texto { color: alpha(@window_fg_color, 0.72); }
+.plano-item.parado image { color: @warning_color; }
+.plano-bolinha { min-width: 11px; min-height: 11px; border-radius: 99px; margin: 0 1px;
+  border: 1.5px solid alpha(@window_fg_color, 0.32); }
 
 /* trecho do raciocínio entre os passos */
 .passo-pensamento { padding: 2px 0 6px 0; animation: surgir-suave 260ms ease-out; }

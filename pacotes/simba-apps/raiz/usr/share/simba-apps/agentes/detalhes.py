@@ -2,6 +2,7 @@
 "Activity" do ChatGPT).
 
 Página geral, de cima para baixo:
+  Plano      as etapas que o agente definiu para a tarefa, com a atual girando (some sem plano)
   Ambiente   pasta de trabalho, agente e modelo, modo (livre / somente leitura)
   Contexto   quanto da janela de contexto do modelo a conversa ocupa (barra + %)
   Agentes    o agente principal e cada subagente/tarefa em segundo plano, com o
@@ -26,13 +27,14 @@ from simba_i18n import t as _t  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import atividade  # noqa: E402
+import contas  # noqa: E402
 
 HOME = Path.home()
 
 
 def janela_contexto(agente, modelo):
     """Tamanho (tokens) da janela de contexto do modelo, quando dá para saber."""
-    m = str(modelo or "").lower()
+    m, agente = str(modelo or "").lower(), contas.base(agente)
     if "[1m]" in m or m.endswith("-1m"):
         return 1_000_000
     if "gemini" in m or agente in ("gemini", "agy", "antigravity"):
@@ -143,6 +145,20 @@ class PainelDetalhes(Gtk.Box):
         self.tela_skills.ao_mudar = self._contar_skills
         self.telas.add_named(self.tela_skills, "skills")
         self.agente_aberto = None   # chave do cartão cuja tela está aberta
+
+        # ── Plano ──
+        self.secao_plano = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, visible=False)
+        cab_plano = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        cab_plano.add_css_class("detalhes-secao")
+        cab_plano.append(_rotulo(_t("Plano"), ("detalhes-secao-titulo",), hexpand=True))
+        self.lbl_plano = _rotulo("", ("detalhes-ctx-pct",))
+        cab_plano.append(self.lbl_plano)
+        self.secao_plano.append(cab_plano)
+        self.caixa_plano = self._caixa_cartao()
+        self.caixa_plano.add_css_class("plano-lista")
+        self.secao_plano.append(self.caixa_plano)
+        self._plano_visto = None
+        conteudo.append(self.secao_plano)
 
         # ── Ambiente ──
         conteudo.append(self._secao(_t("Ambiente")))
@@ -456,6 +472,7 @@ class PainelDetalhes(Gtk.Box):
         """Atualiza os cartões no lugar (só cria os novos), para não piscar a cada passo."""
         self._fonte = 0
         b = self.bloco
+        self._remontar_plano()
         self.vazio_agentes.set_visible(b is None)
         self.lbl_resumo.set_visible(b is not None)
         if b is None:
@@ -523,6 +540,46 @@ class PainelDetalhes(Gtk.Box):
             else:
                 self._voltar()
         return False
+
+    def _remontar_plano(self):
+        """As etapas da tarefa: feita ✓, em andamento (girando) e por fazer (bolinha vazia)."""
+        b = self.bloco
+        itens = []
+        for i in (b.plano() if b is not None else []):
+            estado = i.get("estado") or "pendente"
+            # a resposta acabou (interrompida) no meio desta etapa: não gira para sempre
+            itens.append((str(i["texto"]), "parado" if estado == "fazendo" and not b.vivo else estado))
+        if itens == self._plano_visto:
+            return
+        self._plano_visto = itens
+        self.secao_plano.set_visible(bool(itens))
+        while (f := self.caixa_plano.get_first_child()) is not None:
+            self.caixa_plano.remove(f)
+        self.lbl_plano.set_label(_t("%1 de %2", sum(e == "feito" for _x, e in itens), len(itens)))
+        nomes = {"feito": _t("Concluída"), "fazendo": _t("Em andamento"), "pendente": _t("Por fazer"),
+                 "parado": _t("Interrompida")}
+        for texto, estado in itens:
+            linha = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            linha.add_css_class("plano-item")
+            linha.add_css_class(estado)
+            if estado == "fazendo":
+                marca = atividade._girador(14)
+            elif estado == "pendente":
+                marca = Gtk.Box()
+                marca.add_css_class("plano-bolinha")
+            else:
+                marca = Gtk.Image.new_from_icon_name(
+                    "object-select-symbolic" if estado == "feito" else "media-playback-stop-symbolic")
+                marca.set_pixel_size(14)
+            marca.set_valign(Gtk.Align.CENTER)
+            linha.append(marca)
+            lbl = _rotulo(texto, ("plano-texto",), hexpand=True)
+            lbl.set_wrap(True)
+            lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            linha.append(lbl)
+            linha.set_tooltip_text(nomes.get(estado))
+            atividade._acessivel(linha, f"{texto}. {nomes.get(estado, '')}")
+            self.caixa_plano.append(linha)
 
     def _cartao(self, chave, vistos):
         vistos.append(chave)

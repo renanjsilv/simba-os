@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import threading
 import time
@@ -119,7 +120,7 @@ class HistoricoMixin:
         return False
 
     def _pedir_titulo_ia_cid(self, cid, mensagens):
-        if not cid or self._titulos_ia().get(cid):
+        if not cid or self._titulos_ia().get(cid) or not self._pref("titulosIA", True):
             return
         if not any(m.get("tipo") == "assistant" and str(m.get("texto") or "").strip()
                    for m in mensagens or []):
@@ -135,7 +136,7 @@ class HistoricoMixin:
 
     def _titulos_antigos(self, limite=40):
         """As conversas recentes ainda sem título resumido entram na fila (uma por vez)."""
-        if not TIT.disponivel():
+        if not self._pref("titulosIA", True) or not TIT.disponivel():
             return False
         try:
             arquivos = sorted(CONVERSAS.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:limite]
@@ -264,7 +265,7 @@ class HistoricoMixin:
                 GLib.source_remove(self.salvar_fonte)
             except Exception:
                 pass
-        self.salvar_fonte = GLib.timeout_add(atraso, self._salvar_agendado)
+        self.salvar_fonte = self._depois(atraso, self._salvar_agendado)
 
     def _salvar_agendado(self):
         self.salvar_fonte = 0
@@ -282,7 +283,9 @@ class HistoricoMixin:
                     except Exception:
                         pass
                 self._salvar_execucao(info)
+                self._fila_para_rascunho(info.get("cid"), info.get("fila"))
         self._salvar_conversa()
+        self._gravar_rascunhos()
         return False
 
     def _listar_conversas(self):
@@ -427,9 +430,7 @@ class HistoricoMixin:
                 agente = ""
                 for msg in reversed(dados.get("mensagens", [])):
                     if msg.get("tipo") == "assistant" and msg.get("agente"):
-                        agente = M.AGENTES.get(msg["agente"], {}).get(
-                            "nome", msg["agente"]
-                        )
+                        agente = M.nome_agente(msg["agente"])
                         break
                 quando = self._quando_legivel(dados.get("atualizada"))
                 total = len([m for m in dados.get("mensagens", []) if m.get("tipo") in ("user", "assistant")])
@@ -521,6 +522,10 @@ class HistoricoMixin:
                     pass
                 if cid == self.conversa_id:
                     self.conversa_titulo_manual = novo
+                if cid in self.estados:
+                    self.estados[cid]["conversa_titulo_manual"] = novo
+                if cid in self.execucoes:   # senão o fim da resposta gravava o nome antigo por cima
+                    self.execucoes[cid]["titulo_manual"] = novo
             if ao_mudar is not None:
                 ao_mudar()
             elif dialog is not None and self.historico_dialog is dialog and caixa.get_root():
@@ -545,10 +550,14 @@ class HistoricoMixin:
                 return
             cid = dados.get("id")
             if cid:
+                if cid in self.execucoes:   # senão a resposta continuava e gravava a conversa de novo
+                    self._na_conversa(cid, self._interromper)
                 try:
                     (CONVERSAS / f"{cid}.json").unlink()
                 except OSError:
                     pass
+                shutil.rmtree(CONVERSAS / "imagens" / Path(str(cid)).name, ignore_errors=True)
+                self._definir_rascunho(cid, "", [])
                 if cid == self.conversa_id:
                     self.conversa_id = None
                     self.conversa_criada = None
@@ -620,6 +629,7 @@ class HistoricoMixin:
                 widgets["bloco"].registro_msg = msg
                 widgets["bloco"].carregar(msg)
                 widgets["card"].atualizar_acoes(widgets["bloco"].passos)
+                widgets["card"].mostrar_resultado(msg.get("resultado"))
                 self.ultimo_bloco = widgets["bloco"]
             elif tipo == "sistema":
                 self._adicionar_sistema(msg.get("texto", ""), registro=False)
@@ -638,10 +648,8 @@ class HistoricoMixin:
             None,
         )
         if ultimo_agente:
-            for i, item in enumerate(self.dropdown_items):
-                if item["id"] == ultimo_agente:
-                    self.dropdown.escolher(i)
-                    break
+            if self._selecionar_agente(ultimo_agente):
+                self._on_agente_selecionado(None, self.dropdown.atual())
 
         self.empty_state.set_visible(not self.conversa_mensagens)
         # painel de detalhes: a última resposta e o contexto que ela deixou
@@ -664,6 +672,7 @@ class HistoricoMixin:
             self._atualizar_detalhes_ambiente()
         if hasattr(self, "barra"):
             self.barra.marcar_atual(self.conversa_id)
+        self._restaurar_rascunho()
         self._scroll_para_fim(forcar=True)
         self.text_input.grab_focus()
 
@@ -695,7 +704,7 @@ class HistoricoMixin:
             if tipo == "user":
                 linhas.append(f"Usuário: {texto[:2000]}")
             elif tipo == "assistant":
-                nome = M.AGENTES.get(msg.get("agente", ""), {}).get("nome", msg.get("agente", "IA"))
+                nome = M.nome_agente(msg.get("agente") or "IA")
                 linhas.append(f"{nome}: {texto[:2000]}")
         if linhas and linhas[-1].startswith("Usuário:"):
             linhas.pop()   # é o pedido que está sendo enviado agora
@@ -728,9 +737,7 @@ class HistoricoMixin:
             elif tipo == "assistant":
                 texto = str(msg.get("texto", "")).strip()
                 if texto:
-                    nome = M.AGENTES.get(msg.get("agente", ""), {}).get(
-                        "nome", msg.get("agente", "IA")
-                    )
+                    nome = M.nome_agente(msg.get("agente") or "IA")
                     anteriores.append(f"{nome}: {texto[:2000]}")
         if anteriores and anteriores[-1].startswith("Usuário:"):
             anteriores.pop()
@@ -777,7 +784,7 @@ class HistoricoMixin:
                 linhas.append(f"\n### 👤 {_t('Usuário')}\n\n{msg.get('texto', '')}{anexos}\n")
             elif tipo == "assistant":
                 agente = msg.get("agente", "")
-                nome = M.AGENTES.get(agente, {}).get("nome", agente or _t("IA"))
+                nome = M.nome_agente(agente or _t("IA"))
                 modelo = msg.get("modelo", "")
                 dur = f" · {msg['duracao']}" if msg.get("duracao") else ""
                 linhas.append(f"\n### 🤖 {nome} ({modelo}{dur})\n\n{msg.get('texto', '')}\n")

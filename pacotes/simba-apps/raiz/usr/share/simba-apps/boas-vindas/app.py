@@ -26,6 +26,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cenas as K  # noqa: E402
 import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
 APP_ID = "com.simba.BoasVindas"
@@ -86,14 +88,6 @@ def ler_cores():
     return cores
 
 
-def tema_atual():
-    try:
-        with open(os.path.join(ESTADO_TEMA, "theme.name")) as f:
-            return f.read().strip()
-    except OSError:
-        return ""
-
-
 def rgb(hexa):
     hexa = (hexa or "#000000").lstrip("#")
     return tuple(int(hexa[i:i + 2], 16) / 255 for i in (0, 2, 4))
@@ -132,72 +126,6 @@ def achar_desktop(*nomes):
 
 # ───────────────────────────────────────────────────────────── ilustrações
 # SVGs próprios, desenhados com as cores do tema (fg = texto, bg = fundo, ac = realce).
-def svg_conta(fg, bg, ac):
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">\n  <defs><linearGradient id=\"n\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">\n    <stop offset=\"0\" stop-color=\"%1\" stop-opacity=\".16\"/><stop offset=\"1\" stop-color=\"%2\" stop-opacity=\".05\"/></linearGradient></defs>\n  <path d=\"M62 132a34 34 0 0 1 6-67 46 46 0 0 1 88-8 38 38 0 0 1 22 75z\" fill=\"url(#n)\" stroke=\"%3\" stroke-opacity=\".55\" stroke-width=\"3\" stroke-linejoin=\"round\"/>\n  <g fill=\"none\" stroke=\"%4\" stroke-width=\"7\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n    <path d=\"M94 104a26 26 0 0 1 44-14\"/><path d=\"M134 76v15h-15\"/>\n    <path d=\"M146 112a26 26 0 0 1-44 14\"/><path d=\"M106 140v-15h15\"/>\n  </g>\n  <rect x=\"36\" y=\"150\" width=\"70\" height=\"40\" rx=\"7\" fill=\"%5\" stroke=\"%6\" stroke-opacity=\".5\" stroke-width=\"3\"/>\n  <rect x=\"44\" y=\"158\" width=\"54\" height=\"24\" rx=\"3\" fill=\"%7\" fill-opacity=\".12\"/>\n  <rect x=\"146\" y=\"146\" width=\"30\" height=\"48\" rx=\"7\" fill=\"%8\" stroke=\"%9\" stroke-opacity=\".5\" stroke-width=\"3\"/>\n  <circle cx=\"161\" cy=\"186\" r=\"2.6\" fill=\"%10\" fill-opacity=\".6\"/>\n  <rect x=\"184\" y=\"152\" width=\"34\" height=\"38\" rx=\"5\" fill=\"%11\" stroke=\"%12\" stroke-opacity=\".5\" stroke-width=\"3\"/>\n  <path d=\"M192 166h18M192 175h12\" stroke=\"%13\" stroke-opacity=\".45\" stroke-width=\"3\" stroke-linecap=\"round\"/>\n</svg>", fg, fg, fg, ac, bg, fg, fg, bg, fg, fg, bg, fg, fg)
-
-
-def svg_draco(fg, bg, ac):
-    barras = "".join(
-        f'<rect x="{x - 4}" y="{100 - h / 2}" width="8" height="{h}" rx="4" fill="{bg}" fill-opacity=".92"/>'
-        for x, h in zip(range(84, 160, 14), (18, 34, 52, 64, 46, 28)))
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">\n  <defs>\n    <radialGradient id=\"o\" cx=\".38\" cy=\".32\" r=\".8\">\n      <stop offset=\"0\" stop-color=\"%1\"/><stop offset=\".6\" stop-color=\"%2\" stop-opacity=\".78\"/>\n      <stop offset=\"1\" stop-color=\"%3\" stop-opacity=\".45\"/></radialGradient>\n    <radialGradient id=\"h\" cx=\".5\" cy=\".5\" r=\".5\">\n      <stop offset=\".55\" stop-color=\"%4\" stop-opacity=\".16\"/><stop offset=\"1\" stop-color=\"%5\" stop-opacity=\"0\"/></radialGradient>\n  </defs>\n  <circle cx=\"120\" cy=\"100\" r=\"98\" fill=\"url(#h)\"/>\n  <circle cx=\"120\" cy=\"100\" r=\"78\" fill=\"none\" stroke=\"%6\" stroke-opacity=\".14\" stroke-width=\"2\"/>\n  <circle cx=\"120\" cy=\"100\" r=\"62\" fill=\"url(#o)\"/>\n  %7\n  <ellipse cx=\"100\" cy=\"66\" rx=\"20\" ry=\"9\" fill=\"%8\" fill-opacity=\".18\" transform=\"rotate(-24 100 66)\"/>\n</svg>", fg, fg, fg, fg, fg, fg, barras, bg)
-
-
-def svg_agentes(fg, bg, ac):
-    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200">'
-            f'<circle cx="120" cy="100" r="96" fill="{fg}" fill-opacity=".06"/>'
-            f'<rect x="48" y="52" width="122" height="82" rx="22" fill="{fg}" fill-opacity=".92"/>'
-            f'<path d="M74 132 l-6 26 l28 -24 z" fill="{fg}" fill-opacity=".92"/>'
-            f'<rect x="68" y="76" width="66" height="9" rx="4.5" fill="{bg}" fill-opacity=".85"/>'
-            f'<rect x="68" y="94" width="82" height="9" rx="4.5" fill="{bg}" fill-opacity=".6"/>'
-            f'<rect x="68" y="112" width="48" height="9" rx="4.5" fill="{bg}" fill-opacity=".4"/>'
-            f'<path d="M182 46 q4 18 22 22 q-18 4 -22 22 q-4 -18 -22 -22 q18 -4 22 -22 z" fill="{ac}"/>'
-            f'<path d="M196 104 q2 9 11 11 q-9 2 -11 11 q-2 -9 -11 -11 q9 -2 11 -11 z" fill="{ac}" fill-opacity=".7"/>'
-            '</svg>')
-
-
-def svg_loja(fg, bg, ac):
-    tiles = ""
-    for i, (x, y) in enumerate(((84, 92), (122, 92), (84, 130), (122, 130))):
-        op = (".9", ".55", ".55", ".3")[i]
-        tiles += _t("<rect x=\"%1\" y=\"%2\" width=\"32\" height=\"32\" rx=\"9\" fill=\"%3\" fill-opacity=\"%4\"/>", x, y, bg, op)
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">\n  <path d=\"M92 64v-6a28 28 0 0 1 56 0v6\" fill=\"none\" stroke=\"%1\" stroke-opacity=\".7\" stroke-width=\"7\" stroke-linecap=\"round\"/>\n  <path d=\"M60 64h120l-8 116a10 10 0 0 1-10 9H78a10 10 0 0 1-10-9z\" fill=\"%2\"/>\n  %3\n  <circle cx=\"188\" cy=\"58\" r=\"20\" fill=\"%4\"/>\n  <path d=\"M188 47v22M177 58h22\" stroke=\"%5\" stroke-width=\"5\" stroke-linecap=\"round\"/>\n</svg>", fg, fg, tiles, ac, bg)
-
-
-def svg_escritorio(fg, bg, ac):
-    def doc(x, rot, cor, letra):
-        return _t("<g transform=\"rotate(%1 %2 140)\">\n      <path d=\"M%3 70h48l20 20v86a6 6 0 0 1-6 6H%4a6 6 0 0 1-6-6V76a6 6 0 0 1 6-6z\" fill=\"%5\" stroke=\"%6\" stroke-opacity=\".55\" stroke-width=\"3\"/>\n      <path d=\"M%7 70v20h20\" fill=\"none\" stroke=\"%8\" stroke-opacity=\".55\" stroke-width=\"3\"/>\n      <rect x=\"%9\" y=\"104\" width=\"48\" height=\"30\" rx=\"6\" fill=\"%10\"/>\n      <text x=\"%11\" y=\"125\" font-family=\"sans-serif\" font-weight=\"800\" font-size=\"18\" text-anchor=\"middle\" fill=\"#fff\">%12</text>\n      <path d=\"M%13 146h48M%14 158h34\" stroke=\"%15\" stroke-opacity=\".3\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n    </g>", rot, x + 34, x, x + 6, bg, fg, x + 48, fg, x + 10, cor, x + 34, letra, x + 10, x + 10, fg)
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">\n  %1%2%3%4\n</svg>", doc(6, -12, "#2b6be3", "W"), doc(58, -4, "#1f9d57", "X"), doc(108, 4, "#e2672b", "P"), doc(158, 12, "#d6333f", "PDF"))
-
-
-def svg_wifi(fg, bg, ac):
-    return ("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">"
-            f"<circle cx=\"120\" cy=\"104\" r=\"84\" fill=\"{fg}\" fill-opacity=\".06\"/>"
-            f"<path d=\"M50 92a100 100 0 0 1 140 0\" fill=\"none\" stroke=\"{fg}\" stroke-opacity=\".35\" stroke-width=\"14\" stroke-linecap=\"round\"/>"
-            f"<path d=\"M74 118a66 66 0 0 1 92 0\" fill=\"none\" stroke=\"{fg}\" stroke-opacity=\".6\" stroke-width=\"14\" stroke-linecap=\"round\"/>"
-            f"<path d=\"M98 144a32 32 0 0 1 44 0\" fill=\"none\" stroke=\"{fg}\" stroke-width=\"14\" stroke-linecap=\"round\"/>"
-            f"<circle cx=\"120\" cy=\"166\" r=\"9\" fill=\"{fg}\"/></svg>")
-
-
-def svg_remoto(fg, bg, ac):
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200">'
-        f'<circle cx="120" cy="100" r="96" fill="{fg}" fill-opacity=".06"/>'
-        f'<rect x="28" y="44" width="112" height="74" rx="8" fill="{bg}" stroke="{fg}" stroke-width="4" stroke-opacity=".85"/>'
-        f'<rect x="36" y="52" width="96" height="58" rx="4" fill="{fg}" fill-opacity=".08"/>'
-        f'<path d="M72 118v16M56 134h56" stroke="{fg}" stroke-width="4" stroke-linecap="round" stroke-opacity=".85"/>'
-        f'<rect x="156" y="68" width="56" height="92" rx="10" fill="{bg}" stroke="{fg}" stroke-width="4" stroke-opacity=".95"/>'
-        f'<rect x="162" y="78" width="44" height="68" rx="4" fill="{fg}" fill-opacity=".08"/>'
-        f'<circle cx="184" cy="152" r="3" fill="{fg}" fill-opacity=".6"/>'
-        f'<path d="M128 72a22 22 0 0 1 20 12" fill="none" stroke="{ac}" stroke-width="3.5" stroke-linecap="round"/>'
-        f'<path d="M124 84a12 12 0 0 1 14 8" fill="none" stroke="{ac}" stroke-width="3" stroke-linecap="round"/>'
-        f'<circle cx="140" cy="116" r="14" fill="{ac}"/>'
-        f'<path d="M136 116v-3a4 4 0 0 1 8 0v3m-5 4v2" fill="none" stroke="{bg}" stroke-width="2.5" stroke-linecap="round"/>'
-        f'<rect x="134" y="116" width="12" height="9" rx="2" fill="{bg}"/>'
-        f'</svg>'
-    )
-
-
 def internet_ok_rapido():
     """Há rede (sem esperar o teste de conectividade do NetworkManager)."""
     try:
@@ -236,26 +164,6 @@ def redes_wifi():
         if ssid not in vistas or sinal > vistas[ssid][1]:
             vistas[ssid] = (ssid, sinal, bool(seg and seg != "--"), uso == "*")
     return sorted(vistas.values(), key=lambda r: (not r[3], -r[1]))
-
-
-def svg_pronto(fg, bg, ac):
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 200\">\n  <circle cx=\"120\" cy=\"100\" r=\"84\" fill=\"%1\" fill-opacity=\".06\"/>\n  <circle cx=\"120\" cy=\"100\" r=\"64\" fill=\"%2\"/>\n  <path d=\"M90 101l20 20 42-44\" fill=\"none\" stroke=\"%3\" stroke-width=\"12\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n  <g fill=\"%4\" fill-opacity=\".5\"><circle cx=\"34\" cy=\"52\" r=\"5\"/><circle cx=\"206\" cy=\"40\" r=\"4\"/>\n  <circle cx=\"214\" cy=\"150\" r=\"6\"/><circle cx=\"26\" cy=\"150\" r=\"3.5\"/><circle cx=\"64\" cy=\"22\" r=\"3\"/></g>\n</svg>", fg, fg, bg, fg)
-
-
-def svg_previa(claro):
-    """Miniatura de área de trabalho para os cartões de tema."""
-    fundo, texto = ("#f4f4f4", "#1b1b1b") if claro else ("#050505", "#f2f2f2")
-    jan = "#ffffff" if claro else "#141414"
-    borda = "#d6d6d6" if claro else "#2a2a2a"
-    return _t("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 190\">\n  <rect width=\"320\" height=\"190\" rx=\"12\" fill=\"%1\"/>\n  <circle cx=\"250\" cy=\"150\" r=\"70\" fill=\"%2\" fill-opacity=\".05\"/><circle cx=\"60\" cy=\"40\" r=\"50\" fill=\"%3\" fill-opacity=\".04\"/>\n  <rect x=\"0\" y=\"0\" width=\"320\" height=\"18\" fill=\"%4\" opacity=\".9\"/>\n  <circle cx=\"14\" cy=\"9\" r=\"4\" fill=\"%5\" fill-opacity=\".7\"/>\n  <rect x=\"140\" y=\"6\" width=\"40\" height=\"6\" rx=\"3\" fill=\"%6\" fill-opacity=\".45\"/>\n  <rect x=\"268\" y=\"6\" width=\"40\" height=\"6\" rx=\"3\" fill=\"%7\" fill-opacity=\".3\"/>\n  <rect x=\"40\" y=\"38\" width=\"180\" height=\"120\" rx=\"8\" fill=\"%8\" stroke=\"%9\"/>\n  <rect x=\"40\" y=\"38\" width=\"48\" height=\"120\" rx=\"8\" fill=\"%10\" fill-opacity=\".05\"/>\n  <rect x=\"100\" y=\"54\" width=\"90\" height=\"8\" rx=\"4\" fill=\"%11\" fill-opacity=\".75\"/>\n  <rect x=\"100\" y=\"70\" width=\"104\" height=\"6\" rx=\"3\" fill=\"%12\" fill-opacity=\".25\"/>\n  <rect x=\"100\" y=\"82\" width=\"80\" height=\"6\" rx=\"3\" fill=\"%13\" fill-opacity=\".25\"/>\n  <rect x=\"100\" y=\"128\" width=\"46\" height=\"16\" rx=\"8\" fill=\"%14\"/>\n  <rect x=\"190\" y=\"88\" width=\"110\" height=\"80\" rx=\"8\" fill=\"%15\" stroke=\"%16\"/>\n  <rect x=\"202\" y=\"102\" width=\"40\" height=\"40\" rx=\"20\" fill=\"%17\" fill-opacity=\".12\"/>\n  <rect x=\"250\" y=\"108\" width=\"40\" height=\"6\" rx=\"3\" fill=\"%18\" fill-opacity=\".5\"/>\n  <rect x=\"250\" y=\"120\" width=\"30\" height=\"6\" rx=\"3\" fill=\"%19\" fill-opacity=\".25\"/>\n</svg>", fundo, texto, texto, jan, texto, texto, texto, jan, borda, texto, texto, texto, texto, texto, jan, borda, texto, texto, texto)
-
-
-def textura_svg(svg, escala=2):
-    """SVG → textura nítida: renderiza em `escala`× o viewBox (a imagem é reduzida na tela)."""
-    vb = svg.split('viewBox="', 1)[1].split('"', 1)[0].split()
-    w, h = float(vb[2]) * escala, float(vb[3]) * escala
-    svg = svg.replace("<svg ", f'<svg width="{w:g}" height="{h:g}" ', 1)
-    return Gdk.Texture.new_from_bytes(GLib.Bytes.new(svg.encode()))
 
 
 def formatar_bytes(b):
@@ -481,10 +389,8 @@ class ModalPacotes(Adw.Window):
 class Janela(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title=_t("Boas-vindas ao Simba OS"))
-        self.set_default_size(900, 620)
+        self.set_default_size(1000, 640)
         self.set_resizable(False)
-        self.ilustracoes = []  # (Gtk.Picture, função svg)
-        self.cartoes_tema = {}
         self.desktop_office = {}
         self.qtd_pacotes = 217
         self.cota_total_bytes = 5497558138880
@@ -510,9 +416,16 @@ class Janela(Adw.ApplicationWindow):
         self.carrossel = Adw.Carousel(allow_scroll_wheel=False, allow_mouse_drag=False, spacing=0,
                                       hexpand=True, vexpand=True)
         self.carrossel.connect("page-changed", self.pagina_mudou)
-        for montar in (self.p_inicio, self.p_wifi, self.p_conta, self.p_draco, self.p_agentes, self.p_remoto,
-                       self.p_aparencia, self.p_loja, self.p_escritorio, self.p_atalhos, self.p_pronto):
-            self.carrossel.append(montar())
+        self.surgem = []       # por página: o que entra animado
+        self.cenas = []
+        self.aquecida, self.acordadas = False, set()
+        self.PAG = {}
+        for nome in ("inicio", "wifi", "conta", "explorador", "roda", "remoto", "draco", "agentes",
+                     "loja", "escritorio", "atalhos", "pronto"):
+            self.PAG[nome] = len(self.PAG)
+            self.surgem.append([])
+            self.cenas.append([])
+            self.carrossel.append(getattr(self, "p_" + nome)())
         vista.set_content(self.carrossel)
 
         base = Gtk.CenterBox(margin_start=28, margin_end=28, margin_top=10, margin_bottom=22)
@@ -536,13 +449,17 @@ class Janela(Adw.ApplicationWindow):
         self.add_controller(teclas)
         self.connect("close-request", lambda *_: (marcar_visto(), False)[1])
 
-        # Acompanha trocas de tema (feitas aqui ou em outro lugar) para recolorir tudo.
+        # Acompanha trocas de tema para recolorir tudo.
         self.monitor_tema = Gio.File.new_for_path(os.path.join(ESTADO_TEMA, "theme.name")).monitor_file(
             Gio.FileMonitorFlags.NONE, None)
         self.monitor_tema.connect("changed", lambda *_: GLib.timeout_add(250, self.aplicar_tema))
         self.connect("notify::is-active", self._janela_ativa)
         self.aplicar_tema()
+        for s in self.surgem[0]:
+            s.esconder()
         self.pagina_mudou(self.carrossel, 0)
+        self.carrossel.connect("notify::position", self._posicao_mudou)
+        self._mapa = self.connect("map", lambda *_: (self.disconnect(self._mapa), self._comecar()))
         inicio = int(os.environ.get("BOAS_VINDAS_PAGINA", "0") or 0)  # para testes/capturas
         if 0 < inicio < self.carrossel.get_n_pages():
             GLib.timeout_add(200, lambda: (self.carrossel.scroll_to(self.carrossel.get_nth_page(inicio), False), False)[1])
@@ -561,31 +478,63 @@ class Janela(Adw.ApplicationWindow):
         return False
 
     # ── estrutura de página ───────────────────────────────────────────
-    def pagina(self, titulo, texto, ilustracao=None, extra=None, tamanho=200):
+    def entra(self, w, atraso):
+        """Embrulha `w` para ele surgir quando a página atual do laço de montagem aparecer."""
+        s = K.Surge(w, atraso, halign=w.get_halign(), valign=w.get_valign())
+        self.surgem[-1].append(s)
+        return s
+
+    def pagina(self, titulo, texto, cena=None, extra=None, tamanho=(460, 250)):
+        """Página centrada: cena em cima, título, texto e o que mais houver."""
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0, valign=Gtk.Align.CENTER,
                         halign=Gtk.Align.CENTER, hexpand=True, vexpand=True, margin_start=48, margin_end=48)
         caixa.add_css_class("pagina")
-        if ilustracao is not None:
-            if callable(ilustracao):
-                img = Gtk.Image()
-                self.ilustracoes.append((img, ilustracao))
-            else:
-                img = ilustracao
-            img.set_pixel_size(tamanho)
-            img.set_halign(Gtk.Align.CENTER)
-            img.set_margin_bottom(26)
-            caixa.append(img)
+        if cena is not None:
+            self.cenas[-1].append(cena)
+            cena.set_size_request(*tamanho)
+            cena.set_halign(Gtk.Align.CENTER)
+            cena.set_margin_bottom(18)
+            caixa.append(cena)
         t = Gtk.Label(label=titulo, wrap=True, justify=Gtk.Justification.CENTER)
         t.add_css_class("titulo")
-        caixa.append(t)
-        d = Gtk.Label(label=texto, wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=58,
-                      margin_top=10)
+        caixa.append(self.entra(t, 0.10))
+        d = Gtk.Label(label=texto, wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=62, margin_top=10)
         d.add_css_class("descricao")
-        caixa.append(d)
+        caixa.append(self.entra(d, 0.20))
         if extra is not None:
-            extra.set_margin_top(26)
+            extra.set_margin_top(22)
             extra.set_halign(Gtk.Align.CENTER)
-            caixa.append(extra)
+            caixa.append(self.entra(extra, 0.32))
+        return caixa
+
+    def lado(self, titulo, texto, cena, extra=None, pontos=()):
+        """Página de recurso: texto à esquerda, cena à direita."""
+        caixa = Gtk.Box(spacing=28, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, hexpand=True, vexpand=True,
+                        margin_start=44, margin_end=36)
+        caixa.add_css_class("pagina")
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, width_request=392)
+        t = Gtk.Label(label=titulo, wrap=True, xalign=0, max_width_chars=22)
+        t.add_css_class("titulo")
+        col.append(self.entra(t, 0.10))
+        d = Gtk.Label(label=texto, wrap=True, xalign=0, max_width_chars=44, margin_top=10)
+        d.add_css_class("descricao")
+        col.append(self.entra(d, 0.20))
+        for i, (icone, frase) in enumerate(pontos):
+            li = Gtk.Box(spacing=12, margin_top=18 if i == 0 else 10)
+            im = Gtk.Image(icon_name=icone, pixel_size=16)
+            im.add_css_class("ponto")
+            li.append(im)
+            li.append(Gtk.Label(label=frase, wrap=True, xalign=0, max_width_chars=40))
+            col.append(self.entra(li, 0.30 + 0.09 * i))
+        if extra is not None:
+            extra.set_margin_top(24)
+            extra.set_halign(Gtk.Align.START)
+            col.append(self.entra(extra, 0.34 + 0.09 * len(pontos)))
+        caixa.append(col)
+        self.cenas[-1].append(cena)
+        cena.set_size_request(484, 400)
+        cena.set_valign(Gtk.Align.CENTER)
+        caixa.append(cena)
         return caixa
 
     def botao(self, rotulo, acao, principal=False, icone=None):
@@ -604,12 +553,10 @@ class Janela(Adw.ApplicationWindow):
 
     # ── páginas ───────────────────────────────────────────────────────
     def p_inicio(self):
-        self.mascote = Gtk.Image()
         nome = primeiro_nome()
         return self.pagina(_t("Olá%1! Bem-vindo ao Simba OS", ', ' + nome if nome else ''),
-                           _t("Rápido, bonito e feito para o seu dia a dia. Em menos de um minuto "
-                           "mostramos o que dá para fazer por aqui."),
-                           self.mascote, tamanho=180)
+                           _t("Rápido, bonito e feito para o seu dia a dia. Em um minuto "
+                              "mostramos o que dá para fazer por aqui."), K.Retrato(), tamanho=(460, 270))
 
     def p_wifi(self):
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, width_request=440)
@@ -631,7 +578,7 @@ class Janela(Adw.ApplicationWindow):
         GLib.timeout_add(400, lambda: (self.wifi_atualizar(), False)[1])
         return self.pagina(_t("Conecte-se à internet"),
                            _t("Escolha a sua rede Wi-Fi. Com internet, o próximo passo já traz a sua conta Google."),
-                           svg_wifi, caixa, tamanho=130)
+                           K.Wifi(), caixa, tamanho=(240, 130))
 
     def wifi_atualizar(self, manter_aviso=False):
         # manter_aviso: depois de uma falha a lista se atualiza, mas a mensagem de erro fica
@@ -741,12 +688,10 @@ class Janela(Adw.ApplicationWindow):
         self.conta_desconectada_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
                                               valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         self.conta_desconectada_box.add_css_class("pagina")
-        self.conta_ilustracao = Gtk.Image()
-        self.ilustracoes.append((self.conta_ilustracao, svg_conta))
-        self.conta_ilustracao.set_pixel_size(200)
-        self.conta_ilustracao.set_halign(Gtk.Align.CENTER)
-        self.conta_ilustracao.set_margin_bottom(26)
-        self.conta_desconectada_box.append(self.conta_ilustracao)
+        ilustracao = K.Conta(halign=Gtk.Align.CENTER, margin_bottom=20)
+        ilustracao.set_size_request(520, 215)
+        self.cenas[-1].append(ilustracao)
+        self.conta_desconectada_box.append(ilustracao)
 
         t_desc = Gtk.Label(label=_t("Sua conta, em todo lugar"), wrap=True, justify=Gtk.Justification.CENTER)
         t_desc.add_css_class("titulo")
@@ -1127,35 +1072,43 @@ class Janela(Adw.ApplicationWindow):
 
         em_segundo_plano(escolher, pronto)
 
+    def p_explorador(self):
+        return self.lado(_t("Um só lugar para todos os arquivos"),
+                         _t("O Explorador de Arquivos é novo: feito do zero, abre na hora e junta o computador, "
+                            "o celular e as nuvens."),
+                         K.Explorador(),
+                         self.botao(_t("Abrir o Explorador"), lambda: self.abrir(["explorador"]), True, "folder-symbolic"),
+                         ((("view-dual-symbolic"), _t("Abas e pesquisa sempre à vista")),
+                          ("phone-symbolic", _t("Fotos e arquivos do celular, sem cabo")),
+                          ("weather-overcast-symbolic", _t("Google Drive, OneDrive, Dropbox e outras nuvens")),
+                          ("network-server-symbolic", _t("Servidores SFTP e FTP"))))
+
+    def p_roda(self):
+        return self.lado(_t("Converta qualquer arquivo num gesto"),
+                         _t("Segure Shift e clique com o botão direito num arquivo, no Explorador ou na área de "
+                            "trabalho: abre a Roda de Arquivos."),
+                         K.Roda(), None,
+                         (("emblem-synchronizing-symbolic", _t("Foto em PDF, vídeo em MP3, Word em PDF…")),
+                          ("applications-utilities-symbolic", _t("Comprimir, girar, reduzir e tirar metadados de fotos")),
+                          ("security-high-symbolic", _t("Tudo é feito no seu computador"))))
+
     def p_draco(self):
-        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        dicas = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
-        for exemplo in (_t("“Que horas são?”"), _t("“Abre o Spotify”"), _t("“Me lembra às 15h”")):
-            c = Gtk.Label(label=exemplo)
-            c.add_css_class("chip")
-            dicas.append(c)
-        caixa.append(dicas)
-        caixa.append(self.botao(_t("Configurar o Draco"), lambda: self.abrir(["draco", "config"]), True,
-                                "audio-input-microphone-symbolic"))
-        return self.pagina(_t("Conheça o Draco, seu assistente de voz"),
-                           _t("Segure F10, peça o que quiser e solte. Ele abre apps, "
-                           "pesquisa na web, controla a música, manda mensagens e cria lembretes."),
-                           svg_draco, caixa, tamanho=170)
+        return self.lado(_t("Conheça o Draco, seu assistente de voz"),
+                         _t("Segure F10, peça o que quiser e solte."), K.Draco(),
+                         self.botao(_t("Configurar o Draco"), lambda: self.abrir(["draco", "config"]), True,
+                                    "audio-input-microphone-symbolic"),
+                         (("view-app-grid-symbolic", _t("Abre apps e pesquisa na web")),
+                          ("audio-headphones-symbolic", _t("Controla a música")),
+                          ("mail-send-symbolic", _t("Manda mensagens")),
+                          ("alarm-symbolic", _t("Cria lembretes"))))
 
     def p_agentes(self):
         caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        dicas = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
-        for exemplo in (_t("“Cria um site para minha loja”"), _t("“Organiza meus arquivos”"),
-                        _t("“Por que o Wi-Fi caiu?”")):
-            c = Gtk.Label(label=exemplo)
-            c.add_css_class("chip")
-            dicas.append(c)
-        caixa.append(dicas)
         # OpenCode já vem instalado: aqui a pessoa confere se há versão nova (1ª inicialização)
-        self.oc_status = Gtk.Label(label=_t("Conferindo o OpenCode…"), wrap=True, justify=Gtk.Justification.CENTER)
+        self.oc_status = Gtk.Label(label=_t("Conferindo o OpenCode…"), wrap=True, xalign=0, max_width_chars=44)
         self.oc_status.add_css_class("dim-label")
         caixa.append(self.oc_status)
-        botoes = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
+        botoes = Gtk.Box(spacing=10, halign=Gtk.Align.START)
         self.oc_atualizar = self.botao(_t("Atualizar o OpenCode"), self.opencode_atualizar, False,
                                        "software-update-available-symbolic")
         self.oc_atualizar.set_visible(False)
@@ -1163,11 +1116,12 @@ class Janela(Adw.ApplicationWindow):
         botoes.append(self.botao(_t("Abrir os Agentes"), lambda: self.abrir(["simba-agentes"]), True,
                                  "user-available-symbolic"))
         caixa.append(botoes)
-        return self.pagina(_t("Agentes de IA: peça, eles fazem"),
-                           _t("Converse com o Claude, o Codex, o OpenCode e outros: eles programam, criam "
-                              "documentos, pesquisam na web e resolvem problemas do computador por você. "
-                              "O OpenCode já vem instalado e dá para usar de graça, sem conta."),
-                           svg_agentes, caixa, tamanho=150)
+        return self.lado(_t("Agentes de IA: peça, eles fazem"),
+                         _t("Claude, Codex, OpenCode e outros trabalham por você: criam programas e documentos, "
+                            "pesquisam e resolvem problemas do computador."),
+                         K.Agentes(), caixa,
+                         (("object-select-symbolic", _t("Você acompanha cada passo e vê o resultado")),
+                          ("starred-symbolic", _t("O OpenCode já vem pronto, grátis e sem conta"))))
 
     def opencode_conferir(self):
         if getattr(self, "oc_conferindo", False):
@@ -1218,96 +1172,44 @@ class Janela(Adw.ApplicationWindow):
         em_segundo_plano(atualizar, pronto)
 
     def p_remoto(self):
-        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, halign=Gtk.Align.CENTER)
-
-        dicas = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
-        for rotulo in (_t("Multiplataforma: Linux · Windows · Android"),
-                       _t("Criptografia de ponta a ponta"),
-                       _t("Conexão direta P2P")):
-            c = Gtk.Label(label=rotulo)
-            c.add_css_class("chip")
-            dicas.append(c)
-        caixa.append(dicas)
-
-        cartao = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24, halign=Gtk.Align.CENTER)
-        cartao.add_css_class("cartao-remoto")
-
-        # QR Code para baixar o APK no celular Android
-        url_apk = "https://github.com/renanjsilv/simba-remoto/releases/latest/download/Simba-Remoto.apk"
-        qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, halign=Gtk.Align.CENTER)
+        repo = "https://github.com/renanjsilv/simba-remoto/releases/latest/download/"
+        caixa = Gtk.Box(spacing=16)
         try:
-            r = subprocess.run(["qrencode", "-s", "4", "-m", "2", "-o", "-", url_apk],
+            r = subprocess.run(["qrencode", "-s", "4", "-m", "2", "-o", "-", repo + "Simba-Remoto.apk"],
                                capture_output=True, check=True)
-            tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(r.stdout))
-            pic = Gtk.Picture.new_for_paintable(tex)
-            pic.set_size_request(130, 130)
+            pic = Gtk.Picture.new_for_paintable(Gdk.Texture.new_from_bytes(GLib.Bytes.new(r.stdout)))
+            pic.set_size_request(104, 104)
             pic.add_css_class("qr-code-img")
-            qr_frame = Gtk.Box(halign=Gtk.Align.CENTER)
-            qr_frame.append(pic)
-            qr_box.append(qr_frame)
-        except Exception:
+            pic.set_tooltip_text(_t("Escaneie para baixar o app Android"))
+            caixa.append(pic)
+        except Exception:  # noqa: BLE001  (sem qrencode: a página segue sem o código)
             pass
-        lbl_qr = Gtk.Label(label=_t("Escaneie para baixar o app Android"),
-                           justify=Gtk.Justification.CENTER)
-        lbl_qr.add_css_class("dim-label")
-        qr_box.append(lbl_qr)
-        cartao.append(qr_box)
-
-        acoes_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.CENTER)
+        acoes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER)
         b_abrir = self.botao(_t("Abrir o Simba Remoto"), lambda: self.abrir(["simba-remoto"]), True,
                              "network-workgroup-symbolic")
-        b_win = self.botao(_t("Baixar para Windows (EXE)"),
-                           lambda: self.abrir(["xdg-open", "https://github.com/renanjsilv/simba-remoto/releases/latest/download/SimbaRemoto.exe"]),
+        b_win = self.botao(_t("Baixar para Windows"), lambda: self.abrir(["xdg-open", repo + "SimbaRemoto.exe"]),
                            False, "folder-download-symbolic")
-        acoes_box.append(b_abrir)
-        acoes_box.append(b_win)
-        cartao.append(acoes_box)
-        caixa.append(cartao)
-
-        return self.pagina(_t("Simba Remoto: acesse de onde estiver"),
-                           _t("Conecte-se e controle seu computador ou outros PCs à distância com rapidez "
-                              "e segurança. Já vem pronto no Simba OS e também funciona no Android e Windows."),
-                           svg_remoto, caixa, tamanho=150)
-
-    def p_aparencia(self):
-        linha = Gtk.Box(spacing=22, halign=Gtk.Align.CENTER)
-        for tema, rotulo, claro in (("black", _t("Escuro"), False), ("white", _t("Claro"), True)):
-            b = Gtk.Button()
-            b.add_css_class("cartao-tema")
-            corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-            img = Gtk.Picture.new_for_paintable(textura_svg(svg_previa(claro)))
-            img.set_can_shrink(True)
-            img.set_content_fit(Gtk.ContentFit.CONTAIN)
-            img.set_size_request(240, 142)
-            img.add_css_class("previa")
-            corpo.append(img)
-            rot = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
-            marca = Gtk.Image.new_from_icon_name("object-select-symbolic")
-            marca.add_css_class("marca")
-            rot.append(marca)
-            rot.append(Gtk.Label(label=rotulo))
-            corpo.append(rot)
-            b.set_child(corpo)
-            b.connect("clicked", lambda _b, t=tema: self.trocar_tema(t))
-            self.cartoes_tema[tema] = (b, marca)
-            linha.append(b)
-        caixa = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        caixa.append(linha)
-        mais = Gtk.Button(label=_t("Mais temas e papéis de parede"), halign=Gtk.Align.CENTER)
-        mais.add_css_class("flat")
-        mais.add_css_class("link-acao")
-        mais.connect("clicked", lambda *_: self.abrir(["configuracoes", "personalizacao"]))
-        caixa.append(mais)
-        return self.pagina(_t("Do seu jeito: claro ou escuro"),
-                           _t("Escolha a aparência — dá para mudar quando quiser, junto com cores, ícones, "
-                           "papel de parede e a tela de inicialização."), None, caixa)
+        nota = Gtk.Label(label=_t("Aponte a câmera para baixar no Android"), xalign=0)
+        nota.add_css_class("estado")
+        for b in (b_abrir, b_win):
+            b.set_halign(Gtk.Align.FILL)
+            acoes.append(b)
+        acoes.append(nota)
+        caixa.append(acoes)
+        return self.lado(_t("Simba Remoto: seus aparelhos, juntos"),
+                         _t("Controle o computador pelo celular e passe arquivos de um para o outro."),
+                         K.Remoto(), caixa,
+                         (("input-mouse-symbolic", _t("Controle a tela de onde estiver, com um endereço de 9 dígitos")),
+                          ("folder-symbolic", _t("Celular e PCs da rede aparecem no Explorador")),
+                          ("security-high-symbolic", _t("Conexão direta, com criptografia de ponta a ponta"))))
 
     def p_loja(self):
-        return self.pagina(_t("Milhares de apps a um clique"),
-                           _t("A Loja reúne apps verificados do Flathub — navegadores, jogos, edição de "
-                           "fotos e vídeo, estudo e muito mais. Eles se atualizam sozinhos, sem você "
-                           "precisar fazer nada."),
-                           svg_loja, self.botao(_t("Abrir a Loja"), self.abrir_loja, True, "system-software-install-symbolic"))
+        return self.lado(_t("Apps de Linux e de Android, na mesma Loja"),
+                         _t("Navegadores, jogos, edição de fotos e vídeo, estudo e muito mais, a um clique."),
+                         K.Loja(), self.botao(_t("Abrir a Loja"), self.abrir_loja, True, "system-software-install-symbolic"),
+                         (("security-high-symbolic", _t("Apps verificados do Flathub")),
+                          ("phone-symbolic", _t("Apps de celular abrem em janela, como os outros")),
+                          ("emblem-synchronizing-symbolic", _t("Atualizações numa tela só"))))
 
     def p_escritorio(self):
         caixa = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER)
@@ -1325,12 +1227,12 @@ class Janela(Adw.ApplicationWindow):
         fora.append(caixa)
         fora.append(self.office_aviso)
         return self.pagina(_t("Escritório completo, já instalado"),
-                           _t("Textos, planilhas, apresentações e PDFs — abre e salva arquivos do Word, "
+                           _t("Textos, planilhas, apresentações e PDFs. Abre e salva arquivos do Word, "
                            "Excel e PowerPoint. Gratuito, leve e sem precisar de conta."),
-                           svg_escritorio, fora, tamanho=170)
+                           K.Escritorio(), fora, tamanho=(520, 215))
 
     def p_atalhos(self):
-        grade = Gtk.Grid(column_spacing=48, row_spacing=14, halign=Gtk.Align.CENTER)
+        grade = Gtk.Grid(column_spacing=48, row_spacing=20, halign=Gtk.Align.CENTER)
         atalhos = (
             ([_t("Super")], _t("Menu Iniciar")),
             ([_t("Super"), "E"], _t("Explorador de Arquivos")),
@@ -1340,30 +1242,139 @@ class Janela(Adw.ApplicationWindow):
             ([_t("Super"), "L"], _t("Bloquear a tela")),
             ([_t("Super"), "P"], _t("Projetar em outra tela")),
             (["F10"], _t("Falar com o Draco")),
+            ([_t("Shift"), _t("botão direito")], _t("Roda de Arquivos")),
+            ([_t("Print")], _t("Capturar a tela")),
         )
+        self.linhas_teclas = []
         for i, (teclas, descricao) in enumerate(atalhos):
             linha = Gtk.Box(spacing=12)
             tecs = Gtk.Box(spacing=5)
-            tecs.set_size_request(160, -1)
+            tecs.set_size_request(172, -1)
             for t in teclas:
                 k = Gtk.Label(label=t)
                 k.add_css_class("tecla")
                 tecs.append(k)
+            self.linhas_teclas.append(tecs)
             linha.append(tecs)
             d = Gtk.Label(label=descricao, xalign=0)
             d.add_css_class("atalho")
             linha.append(d)
-            grade.attach(linha, i % 2, i // 2, 1, 1)
+            grade.attach(self.entra(linha, 0.25 + 0.06 * i), i % 2, i // 2, 1, 1)
+        self.tecla_vez = 0
         caixa = self.pagina(_t("Atalhos que valem ouro"),
                             _t("Tudo também funciona com o mouse, mas estes atalhos deixam o dia bem mais rápido."),
                             None, grade)
         return caixa
 
+    def acordar(self, indice):
+        """A página `indice` está chegando: liga a cena dela e faz os textos entrarem."""
+        if not self.aquecida or indice in self.acordadas:
+            return
+        self.acordadas.add(indice)
+        for c in self.cenas[indice]:
+            c.ligar(True)
+        for s in self.surgem[indice]:
+            s.tocar()
+        if indice == self.PAG["atalhos"]:
+            self._apertar_teclas()
+
+    def _posicao_mudou(self, *_a):
+        """Botão, tecla ou dedo na tela: a página começa a animar assim que a beirada dela aparece."""
+        pos = self.carrossel.get_position()
+        for i in {int(pos), min(int(pos) + 1, len(self.cenas) - 1)}:
+            if abs(pos - i) < 0.97:
+                self.acordar(i)
+
+    def _aquecer(self):
+        """Desenha cada página uma vez, sem mostrar: na primeira abertura (sistema recém-instalado) a placa de
+        vídeo ainda não tem os efeitos prontos, e a troca de tela travava cerca de 1 s."""
+        cores = dict(K.CORES)
+        outras = dict(fundo="#ffffff", texto="#1c1c1e", realce="#1c1c1e", sobre="#ffffff", escuro=False) if cores["escuro"] \
+            else dict(fundo="#121212", texto="#ececec", realce="#ececec", sobre="#121212", escuro=True)
+        # imita a chegada de cada página: (deslocamento, instante da cena; None = pronta)
+        chegada = ((500.5, 0.03), (300.5, 0.08), (230.5, 0.14), (60.5, 0.25), (0, 0.4), (0, 0.65), (0, 1.0), (0, 1.8),
+                   (0, None), (-600.5, None))
+        ordem = [(i, cores, m) for i in range(1, len(self.cenas)) for m in chegada]
+        ordem += [(i, outras, m) for i in range(1, len(self.cenas)) for m in chegada[4:9:2]]   # se trocar claro/escuro
+        for i, paleta, (lado, quando) in ordem:
+            while abs(self.carrossel.get_position() % 1) > 0.001:
+                yield               # página deslizando: não atrapalha
+            if i in self.acordadas or self.get_renderer() is None:
+                continue
+            atuais = dict(K.CORES)
+            K.CORES.update(paleta)
+            for c in self.cenas[i]:
+                c.fixo = c.QUADRO if quando is None else quando
+            for s in self.surgem[i]:
+                s.f = 1.0 if quando is None else K.suave(K.fase(quando, s.atraso, 0.5))
+            try:
+                foto = Gtk.Snapshot()
+                Gtk.WidgetPaintable.new(self.carrossel.get_nth_page(i)).snapshot(foto, 1000, 540)
+                no = foto.to_node()
+                if no is not None:
+                    # o canto redondo e a beirada da janela cortam o desenho: cada corte tem efeito próprio
+                    foto = Gtk.Snapshot()
+                    foto.push_rounded_clip(K.Cena.forma(0, 0, 1000, 540, 15))
+                    foto.push_clip(K.ret(0, 0, 1000, 540))
+                    foto.translate(K.ponto(lado, 0))
+                    foto.append_node(no)
+                    foto.pop()
+                    foto.pop()
+                    no = foto.to_node()
+                    if no is not None:      # com a página quase toda para fora pode não sobrar nada
+                        self.get_renderer().render_texture(no, K.ret(0, 0, 1000, 540))
+            finally:
+                K.CORES.update(atuais)
+                for c in self.cenas[i]:
+                    c.fixo = None
+                for s in self.surgem[i]:
+                    s.f = 0.0
+            yield
+
+    def _comecar(self):
+        self.aquecida = True
+        self.acordar(round(self.carrossel.get_position()))
+        if not self.get_settings().get_property("gtk-enable-animations"):
+            return
+        passos = self._aquecer()
+
+        def anda():
+            try:
+                next(passos)
+                return True
+            except StopIteration:
+                pass
+            except Exception as e:  # noqa: BLE001  (preparo é só capricho: a apresentação segue)
+                print("boas-vindas: preparo dos efeitos:", e, file=sys.stderr)
+            self.preparada = True
+            return False
+        # o retrato leva 2 s para se montar; depois só pisca, e o preparo não aparece
+        GLib.timeout_add(2100, lambda: (GLib.timeout_add(12, anda), False)[1])
+
+    def _apertar_teclas(self):
+        """Um atalho de cada vez se aperta sozinho, enquanto a página está à vista."""
+        if not self.get_settings().get_property("gtk-enable-animations") or getattr(self, "teclas_id", 0):
+            return
+
+        def passo():
+            for c in self.linhas_teclas:
+                c.remove_css_class("apertada")
+            self.linhas_teclas[self.tecla_vez % len(self.linhas_teclas)].add_css_class("apertada")
+            self.tecla_vez += 1
+            return True
+        self.teclas_id = GLib.timeout_add(700, passo)
+
+    def _soltar_teclas(self):
+        if getattr(self, "teclas_id", 0):
+            GLib.source_remove(self.teclas_id)
+        self.teclas_id = self.tecla_vez = 0
+        for c in self.linhas_teclas:
+            c.remove_css_class("apertada")
+
     def p_pronto(self):
         return self.pagina(_t("Tudo pronto!"),
                            _t("Aproveite o Simba OS. Para rever esta apresentação, procure "
-                           "“Boas-vindas” no menu Iniciar."),
-                           svg_pronto, None, tamanho=180)
+                              "“Boas-vindas” no menu Iniciar."), K.Pronto(), tamanho=(460, 250))
 
     # ── navegação ─────────────────────────────────────────────────────
     def ir(self, passo):
@@ -1371,8 +1382,8 @@ class Janela(Adw.ApplicationWindow):
         # um clique rápido "voltava"); fora dela, a partir da página REAL. Antes o destino valia
         # sempre: se a animação parava no meio (a lista do Wi-Fi mudando o tamanho da página),
         # um clique não avançava e o seguinte pulava duas páginas.
-        if (passo > 0 and getattr(self, "destino", 0) == 2 and getattr(self, "conectado", False)
-                and round(self.carrossel.get_position()) == 2
+        if (passo > 0 and getattr(self, "destino", 0) == self.PAG["conta"] and getattr(self, "conectado", False)
+                and round(self.carrossel.get_position()) == self.PAG["conta"]
                 and (not getattr(self, "_escolha_salva", False) or getattr(self, "_escolha_alterada", False))):
             if not getattr(self, "_salvando_escolha", False):
                 self.confirmar_escolha()
@@ -1401,27 +1412,35 @@ class Janela(Adw.ApplicationWindow):
         return False
 
     def pagina_mudou(self, carrossel, indice):
+        self.acordar(indice)
+        for i, cs in enumerate(self.cenas):      # as que saíram da tela param e voltam ao começo
+            if i != indice:
+                self.acordadas.discard(i)
+                for c in cs:
+                    c.ligar(False)
+                for s in self.surgem[i]:
+                    s.esconder()
+        if indice != self.PAG["atalhos"]:
+            self._soltar_teclas()
         self.destino = indice  # também quando a pessoa arrasta o carrossel
         n = carrossel.get_n_pages()
         ultima = indice >= n - 1
         self.voltar.set_sensitive(indice > 0)
         self.voltar.set_opacity(1 if indice > 0 else 0)
-        if indice == 2 and getattr(self, "conectado", False):
+        if indice == self.PAG["conta"] and getattr(self, "conectado", False):
             self.proximo.set_label(_t("Começar a sincronizar"))
         else:
             self.proximo.set_label(_t("Começar a usar") if ultima else (_t("Vamos lá") if indice == 0 else _t("Próximo")))
         self.pular.set_visible(not ultima)
-        # 0 início · 1 Wi-Fi · 2 conta · 3 Draco · 4 Agentes · 5 aparência · 6 Loja · 7 Escritório
-        # 8 atalhos · 9 pronto
-        if indice == 1:
+        if indice == self.PAG["wifi"]:
             self.wifi_atualizar()
-        if indice == 2:
+        if indice == self.PAG["conta"]:
             self.atualizar_conta()
-        if indice in (1, 2) and internet_ok_rapido():
+        if indice in (self.PAG["wifi"], self.PAG["conta"]) and internet_ok_rapido():
             self.aquecer_navegador()
-        if indice == 4:
+        if indice == self.PAG["agentes"]:
             self.opencode_conferir()
-        if indice == 7:
+        if indice == self.PAG["escritorio"]:
             self.atualizar_office()
         self.proximo.grab_focus()
 
@@ -1569,7 +1588,7 @@ class Janela(Adw.ApplicationWindow):
                 self.conta_desconectada_box.set_visible(False)
                 self.conta_conectada_box.set_visible(True)
                 self.conta_botao.set_sensitive(True)
-                if round(self.carrossel.get_position()) == 2 and not getattr(self, "_salvando_escolha", False):
+                if round(self.carrossel.get_position()) == self.PAG["conta"] and not getattr(self, "_salvando_escolha", False):
                     self.proximo.set_label(_t("Começar a sincronizar"))
 
                 if not getattr(self, "_stats_pastas", False):
@@ -1595,7 +1614,7 @@ class Janela(Adw.ApplicationWindow):
                 self._escolha_preenchida = False
                 self.conta_desconectada_box.set_visible(True)
                 self.conta_conectada_box.set_visible(False)
-                if round(self.carrossel.get_position()) == 2:
+                if round(self.carrossel.get_position()) == self.PAG["conta"]:
                     self.proximo.set_label(_t("Próximo"))
                 if st.get("erro") and not st.get("entrando") and getattr(self, "tentativas_conta", 0):
                     self.conta_estado.set_label(st["erro"])
@@ -1627,24 +1646,6 @@ class Janela(Adw.ApplicationWindow):
                         info["cb"].set_active(rel in salvas)
         finally:
             self._preenchendo = False
-
-    def trocar_tema(self, tema):
-        if tema == tema_atual():
-            return
-        for b, _m in self.cartoes_tema.values():
-            b.set_sensitive(False)
-
-        def trocar():
-            return subprocess.run(["simba-theme-set", tema], capture_output=True, timeout=60).returncode
-
-        def pronto(rc):
-            for b, _m in self.cartoes_tema.values():
-                b.set_sensitive(True)
-            if rc != 0:
-                self.toast(_t("Não foi possível trocar o tema."))
-            self.aplicar_tema()
-
-        em_segundo_plano(trocar, pronto)
 
     def abrir_loja(self):
         if shutil.which("simba-loja") and rodar(["simba-loja"]):
@@ -1707,13 +1708,10 @@ class Janela(Adw.ApplicationWindow):
           .tecla {{ padding: 4px 10px; min-width: 18px; border-radius: 8px; font-weight: 700; font-size: 13px;
                     background-color: {superficie2}; border: 1px solid {linha};
                     box-shadow: inset 0 -3px 0 {linha}; }}
+          .tecla {{ transition: background-color 160ms ease, color 160ms ease; }}
+          .apertada .tecla {{ background-color: {realce}; color: {sobre}; }}
+          .ponto {{ color: {texto}; padding: 7px; border-radius: 9px; background-color: {superficie2}; }}
           .atalho {{ font-size: 14px; }}
-          button.cartao-tema {{ padding: 10px; border-radius: 18px; background-color: {superficie};
-                                border: 2px solid {linha}; font-weight: 700; font-size: 15px; }}
-          button.cartao-tema:hover {{ background-color: {superficie2}; }}
-          button.cartao-tema.ativo {{ border-color: {realce}; }}
-          button.cartao-tema .marca {{ opacity: 0; }}
-          button.cartao-tema.ativo .marca {{ opacity: 1; color: {realce}; }}
           .previa {{ border-radius: 12px; }}
           .link-acao {{ color: {texto2}; font-weight: 600; }}
           .link-acao:hover {{ color: {texto}; }}
@@ -1772,12 +1770,10 @@ class Janela(Adw.ApplicationWindow):
             padding: 6px;
           }}
         """)
-        self.mascote.set_from_file("/usr/share/simba-apps/marca-pixel/retrato-1152.png")  # retrato em pixel art (claro e escuro)
-        for img, func in self.ilustracoes:
-            img.set_from_paintable(textura_svg(func(texto, fundo, realce)))
-        atual = tema_atual()
-        for tema, (b, _m) in self.cartoes_tema.items():
-            (b.add_css_class if tema == atual else b.remove_css_class)("ativo")
+        K.CORES.update(fundo=fundo, texto=texto, realce=realce, sobre=sobre, escuro=escuro)
+        for cs in self.cenas:
+            for c in cs:
+                c.queue_draw()
         return False
 
 

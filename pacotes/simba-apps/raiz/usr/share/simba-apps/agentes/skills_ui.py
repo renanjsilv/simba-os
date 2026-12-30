@@ -36,7 +36,7 @@ def _em_segundo_plano(func, pronto):
 
 
 class TelaSkills(Gtk.Box):
-    def __init__(self, ao_voltar, usar=None):
+    def __init__(self, ao_voltar=None, usar=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("detalhes-tela-agente")
         self.usar = usar
@@ -57,7 +57,8 @@ class TelaSkills(Gtk.Box):
         textos.append(_rotulo(_t("Skills"), ("detalhes-agente-nome",)))
         textos.append(_rotulo(_t("Habilidades extras para os agentes"), ("detalhes-agente-papel",)))
         cab.append(textos)
-        self.append(cab)
+        if ao_voltar:   # na Central o título já está no topo
+            self.append(cab)
 
         self.abas = Gtk.Stack()
         self.abas.set_transition_type(Gtk.StackTransitionType.CROSSFADE)

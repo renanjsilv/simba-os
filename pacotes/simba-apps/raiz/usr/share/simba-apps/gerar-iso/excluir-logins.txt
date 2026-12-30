@@ -49,3 +49,9 @@
 .pi/agent/auth.json
 # Navegador embutido no chat dos Agentes (cookies e logins)
 .local/share/agentes/navegador
+# Contas a mais do Claude e do ChatGPT nos Agentes (logins)
+.local/share/agentes/contas
+# Higgsfield (plugin dos Agentes): login e pedidos
+.config/higgsfield
+.local/share/agentes/plugins
+.config/agentes/plugins.json

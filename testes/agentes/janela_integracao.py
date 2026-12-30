@@ -119,16 +119,6 @@ class Teste:
         gasto = resource.getrusage(resource.RUSAGE_SELF).ru_utime - antes
         checar(gasto < 0.3, f"CPU com a janela parada: {gasto:.2f}s em 1s")
 
-        print("0b) Muse no navegador: abre o site sem trocar o agente do chat")
-        if w.navegador is not None:
-            abertos, abrir = [], w.navegador.abrir
-            w.navegador.abrir = abertos.append
-            antes = w.dropdown.atual().get("id")
-            w.dropdown.escolher(next(i for i, it in enumerate(w.dropdown_items) if it["id"] == "muse-site"))
-            checar(abertos == ["https://muse.ai"], "abre o muse.ai")
-            checar(w.dropdown.atual().get("id") == antes, "o agente escolhido continua o mesmo")
-            w.navegador.abrir = abrir
-
         print("1) resposta com ferramenta, em tempo real")
         roteiro.append(("claude-ferramenta.ndjson", 0.15))
         self.enviar("o que tem nesta pasta?")
@@ -288,13 +278,9 @@ class Teste:
         checar(periodos["30d"]["custo"] > 0, "custo somado do uso salvo")
         w._abrir_painel_uso()
         yield 0.8
-        dlg = w.get_visible_dialog()
-        checar(dlg is not None, "painel aberto sobre o chat")
-        conteudo = dlg.get_child().get_content().get_child() if dlg else None
-        conteudo = conteudo.get_child() if isinstance(conteudo, A.Gtk.Viewport) else conteudo
-        checar(isinstance(conteudo, A.Gtk.Box), "painel montou o conteúdo (cartões e tabela)")
-        if dlg:
-            dlg.close()
+        checar(w.central_aberta and w.central_corpo.get_visible_child_name() == "uso", "uso abre na Central")
+        checar(isinstance(w.uso_rolagem.get_child(), A.Gtk.Viewport), "painel montou o conteúdo (cartões e tabela)")
+        w._fechar_central()
 
         print("13) capturar área da tela anexa o print")
         w._capturar_tela()
@@ -508,7 +494,7 @@ class Teste:
             checar(pedir({"cmd": "fechar"}).get("ok"), "comando fechar respondeu ok")
             yield 0.3
             checar(not w.navegador.get_visible() and not w.btn_navegador.get_active(), "navegador escondido")
-            checar(w.get_focus() is w.text_input, "foco de volta na caixa de mensagem")
+            checar(w.get_focus() is w.text_input, f"foco de volta na caixa de mensagem ({w.get_focus()})")
             checar("simba-navegador fechar" in N.INSTRUCAO_AGENTE, "instrução ensina o agente a fechar")
             checar(N._corpo_js('let a = 2; a * 3').endswith("return (function(){ return (a * 3); })();"),
                    "js com várias instruções devolve a última")
@@ -605,11 +591,14 @@ class Teste:
             if getattr(linha_img, "imagem", None) is not None:
                 checar(linha_img.imagem.get_child() is not None, "miniatura da imagem montada")
                 import atividade
-                visor = atividade._abrir_imagem(linha_img, captura)
-                yield 0.2
-                checar(isinstance(visor, Gtk.Window) and visor.get_visible(),
-                       "clicar na imagem abre o visualizador")
-                visor.close()
+                abertos, abrir = [], atividade.anexos.abrir
+                atividade.anexos.abrir = abertos.append
+                linha_img.imagem.emit("clicked")
+                atividade.anexos.abrir = abrir
+                checar(abertos == [captura], "clicar na imagem abre no programa padrão")
+                alt = linha_img.imagem.measure(Gtk.Orientation.VERTICAL, -1)[0]
+                checar(alt >= 250, f"miniatura não fica achatada ({alt} px)")
+                checar(linha_img.imagem.measure(Gtk.Orientation.HORIZONTAL, -1)[0] <= 190, "e não alarga a janela")
             # numa resposta em andamento, a imagem lida abre o bloco sozinho
             import atividade
             novo = atividade.BlocoPensando(vivo=True, base=str(home))
@@ -636,6 +625,8 @@ class AppTeste(A.App):
         return 0
 
 
-AppTeste().run([sys.argv[0]])
+app = AppTeste()
+app.set_application_id(f"com.simba.AgentesIntegracaoTeste{os.getpid()}")   # senão se junta a outro teste aberto e não testa nada
+app.run([sys.argv[0]])
 print("\nRESULTADO:", "OK" if not falhas else f"{len(falhas)} falha(s)")
 sys.exit(1 if falhas else 0)

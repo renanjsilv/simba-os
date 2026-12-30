@@ -25,7 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, "/usr/share/simba-apps/idiomas")
 from simba_i18n import t as _t  # noqa: E402
@@ -254,100 +254,44 @@ def _caminho_imagem(bloco, passo):
     return arq
 
 
-def _tamanho_legivel(n):
-    for unidade, fator in (("GB", 1024 ** 3), ("MB", 1024 ** 2), ("KB", 1024)):
-        if n >= fator:
-            return f"{n / fator:.1f} {unidade}"
-    return f"{int(n)} B"
+def quadro_imagem(arq, larg, alt, nome=None):
+    """Miniatura clicável que abre a imagem no programa padrão (None se ela não abrir).
 
-
-def _abrir_imagem(origem, caminho):
-    """Visualizador da imagem que o agente está lendo (janela própria, fundo escuro)."""
-    caminho = Path(caminho)
-    raiz = origem.get_root() if origem is not None else None
-    janela = Gtk.Window()
-    janela.set_title(caminho.name)
-    janela.set_default_size(1040, 760)
-    janela.set_size_request(360, 260)
-    janela.add_css_class("visor-imagem")
-    if isinstance(raiz, Gtk.Window):
-        janela.set_transient_for(raiz)
-
-    cab = Gtk.HeaderBar()
-    cab.add_css_class("visor-cabecalho")
-    titulo = Gtk.Label(label=caminho.name, ellipsize=Pango.EllipsizeMode.MIDDLE)
-    titulo.add_css_class("visor-titulo")
-    cab.set_title_widget(titulo)
-
-    botao_tela = Gtk.Button(icon_name="view-fullscreen-symbolic")
-    botao_tela.add_css_class("flat")
-    botao_tela.set_tooltip_text(_t("Tela cheia"))
-    cab.pack_end(botao_tela)
-
-    botao_fora = Gtk.Button(icon_name="document-open-symbolic")
-    botao_fora.add_css_class("flat")
-    botao_fora.set_tooltip_text(_t("Abrir com"))
-    botao_fora.connect(
-        "clicked",
-        lambda _b: Gtk.FileLauncher.new(Gio.File.new_for_path(str(caminho))).launch(janela, None, None))
-    cab.pack_end(botao_fora)
-    janela.set_titlebar(cab)
-
-    corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-    corpo.add_css_class("visor-corpo")
-    try:
-        textura = Gdk.Texture.new_from_filename(str(caminho))
-    except GLib.Error:
-        textura = None
-    if textura is not None:
-        foto = Gtk.Picture.new_for_paintable(textura)
-        foto.set_content_fit(Gtk.ContentFit.CONTAIN)
-        foto.set_can_shrink(True)
-        foto.set_hexpand(True)
-        foto.set_vexpand(True)
-        foto.add_css_class("visor-foto")
-        corpo.append(foto)
-        rodape = Gtk.Label(
-            label=f"{textura.get_width()} × {textura.get_height()} px · {_tamanho_legivel(caminho.stat().st_size)}",
-            xalign=0.5)
-        rodape.add_css_class("visor-rodape")
-        corpo.append(rodape)
-    else:
-        aviso = Gtk.Label(label=_t("Não foi possível abrir a imagem."), xalign=0.5)
-        aviso.add_css_class("visor-erro")
-        aviso.set_vexpand(True)
-        aviso.set_valign(Gtk.Align.CENTER)
-        corpo.append(aviso)
-    janela.set_child(corpo)
-
-    def alternar_tela(_b=None):
-        janela.set_fullscreened(not janela.get_fullscreened())
-
-    botao_tela.connect("clicked", alternar_tela)
-    teclas = Gtk.EventControllerKey()
-
-    def tecla(_c, keyval, _codigo, _estado):
-        if keyval == Gdk.KEY_Escape:
-            janela.close()
-            return True
-        if keyval == Gdk.KEY_F11:
-            alternar_tela()
-            return True
-        return False
-    teclas.connect("key-pressed", tecla)
-    janela.add_controller(teclas)
-
-    janela.present()
-    if animacoes():
-        janela.set_opacity(0.0)
-        passos = [0]
-
-        def surgir():
-            passos[0] += 1
-            janela.set_opacity(min(1.0, passos[0] / 9))
-            return passos[0] < 9
-        GLib.timeout_add(18, surgir)
-    return janela
+    A altura é fixa: com altura mínima zero, a área rolável (que dá a cada filho só o mínimo)
+    achatava a foto até sobrar uma tirinha. A largura ainda encolhe com o painel, cortando as
+    beiradas, para nunca alargar a janela.
+    """
+    textura = anexos.miniatura(arq, larg, alt)
+    if textura is None:
+        return None
+    tl, ta = textura.get_width(), textura.get_height()
+    caixa = Gtk.Overlay()
+    caixa.add_css_class("passo-imagem")
+    foto = Gtk.Picture.new_for_paintable(textura)
+    foto.set_can_shrink(True)
+    foto.set_content_fit(Gtk.ContentFit.COVER)
+    foto.set_size_request(min(tl, 180), ta)
+    foto.add_css_class("passo-imagem-foto")
+    foto.set_overflow(Gtk.Overflow.HIDDEN)
+    caixa.set_child(foto)
+    if tl >= 150 and ta >= 70:      # em miniatura pequena o selo cobriria a imagem
+        selo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        selo.add_css_class("passo-imagem-selo")
+        selo.append(Gtk.Image.new_from_icon_name("zoom-in-symbolic"))
+        selo.append(Gtk.Label(label=_t("Abrir")))
+        selo.set_halign(Gtk.Align.END)
+        selo.set_valign(Gtk.Align.END)
+        caixa.add_overlay(selo)
+    botao = Gtk.Button()
+    botao.add_css_class("flat")
+    botao.add_css_class("passo-imagem-botao")
+    botao.set_halign(Gtk.Align.START)
+    botao.set_child(caixa)
+    nome = nome or Path(arq).name
+    botao.set_tooltip_text(f"{_t('Abrir')}: {nome}")
+    botao.connect("clicked", lambda _b: anexos.abrir(arq))
+    _acessivel(botao, f"{_t('Abrir')}: {nome}")
+    return botao
 
 
 def _ligar_tema():
@@ -784,7 +728,7 @@ class LinhaPasso(Gtk.Box):
         self._atualizar_imagem()
 
     def _atualizar_imagem(self):
-        """Imagem lida: mostra a miniatura e abre o visualizador num clique."""
+        """Imagem lida: mostra a miniatura; um clique abre no programa padrão."""
         arq = _caminho_imagem(self.bloco, self.passo)
         if arq is None:
             if self.imagem is not None:
@@ -798,32 +742,9 @@ class LinhaPasso(Gtk.Box):
             self.imagem = None
         self.imagem_arquivo = str(arq)
         larg, alt = TAM_IMAGEM_ULTIMO if self.sem_filhos else TAM_IMAGEM
-        textura = anexos.miniatura(arq, larg, alt)
-        if textura is None:
+        botao = quadro_imagem(arq, larg, alt)
+        if botao is None:
             return
-
-        caixa = Gtk.Overlay()
-        caixa.add_css_class("passo-imagem")
-        foto = Gtk.Picture.new_for_paintable(textura)
-        foto.set_can_shrink(True)   # encolhe com o painel; sem isso a miniatura alargava a janela além da tela
-        foto.add_css_class("passo-imagem-foto")
-        caixa.set_child(foto)
-        selo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
-        selo.add_css_class("passo-imagem-selo")
-        selo.append(Gtk.Image.new_from_icon_name("zoom-in-symbolic"))
-        selo.append(Gtk.Label(label=_t("Visualizar")))
-        selo.set_halign(Gtk.Align.END)
-        selo.set_valign(Gtk.Align.END)
-        caixa.add_overlay(selo)
-
-        botao = Gtk.Button()
-        botao.add_css_class("flat")
-        botao.add_css_class("passo-imagem-botao")
-        botao.set_halign(Gtk.Align.START)
-        botao.set_child(caixa)
-        botao.set_tooltip_text(f"{_t('Visualizar')} — {arq.name}")
-        botao.connect("clicked", lambda _b, a=arq: _abrir_imagem(self, a))
-        _acessivel(botao, f"{_t('Visualizar')} {arq.name}")
         self.append(botao)
         self.imagem = botao
 
@@ -1012,6 +933,11 @@ class BlocoPensando(Gtk.Box):
         self.botao.set_tooltip_text(_t("Ver o que a IA pensou e executou"))
         self.botao.connect("toggled", self._alternar)
         self.botao.connect("clicked", lambda _b: setattr(self, "_interagiu", True))
+        # etapa do plano (simba-chat plano): dá para acompanhar sem abrir o painel Detalhes
+        self.etapa = _rotulo(classes=("pensando-etapa",))
+        self.etapa.set_ellipsize(Pango.EllipsizeMode.END)
+        self.etapa.set_visible(False)
+        self.append(self.etapa)
         self.append(self.botao)
 
         self.revelador = Gtk.Revealer()
@@ -1038,6 +964,7 @@ class BlocoPensando(Gtk.Box):
         self.append(self.revelador)
 
         self.connect("unrealize", lambda *_: self._parar_relogio())
+        self.connect("realize", lambda *_: self._retomar())
         if self.vivo:
             self._status = _t("Pensando…")
             self._relogio = GLib.timeout_add_seconds(1, self._tique)
@@ -1052,6 +979,17 @@ class BlocoPensando(Gtk.Box):
         if self.get_mapped():
             self._atualizar_tempo()
         return True
+
+    def _retomar(self):
+        """Voltou para a tela (a conversa foi reaberta com a resposta em andamento)."""
+        if not self.vivo:
+            return
+        if not self._relogio:
+            self._relogio = GLib.timeout_add_seconds(1, self._tique)
+        self.rotulo.brilhar(True)
+        self._atualizar_tempo()
+        if self._racio_pendente and not self._racio_fonte:
+            self._racio_fonte = GLib.timeout_add(150, self._descarregar_raciocinio)
 
     def _parar_relogio(self):
         if self._relogio:
@@ -1127,6 +1065,23 @@ class BlocoPensando(Gtk.Box):
 
     def status_atual(self):
         return self._status
+
+    def plano(self):
+        """[{"texto", "estado": feito|fazendo|pendente}] da resposta (vazio se o agente não fez um plano)."""
+        reg = self.registro or getattr(self, "registro_msg", None) or {}
+        return [i for i in reg.get("plano") or [] if isinstance(i, dict) and i.get("texto")]
+
+    def _atualizar_etapa(self):
+        itens = self.plano() if self.vivo else []
+        n = next((i for i, x in enumerate(itens) if x.get("estado") == "fazendo"), None)
+        if n is not None:
+            self.etapa.set_label(f"{_t('Etapa %1 de %2', n + 1, len(itens))} · {itens[n]['texto']}")
+        self.etapa.set_visible(n is not None)
+
+    def plano_mudou(self):
+        self._atualizar_etapa()
+        if self.observador is not None:
+            self.observador(self, None)
 
     def aviso(self, texto):
         """Aviso do vigia ('sem novidade há N min…') no lugar do cronômetro."""
@@ -1393,6 +1348,7 @@ class BlocoPensando(Gtk.Box):
                 GLib.source_remove(self._racio_fonte)
             self._descarregar_raciocinio()
         self.vivo = False
+        self._atualizar_etapa()
         self._parar_relogio()
         self.segundos = (time.monotonic() - self.inicio) if segundos is None else segundos
         self.interrompido = bool(interrompida)

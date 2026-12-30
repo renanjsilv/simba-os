@@ -8,6 +8,7 @@ casos difíceis de reproduzir (limite atingido, Codex logado).
 Ao atualizar uma CLI, grave uma saída nova e rode os testes: os formatos
 mudam sem aviso.
 """
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -45,7 +46,7 @@ class Claude(unittest.TestCase):
 
     def test_ferramenta_aparece_na_atividade(self):
         p, ev = rodar("claude-ferramenta.ndjson", "claude")
-        self.assertTrue(any("ls -la /tmp/fixt" in a for a in p.actions), p.actions)
+        self.assertTrue("List contents of /tmp/fixt" in p.actions, p.actions)
         self.assertTrue(any("Bash" in s or "Executando" in s for s in ev["status"]))
 
     def test_metadados(self):
@@ -82,7 +83,7 @@ class ClaudeSegundoPlano(unittest.TestCase):
     def test_atividade_do_subagente_aparece(self):
         p, ev = rodar("claude-subagente-fundo.ndjson", "claude")
         self.assertTrue(any(a.startswith("Subagente:") for a in p.actions), p.actions)
-        self.assertTrue(any(a.startswith("↳ Executando:") for a in p.actions), p.actions)
+        self.assertTrue("↳ Sleep 25 seconds then print pronto" in p.actions, p.actions)
         self.assertTrue(any("tokens" in s and "Subagente" in s for s in ev["status"]), "progresso com tokens")
 
     def test_texto_do_subagente_fica_fora_da_resposta(self):
@@ -256,6 +257,45 @@ class ConversasConcorrentes(unittest.TestCase):
             if getattr(linha, "dados", None) and linha.dados.get("id") == "c1":
                 self.assertFalse(linha.girador.get_visible())
             linha = linha.get_next_sibling()
+
+
+class RecadosDoClaude(unittest.TestCase):
+    """Entre as ações, o recado para a pessoa pode vir num bloco de raciocínio, depois de um vazio."""
+    RECADO = "Achei a causa: a soma estava trocada. Vou corrigir."
+
+    def rodar(self, blocos, parcial, mid="m1"):
+        linhas = [{"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid}}}] if parcial else []
+        for tipo, texto in blocos:
+            chave = "thinking" if tipo == "thinking" else "text"
+            if parcial:
+                linhas.append({"type": "stream_event", "event": {
+                    "type": "content_block_start", "content_block": {"type": tipo, chave: ""}}})
+                linhas += [{"type": "stream_event", "event": {
+                    "type": "content_block_delta", "delta": {"type": chave + "_delta", chave: x}}}
+                    for x in (texto[:9], texto[9:])]
+            linhas.append({"type": "assistant", "message": {"id": mid, "content": [{"type": tipo, chave: texto}]}})
+            if parcial:
+                linhas.append({"type": "stream_event", "event": {"type": "content_block_stop"}})
+        pensou = []
+        p = AgentStreamParser(lambda s: None, lambda t: None, lambda t: None, agente="claude",
+                              on_evento=lambda e: e["ev"] == "raciocinio" and pensou.append(e["texto"]))
+        for d in linhas:
+            p.feed(json.dumps(d) + "\n")
+        return p.texto, "".join(pensou).strip()
+
+    def test_recado_vai_para_a_conversa_uma_vez(self):
+        for parcial in (True, False):
+            with self.subTest(parcial=parcial):
+                texto, pensou = self.rodar([("thinking", ""), ("thinking", self.RECADO), ("text", "Pronto.")], parcial)
+                self.assertEqual((texto, pensou), (self.RECADO + "\n\nPronto.", ""))
+
+    def test_raciocinio_de_verdade_fica_no_painel(self):
+        longo = "hmm, let me think. " * 60
+        for parcial in (True, False):
+            for blocos in ([("thinking", self.RECADO)], [("thinking", ""), ("thinking", longo)]):
+                with self.subTest(parcial=parcial, n=len(blocos)):
+                    texto, pensou = self.rodar(blocos + [("text", "Pronto.")], parcial)
+                    self.assertEqual((texto, pensou), ("Pronto.", blocos[-1][1].strip()))
 
 
 if __name__ == "__main__":

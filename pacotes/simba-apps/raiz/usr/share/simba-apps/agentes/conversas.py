@@ -33,7 +33,7 @@ def _assistente_da_conversa(dados):
 
 def agente_da_conversa(dados):
     chave, _modelo = _assistente_da_conversa(dados)
-    return M.AGENTES.get(chave, {}).get("nome", chave) if chave else ""
+    return M.nome_agente(chave) if chave else ""
 
 
 def grupo_da_data(epoch, agora=None):

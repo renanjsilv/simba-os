@@ -11,6 +11,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+import contas  # noqa: E402
+
 LOGOS = Path(__file__).resolve().parent / "logos"
 GENERICO = "simba-agente"
 
@@ -20,15 +22,14 @@ AGENTE_MARCA = {
     "codex": "codex",
     "agy": "antigravity",
     "opencode": "opencode",
-    "copilot": "copilot",
+    "copilot": "copilot",   # saíram do app; o logo fica para as conversas antigas
     "cursor-agent": "cursor",
     "grok": "grok",
     "muse": "meta",
     "muse-gratis": "meta",
-    "muse-site": "meta",
 }
 
-# Primeiro trecho de "provedor/modelo" (OpenCode, Crush, Pi…) → marca
+# Primeiro trecho de "provedor/modelo" (OpenCode…) → marca
 PROVEDOR_MARCA = {
     "openrouter": "openrouter", "anthropic": "claude", "openai": "openai",
     "google": "gemini", "google-vertex": "gemini", "gemini": "gemini", "vertex": "gemini",
@@ -109,8 +110,8 @@ def marca_modelo(modelo):
 
 
 def marca_agente(agente, modelo=None):
-    """Marca do agente; para agentes sem logo próprio (Crush, Pi), a do modelo."""
-    return (AGENTE_MARCA.get(agente) or marca_modelo(modelo)
+    """Marca do agente; para agentes sem logo próprio, a do modelo."""
+    return (AGENTE_MARCA.get(contas.base(agente)) or marca_modelo(modelo)
             or ("ollama" if agente in ("local", "livre", "nuvem") else None))
 
 

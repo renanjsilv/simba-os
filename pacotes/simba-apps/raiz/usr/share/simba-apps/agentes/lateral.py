@@ -3,10 +3,9 @@
 Mostra um código ou arquivo ao lado da conversa, com números de linha e realce: a
 pessoa abre pelo botão "Abrir ao lado" de um bloco de código, e o agente pelo
 `simba-chat mostrar <arquivo>` (o painel acompanha o arquivo enquanto ele muda).
-Imagens aparecem como imagem. Guarda os últimos documentos abertos numa lista, para voltar a eles.
+Imagens aparecem como imagem, e vídeos tocam ali mesmo. Guarda os últimos documentos abertos numa lista, para voltar a eles.
 """
 from pathlib import Path
-import subprocess
 import sys
 
 import gi
@@ -22,6 +21,10 @@ except (ImportError, ValueError):
 
 sys.path.insert(0, "/usr/share/simba-apps/idiomas")
 from simba_i18n import t as _t  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anexos  # noqa: E402
+import video  # noqa: E402
 
 MAX_BYTES = 2_000_000
 MAX_IMAGEM = 60_000_000
@@ -137,10 +140,12 @@ class PainelCodigo(Gtk.Box):
         p = Path(caminho).expanduser()
         if not p.is_absolute():
             p = Path(self.pasta()) / p
-        texto, imagem = "", None
+        texto, imagem, filme = "", None, False
         try:
             tamanho = p.stat().st_size
-            if self._e_imagem(p):
+            if anexos.eh_video(p) or video.eh_animado(p):
+                filme = True
+            elif self._e_imagem(p):
                 if tamanho > MAX_IMAGEM:
                     return _t("arquivo grande demais para o painel")
                 imagem = Gdk.Texture.new_from_filename(str(p))
@@ -159,6 +164,7 @@ class PainelCodigo(Gtk.Box):
         doc = existente or {"titulo": p.name, "lang": "", "arquivo": str(p)}
         doc["texto"] = texto
         doc["imagem"] = imagem
+        doc["video"] = filme
         self._abrir_doc(doc, linha=linha)
         return None
 
@@ -184,12 +190,21 @@ class PainelCodigo(Gtk.Box):
         self._linguagem(doc)
         self.buf.set_text(doc["texto"])
         self.foto.set_paintable(doc.get("imagem"))
-        self.pilha.set_visible_child_name("imagem" if doc.get("imagem") else "texto")
+        self._parar_video()
+        if doc.get("video"):
+            self.pilha.add_named(video.QuadroVideo(doc["arquivo"]), "video")
+        self.pilha.set_visible_child_name("video" if doc.get("video") else "imagem" if doc.get("imagem") else "texto")
         self._vigiar(doc)
         if linha:
             GLib.idle_add(self._ir_para, int(linha))
         else:
             self.rolagem.get_vadjustment().set_value(0)
+
+    def _parar_video(self):
+        antigo = self.pilha.get_child_by_name("video")
+        if antigo is not None:
+            antigo.soltar()
+            self.pilha.remove(antigo)
 
     def _linguagem(self, doc):
         if GtkSource is None:
@@ -220,7 +235,7 @@ class PainelCodigo(Gtk.Box):
         if self.monitor is not None:
             self.monitor.cancel()
             self.monitor = None
-        if not doc.get("arquivo"):
+        if not doc.get("arquivo") or doc.get("video"):
             return
         try:
             self.monitor = Gio.File.new_for_path(doc["arquivo"]).monitor_file(Gio.FileMonitorFlags.NONE, None)
@@ -286,7 +301,8 @@ class PainelCodigo(Gtk.Box):
         GLib.timeout_add_seconds(2, lambda: (b.set_icon_name(icone), False)[1])
 
     def _copiar(self, b):
-        Gdk.Display.get_default().get_clipboard().set((self.atual or {}).get("imagem") or self.texto())
+        Gdk.Display.get_default().get_clipboard().set((self.atual or {}).get("imagem")
+                                                        or (self.atual["arquivo"] if (self.atual or {}).get("video") else self.texto()))
         self._feedback(b, "edit-copy-symbolic")
 
     def _salvar(self, b):
@@ -303,7 +319,7 @@ class PainelCodigo(Gtk.Box):
             except GLib.Error:
                 return
             if f is not None:
-                if self.atual.get("imagem"):
+                if self.atual.get("imagem") or self.atual.get("video"):
                     Path(f.get_path()).write_bytes(Path(self.atual["arquivo"]).read_bytes())
                 else:
                     Path(f.get_path()).write_text(self.texto(), encoding="utf-8")
@@ -312,10 +328,10 @@ class PainelCodigo(Gtk.Box):
 
     def _abrir_editor(self, _b):
         if self.atual and self.atual.get("arquivo"):
-            subprocess.Popen(["xdg-open", self.atual["arquivo"]], start_new_session=True,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            anexos.abrir(self.atual["arquivo"])
 
     def fechar(self):
+        self._parar_video()
         if self.monitor is not None:
             self.monitor.cancel()
             self.monitor = None

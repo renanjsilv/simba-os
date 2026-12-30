@@ -57,7 +57,7 @@ class Vitrine(A.App):
             if os.environ.get("IA_SO_JANELA"):
                 passo2()
                 return False
-            w._abrir_sessao_livre()
+            w._conversar_com(M.ia_local.melhor_instalado(livre=True))
             GLib.timeout_add(600, foto, "/tmp/ia-livre-vazio.png")
             if PEDIDO:
                 def enviar():
@@ -76,6 +76,7 @@ class Vitrine(A.App):
             return False
 
         def passo3():
+            w.ia_nav.push_by_tag("buscar")
             w.ia_entry.set_text(os.environ.get("IA_BUSCA", "dolphin llama3.1 8b"))
             w._ia_buscar()
 

@@ -2,7 +2,7 @@
 """Agentes de IA do Simba OS — Frontend gráfico unificado de Chat (GTK4/libadwaita).
 
 Permite interagir com todos os agentes de IA instalados (Claude Code, Antigravity,
-Codex, Grok, Copilot, etc.) em uma interface centralizada de chat.
+Codex, Grok, etc.) em uma interface centralizada de chat.
 Quando o limite de uso de um agente é atingido, a conversa é continuada automaticamente
 no próximo agente de forma transparente, sem fechar a janela ou quebrar o fluxo.
 
@@ -10,8 +10,10 @@ Módulos: parser.py (saída das CLIs), markdown.py (renderização), historico.p
 (conversas salvas), central.py (gerenciar agentes), voz.py (ditado), estilo.py (CSS).
 """
 import codecs
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -39,8 +41,13 @@ import motor as M  # noqa: E402
 import anexos  # noqa: E402
 import ia_local  # noqa: E402
 import ia_nuvem  # noqa: E402
+from guia import CSS as GUIA_CSS  # noqa: E402
 from ia_local_ui import CSS as IA_LOCAL_CSS, IALocalMixin  # noqa: E402
 from login_ui import CSS as LOGIN_CSS, LoginMixin  # noqa: E402
+import plugins  # noqa: E402
+import plugins_mais_ui  # noqa: E402
+from plugins_ui import CSS as PLUGINS_CSS, PluginsMixin  # noqa: E402
+from boasvindas import CSS as BOAS_VINDAS_CSS, BoasVindasMixin  # noqa: E402
 from nuvem_ui import CSS as NUVEM_CSS, NuvemMixin  # noqa: E402
 from busca import BuscaMixin  # noqa: E402
 from seletor import Seletor  # noqa: E402
@@ -48,11 +55,14 @@ from central import CentralMixin  # noqa: E402
 import marcas  # noqa: E402
 from estilo import CSS  # noqa: E402
 import estilo  # noqa: E402
-from historico import HistoricoMixin  # noqa: E402
+from historico import CONVERSAS, HistoricoMixin  # noqa: E402
+from paralelo import ParaleloMixin, nova_caixa  # noqa: E402
+from rascunhos import RascunhosMixin  # noqa: E402
 from markdown import MarkdownMixin  # noqa: E402
 from painel import PainelMixin  # noqa: E402
 from parser import AgentStreamParser  # noqa: E402
 import atividade  # noqa: E402
+import video  # noqa: E402
 import conversas  # noqa: E402
 import detalhes  # noqa: E402
 import integracoes  # noqa: E402
@@ -217,7 +227,7 @@ class AnelUso(Gtk.DrawingArea):
             cr.stroke()
 
 
-class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMixin, MarkdownMixin, BuscaMixin, PainelMixin, Adw.ApplicationWindow):
+class MainWindow(PluginsMixin, NuvemMixin, LoginMixin, BoasVindasMixin, IALocalMixin, CentralMixin, HistoricoMixin, RascunhosMixin, ParaleloMixin, MarkdownMixin, BuscaMixin, PainelMixin, Adw.ApplicationWindow):
     def __init__(self, app, pasta=None, prompt_inicial=None):
         super().__init__(application=app, title=_t("Agentes de IA"))
         self.set_default_size(1100, 780)
@@ -225,11 +235,16 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.add_css_class("chat-bg")
         self.maximize()
 
+        self._iniciar_paralelo()
         # Estado da sessão
         if pasta and Path(pasta).is_dir():
             self.work_dir = Path(pasta).expanduser().resolve()
         else:
-            self.work_dir = HOME / "Work" if (HOME / "Work").is_dir() else HOME
+            inicial = self._pref("pastaInicial")
+            if inicial and Path(inicial).is_dir():
+                self.work_dir = Path(inicial)
+            else:
+                self.work_dir = HOME / "Work" if (HOME / "Work").is_dir() else HOME
         self.proc = None
         self.agente_atual = None
         self.usados = set()
@@ -251,6 +266,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.interrompido = False
         self.janelas_uso = {}
         self.janelas_volta = {}   # agente → {"5h": epoch, "7d": epoch}: quando cada limite zera
+        self._ler_uso_guardado()
         # o horário de reinício passa: a cada minuto tira do rótulo as janelas que já zeraram
         GLib.timeout_add_seconds(60, lambda: (self._atualizar_uso_ui(), True)[1])
         self.ativo_texto = ""
@@ -274,26 +290,34 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.ativo_parser = None
         self.ativo_renderizado = False
 
-        # Central de agentes (Configurações dentro do chat)
-        self.central_dialog = None
-        self.central_toast = None
+        # Central de agentes (tela inteira, ver central.py)
+        self.central_pagina = None      # montada na 1ª vez que abre e reaproveitada
+        self.central_aberta = False
+        self.central_atual = None       # tela aberta: geral, ordem, adicionar, ag:<id>
+        self.central_assin = None
+        self.central_menu_assin = None
         self.central_estado = None
         self.central_widgets = {}
-        self.central_add_widgets = {}
-        self.central_ids_inst = ()
-        self.central_ids_disp = ()
+        self.central_atividade = {}
+        self.central_testando = set()
+        self.central_lote = None        # "Atualizar tudo" em andamento
         self.central_poll_id = 0
         self.central_refresh_id = 0
         self.central_espera_id = 0
         self.central_carregando = False
         self.central_pendente = False
+        self.central_mudancas = 0   # descarta leituras de estado anteriores à última mudança
+        self.central_fila = ThreadPoolExecutor(1)
         self.modelo_opcoes = []
         self.dropdown_items = []
 
         self.perguntas = []          # perguntas do agente esperando resposta (simba-chat perguntar)
+        self._iniciar_rascunhos()
         self._construir_ui()
+        self._restaurar_rascunho()
         self._carregar_agentes()
         self._instalar_padrao()
+        self._iniciar_plugins()
         self.connect("close-request", self._ao_fechar)
         self.integracoes = integracoes.Servidor(self._tratar_integracao)
         try:
@@ -323,15 +347,18 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
     def definir_prompt(self, texto):
         if texto and hasattr(self, "text_input_buf") and self.text_input_buf:
-            self.text_input_buf.set_text(texto)
-            if hasattr(self, "text_input") and self.text_input:
-                self.text_input.grab_focus()
+            self._usar_sugestao(texto)
 
     def _construir_ui(self):
         # Toolbar View
         toolbar_view = Adw.ToolbarView()
         toolbar_view.add_css_class("chat-bg")
-        self.set_content(toolbar_view)
+        # O chat e a Central de agentes são duas telas da mesma janela
+        self.pilha = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=160)
+        self.pilha.set_hhomogeneous(False)
+        self.pilha.set_vhomogeneous(False)
+        self.pilha.add_named(toolbar_view, "chat")
+        self.set_content(self.pilha)
 
         # Header Bar
         header = Adw.HeaderBar()
@@ -354,7 +381,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         header.pack_start(self.btn_barra)
 
         marcas.registrar()
-        self.dropdown = Seletor(self._itens_agentes_atuais, self._on_agente_selecionado,
+        self.dropdown = Seletor(self._itens_agentes_atuais, self._escolheu_agente,
                                 cabecalho=_t("Agente de IA"), classe="agent-pill",
                                 icone_fn=lambda it: self._icone_item(it.get("id")))
         self.icone_seletor = self.dropdown.icone
@@ -403,6 +430,13 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         btn_central.connect("clicked", lambda _: self._abrir_central())
         acoes.append(btn_central)
 
+        btn_plugins = Gtk.Button(icon_name="application-x-addon-symbolic")
+        btn_plugins.add_css_class("flat")
+        btn_plugins.add_css_class("icon-button")
+        btn_plugins.set_tooltip_text(_t("Plugins: Google Drive, Canva, GitHub, Telegram, vídeos por IA"))
+        btn_plugins.connect("clicked", lambda _: self._abrir_central("plugins"))
+        acoes.append(btn_plugins)
+
         # Navegador embutido: a pessoa abre por aqui; o agente, pelo simba-navegador
         self.btn_navegador = Gtk.ToggleButton(icon_name="web-browser-symbolic")
         self.btn_navegador.add_css_class("flat")
@@ -434,18 +468,17 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
         # A conversa ocupa a largura inteira da janela (que abre maximizada);
         # só as margens laterais mudam com a largura (breakpoints mais abaixo).
-        self.box_mensagens = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        self.box_mensagens.set_hexpand(True)
-        self.box_mensagens.set_halign(Gtk.Align.FILL)
-        self.box_mensagens.set_margin_top(18)
-        self.box_mensagens.set_margin_bottom(18)
-        self.box_mensagens.set_margin_start(24)
-        self.box_mensagens.set_margin_end(24)
+        # a moldura fica; a caixa dentro dela é a da conversa aberta (paralelo.py)
+        self.moldura_mensagens = Gtk.Box()
+        self.moldura_mensagens.set_margin_start(24)
+        self.moldura_mensagens.set_margin_end(24)
+        self.box_mensagens = nova_caixa()
+        self._mostrar_caixa()
 
         # Coluna de leitura centralizada (como Claude/ChatGPT): até ~900 px de largura
         self.coluna = Adw.Clamp(maximum_size=920, tightening_threshold=760)
         self.coluna.add_css_class("coluna-chat")
-        self.coluna.set_child(self.box_mensagens)
+        self.coluna.set_child(self.moldura_mensagens)
         self.scroller.set_child(self.coluna)
         # Clicar num texto (ou o foco cair num bloco redesenhado durante a resposta) fazia o
         # Viewport rolar até o início do widget focado: a conversa "subia sozinha".
@@ -585,7 +618,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         # como 1878, os painéis nunca viravam sobrepostos e os botões da janela saíam da tela.
         for condicao, margem in (("max-width: 860px or max-width: 720sp", 10), ("min-width: 1600px and min-width: 1600sp", 48)):
             bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(condicao))
-            for alvo in (self.box_mensagens, self.box_inferior):
+            for alvo in (self.moldura_mensagens, self.box_inferior):
                 bp.add_setter(alvo, "margin-start", margem)
                 bp.add_setter(alvo, "margin-end", margem)
             if condicao.startswith("max"):
@@ -661,16 +694,10 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         box.append(sugestoes)
         self.sugestoes_vazio = sugestoes
 
-        # IA local: atalhos para a sessão sem censura e para baixar modelos
+        # IA local (escolher e baixar o modelo) e GPU grátis na nuvem
         locais = Gtk.Box(spacing=8)
         locais.set_halign(Gtk.Align.CENTER)
         locais.set_margin_top(6)
-        self.btn_vazio_livre = Gtk.Button(label=_t("Sessão sem censura"))
-        self.btn_vazio_livre.add_css_class("suggestion")
-        self.btn_vazio_livre.add_css_class("livre-atalho")
-        self.btn_vazio_livre.set_tooltip_text(_t("IA local, sem filtros, rodando neste computador"))
-        self.btn_vazio_livre.connect("clicked", lambda _b: self._abrir_sessao_livre())
-        locais.append(self.btn_vazio_livre)
         self.btn_vazio_local = Gtk.Button(label=_t("IA local…"))
         self.btn_vazio_local.add_css_class("flat")
         self.btn_vazio_local.set_tooltip_text(_t("Baixar modelos do Hugging Face para rodar offline"))
@@ -1036,8 +1063,10 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 self._nav_sidebar_temp = False
         else:
             self._nav_sidebar_temp = False
-        # a conversa volta a ser o foco: cursor na caixa de mensagem
+        # a conversa volta a ser o foco: cursor na caixa de mensagem (de novo no idle: os painéis
+        # que reaparecem puxam o foco para o primeiro botão deles)
         self.text_input.grab_focus()
+        GLib.idle_add(self._focar_composer)
 
     # ── painel de código (como os Artifacts do Claude / Canvas do ChatGPT) ──
     def _preparar_painel_codigo(self):
@@ -1065,6 +1094,14 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
     # ── simba-chat: pedidos dos agentes ──────────────────────────────────────
     # ── painéis laterais: conversas (esquerda) e detalhes (direita) ─────────
+    def _pref(self, chave, padrao=None):
+        return ler_janela_cfg().get(chave, padrao)
+
+    def _gravar_pref(self, chave, valor):
+        cfg = ler_janela_cfg()
+        cfg[chave] = valor
+        gravar_janela_cfg(cfg)
+
     def _painel_lateral_alternado(self, botao, split, chave):
         # enquanto o navegador está aberto, os painéis laterais são minimizados
         # temporariamente: não persistir mudanças de preferência nesse intervalo
@@ -1109,29 +1146,6 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             return
         split.set_show_sidebar(False if split.get_collapsed() else bool(ler_janela_cfg().get(chave, True)))
 
-    def _desanexar_widgets_ativos(self, info):
-        """Desconecta a conversa em execução dos widgets de tela ao trocar de conversa."""
-        if info.get("parser"):
-            if info.get("ativo_registro") is not None and info["parser"].texto:
-                info["ativo_registro"]["texto"] = info["parser"].texto
-            if info.get("ativo_registro") is not None and info["parser"].contexto:
-                info["ativo_registro"]["contexto"] = info["parser"].contexto
-        info["ativo_mensagem"] = None
-        info["ativo_bloco"] = None
-        info["ativo_digitando"] = None
-        info["ativo_duracao_lbl"] = None
-        info["ativo_card"] = None
-        info["ativo_modelo"] = None
-        self.ativo_mensagem = None
-        self.ativo_bloco = None
-        self.ativo_digitando = None
-        self.ativo_duracao_lbl = None
-        self.ativo_card = None
-        self.ativo_modelo = None
-        self.ativo_registro = None
-        self.proc = None
-        self.finalizado = True
-
     def _esvaziar_chat_visual(self):
         while True:
             child = self.box_mensagens.get_first_child()
@@ -1151,104 +1165,30 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.ativo_registro = None
         self.proc = None
         self.finalizado = True
-        self.text_input_buf.set_text("")
-        self._limpar_anexos()
+        self._esvaziar_caixa()
         self.btn_parar.set_visible(False)
         self.btn_enviar.set_visible(True)
 
-    def _restaurar_conversa_rodando(self, info):
-        cid = info["cid"]
-        self.conversa_id = cid
-        self.conversa_criada = info.get("criada") or time.time()
-        self.conversa_titulo_manual = info.get("titulo_manual")
-        self.conversa_mensagens = info.get("conversa_mensagens") or []
-        self.work_dir = Path(str(info.get("work_dir") or self.work_dir))
+    def _voltar_para_conversa(self, cid):
+        """Reabre uma conversa que ainda responde: a tela dela continuou viva, com tudo que chegou."""
+        self._por_estado(self.estados.pop(cid))
+        self._mostrar_caixa()
         self._atualizar_pasta_ui()
-        self.sessoes = info.get("sessoes") or {}
-        self.conversas_iniciadas = set(self.sessoes)
-        self.agente_atual = info.get("agente")
-        self.proc = info.get("proc")
-        self.exec_atual = info.get("eid", 0)
-        self.finalizado = False
-        self.inicio_agente = info.get("inicio_agente", 0.0)
-        self.ativo_parser = info.get("parser")
-        self.ativo_registro = info.get("ativo_registro")
-        self.ativo_texto = info.get("parser").texto if info.get("parser") else (info.get("ativo_texto") or "")
-        self.fila = info.get("fila") or []
-
-        mensagens = list(self.conversa_mensagens)
-        ativo_msg = self.ativo_registro
-        if mensagens and mensagens[-1] is ativo_msg:
-            anteriores = mensagens[:-1]
-        else:
-            anteriores = mensagens
-
-        for msg in anteriores:
-            tipo = msg.get("tipo")
-            if tipo == "user":
-                self._adicionar_bolha_usuario(msg.get("texto", ""), registro=False, anexos=msg.get("anexos"))
-            elif tipo == "assistant":
-                widgets = self._adicionar_bolha_assistente(
-                    msg.get("agente", ""),
-                    registro=False,
-                    ativo=False,
-                    modelo=msg.get("modelo", ""),
-                    hora=msg.get("hora"),
-                    duracao=msg.get("duracao"),
-                )
-                texto = msg.get("texto", "")
-                if texto:
-                    widgets["mensagem"].definir(texto)
-                    widgets["mensagem"].concluir()
-                widgets["bloco"].seguro = bool(msg.get("seguro"))
-                widgets["bloco"].registro_msg = msg
-                widgets["bloco"].carregar(msg)
-                widgets["card"].atualizar_acoes(widgets["bloco"].passos)
-            elif tipo == "sistema":
-                self._adicionar_sistema(msg.get("texto", ""), registro=False)
-            elif tipo == "handover":
-                self._adicionar_aviso_handover(msg.get("antigo", ""), msg.get("proximo", ""), registro=False)
-
-        widgets = self._adicionar_bolha_assistente(
-            self.agente_atual,
-            registro=False,
-            ativo=True,
-            modelo=(ativo_msg.get("modelo") if ativo_msg else "") or "",
-            hora=(ativo_msg.get("hora") if ativo_msg else None),
-        )
-        if ativo_msg and ativo_msg.get("seguro"):
-            widgets["bloco"].seguro = True
-        if self.ativo_texto:
-            widgets["mensagem"].definir(self._texto_do_trecho(self.ativo_texto), ao_vivo=True)
-        if self.ativo_parser and getattr(self.ativo_parser, "ultimo_status", None):
-            widgets["bloco"].status(self.ativo_parser.ultimo_status)
-
-        info["ativo_mensagem"] = widgets["mensagem"]
-        info["ativo_bloco"] = widgets["bloco"]
-        info["ativo_digitando"] = widgets.get("digitando")
-        info["ativo_duracao_lbl"] = widgets.get("duracao")
-        info["ativo_card"] = widgets.get("card")
-
-        self.ativo_mensagem = widgets["mensagem"]
-        self.ativo_bloco = widgets["bloco"]
-        self.ativo_digitando = widgets.get("digitando")
-        self.ativo_duracao_lbl = widgets.get("duracao")
-        self.ativo_card = widgets.get("card")
-
+        if self._selecionar_agente(self.agente_escolhido or "auto"):
+            self._on_agente_selecionado(None, self.dropdown.atual())
+        self._restaurar_rascunho()
         self.empty_state.set_visible(False)
-        self.btn_parar.set_visible(True)
-        self.btn_enviar.set_visible(True)
-
-        if hasattr(self, "detalhes"):
-            self._detalhes_bloco(widgets["bloco"], abrir=False)
-            if ativo_msg and ativo_msg.get("contexto"):
-                self.detalhes.contexto(
-                    ativo_msg["contexto"],
-                    detalhes.janela_contexto(self.agente_atual, ativo_msg.get("modelo"))
-                )
-            self._atualizar_detalhes_ambiente()
-
-        self.barra.marcar_atual(cid)
+        self.btn_parar.set_visible(not self.finalizado)
+        self.btn_historico.set_sensitive(self.finalizado)
+        if self.ativo_bloco is not None:
+            self._detalhes_bloco(self.ativo_bloco, abrir=False)
+        reg = self.ativo_registro or {}
+        self.detalhes.contexto(reg.get("contexto"), detalhes.janela_contexto(self.agente_atual, reg.get("modelo")))
+        self._atualizar_detalhes_ambiente()
+        self._atualizar_uso_ui()
+        painel = self.execucoes.get(cid, {}).pop("painel", None)
+        if painel:
+            self._tratar_integracao(painel, lambda _r: None)
         self._scroll_para_fim(forcar=True)
         self._focar_composer()
 
@@ -1257,14 +1197,13 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         if novo_cid == self.conversa_id:
             return
         if self.conversa_id and self.conversa_id not in self.execucoes:
+            self._fila_para_rascunho(self.conversa_id, self.fila)
             self._salvar_conversa()
-        elif self.conversa_id and self.conversa_id in self.execucoes:
-            self._desanexar_widgets_ativos(self.execucoes[self.conversa_id])
-
+        self._sair_da_conversa()
         self._esvaziar_chat_visual()
 
-        if novo_cid in self.execucoes:
-            self._restaurar_conversa_rodando(self.execucoes[novo_cid])
+        if novo_cid in self.estados:
+            self._voltar_para_conversa(novo_cid)
         else:
             self._carregar_conversa(dados, None)
         self.barra.marcar_atual(self.conversa_id)
@@ -1279,7 +1218,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
     def _conversas_mudaram(self):
         if hasattr(self, "barra"):
-            self.barra.atual = self.conversa_id
+            if not self.em_fundo:
+                self.barra.atual = self.conversa_id
             self.barra.recarregar()
 
     def _info_agente_atual(self):
@@ -1287,7 +1227,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         cfg = M.ler_config(verificar=False)
         agente = (self.agente_atual if self._rodando() else None) or self._agente_escolhido()
         if not agente:
-            cand = next((a for a in getattr(self, "candidatos", []) if not M.esgotado_ate(a) and (M.conectado(a, verificar=False) is True or M.AGENTES.get(a, {}).get("gratis"))), None)
+            cand = next((a for a in getattr(self, "candidatos", []) if M.na_cascata(a, cfg) and not M.esgotado_ate(a) and (M.conectado(a, verificar=False) is True or M.AGENTES.get(a, {}).get("gratis"))), None)
             cand = cand or "opencode"
             cand_info = M.AGENTES.get(cand, {})
             cand_mod = M.modelo_efetivo(cand, cfg) or cand_info.get("modelo", "")
@@ -1413,7 +1353,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 GLib.idle_add(self._verificar_alertas_ambiente)
             threading.Thread(target=worker, daemon=True).start()
         elif tipo == "central":
-            self._abrir_central()
+            self._abrir_central(f"ag:{aid}")
 
     def _detalhes_bloco(self, bloco, abrir=True):
         """O painel de detalhes passa a mostrar a atividade deste bloco "Pensando"."""
@@ -1431,6 +1371,14 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
     def _tratar_integracao(self, pedido, responder):
         cmd = pedido.get("cmd")
+        cid = pedido.get("conversa")
+        if cid in self.estados:   # quem chamou é de uma conversa que não está na tela
+            if cmd in ("mostrar", "codigo", "fechar") and cid in self.execucoes:
+                self.execucoes[cid]["painel"] = None if cmd == "fechar" else pedido
+                responder({"ok": True, "msg": "aparece no painel quando a pessoa voltar para esta conversa"})
+                return
+            self._na_conversa(cid, self._tratar_integracao, pedido, responder)
+            return
         if cmd == "estado":
             responder({"ok": True, "respondendo": self._rodando(), "pasta": str(self.work_dir),
                        "painel": self.painel_codigo.get_visible()})
@@ -1451,7 +1399,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 responder({"ok": False, "erro": "texto vazio"})
                 return
             self._adicionar_sistema(f"🔔 {texto}", registro=False)
-            if not self.is_active():
+            if not self.is_active() or self.em_fundo:
                 try:
                     subprocess.Popen(["notify-send", "-a", _t("Agentes de IA"), "-i", "simba-agente",
                                       _t("Agentes de IA"), texto], stdout=subprocess.DEVNULL,
@@ -1459,6 +1407,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 except OSError:
                     pass
             responder({"ok": True})
+        elif cmd in ("plano", "passo", "resultado"):
+            responder(self._da_resposta(cmd, pedido))
         elif cmd == "perguntar":
             self._adicionar_pergunta(str(pedido.get("pergunta") or "").strip(),
                                      [str(o) for o in (pedido.get("opcoes") or []) if str(o).strip()][:8],
@@ -1466,8 +1416,59 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         else:
             responder({"ok": False, "erro": f"comando desconhecido: {cmd}"})
 
+    def _da_resposta(self, cmd, pedido):
+        """`simba-chat plano|passo|resultado`: vale para a resposta de quem chamou, mesmo fora da tela."""
+        info = self.execucoes.get(pedido.get("conversa")) or self.execucoes.get(self.conversa_id)
+        reg = (info or {}).get("ativo_registro")
+        if reg is None:
+            return {"ok": False, "erro": "nenhuma resposta em andamento"}
+        if cmd == "resultado":
+            arq = anexos.guardar_resultado(pedido.get("arquivo") or "", self._pasta_resultados(info["cid"]))
+            if arq is None:
+                return {"ok": False, "erro": f"não é uma imagem ou vídeo que dê para mostrar: {pedido.get('arquivo')}"}
+            reg.setdefault("resultado", []).append(
+                {"arquivo": str(arq), "legenda": " ".join(str(pedido.get("legenda") or "").split())[:160]})
+            self._resultado_na_tela(info)
+            return {"ok": True, "msg": "resultado no fim da resposta"}
+        if cmd == "plano":
+            itens = integracoes.novo_plano(pedido.get("itens"), reg.get("plano"))
+        else:
+            itens = integracoes.avancar_plano(reg.get("plano"), pedido.get("n"))
+        if not itens:
+            return {"ok": False, "erro": "etapa inexistente; crie o plano com: simba-chat plano \"Etapa 1\" \"Etapa 2\""
+                    if cmd == "passo" else "nenhuma etapa"}
+        self._definir_plano(itens, info)
+        return {"ok": True}
+
+    def _definir_plano(self, itens, info):
+        """Guarda o plano na conversa e atualiza Detalhes, se a resposta estiver à vista."""
+        reg = info.get("ativo_registro")
+        if reg is None:
+            return
+        reg["plano"] = itens
+        if info.get("cid") == self.conversa_id and self.ativo_bloco is not None:
+            self.ativo_bloco.plano_mudou()
+            self._agendar_salvamento()
+
+    @staticmethod
+    def _pasta_resultados(cid):
+        return CONVERSAS / "imagens" / str(cid)
+
+    def _resultado_na_tela(self, info):
+        card = getattr(self, "ativo_card", None)
+        if info.get("cid") == self.conversa_id and card is not None:
+            card.mostrar_resultado(info["ativo_registro"].get("resultado"))
+            self._agendar_salvamento()
+            self._scroll_para_fim()
+
     def _adicionar_pergunta(self, pergunta, opcoes, responder):
         """Cartão com a pergunta do agente e botões; a escolha volta para o simba-chat."""
+        if self.central_aberta and not self.em_fundo:
+            aviso = Adw.Toast.new(_t("O agente precisa da sua decisão"))
+            aviso.set_button_label(_t("Ver no chat"))
+            aviso.set_timeout(0)
+            aviso.connect("button-clicked", lambda _a: self._fechar_central())
+            self.central_toast.add_toast(aviso)
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         card.add_css_class("pergunta-card")
         rot = Gtk.Label(label=_t("O agente precisa da sua decisão"), xalign=0)
@@ -1531,8 +1532,17 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         enviar.connect("clicked", livre_enviar)
         p = {"card": card, "concluir": concluir}
         self.perguntas.append(p)
+        plugins_mais_ui.pergunta_no_celular(self, p, pergunta or _t("Como continuar?"), opcoes, lambda: estado["feito"])
         self._inserir_na_resposta(card)
         self._scroll_para_fim(forcar=True)
+        if self.em_fundo:   # a pergunta espera na conversa dela; aqui só avisa
+            try:
+                subprocess.Popen(["notify-send", "-a", _t("Agentes de IA"), "-i", "simba-agente",
+                                  _t("O agente precisa da sua decisão"), f"{self._titulo_conversa()}: {pergunta}"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+            return
         if not self.is_active():
             self._trazer_janela()
         GLib.idle_add(lambda: ((botoes.get_child_at_index(0) or entrada).grab_focus(), False)[1])
@@ -1571,6 +1581,9 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             p["concluir"](None, cancelada=True)
 
     def _usar_sugestao(self, texto):
+        atual = self._texto_escrito().rstrip()
+        if atual.strip() and atual != texto.rstrip():
+            texto = f"{atual}\n\n{texto}"   # nunca por cima do que a pessoa já escreveu
         self.text_input_buf.set_text(texto)
         fim = self.text_input_buf.get_end_iter()
         self.text_input_buf.place_cursor(fim)
@@ -1723,6 +1736,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.anexos_pendentes.append(caminho)
         self.box_anexos.append(self._chip_anexo(caminho, removivel=True))
         self.box_anexos.set_visible(True)
+        self._rascunho_mudou()
         self._atualizar_botao_enviar()
         self.text_input.grab_focus()
 
@@ -1733,12 +1747,14 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         if filho is not None and filho.get_parent() is self.box_anexos:
             self.box_anexos.remove(filho)
         self.box_anexos.set_visible(bool(self.anexos_pendentes))
+        self._rascunho_mudou()
         self._atualizar_botao_enviar()
 
     def _limpar_anexos(self):
         self.anexos_pendentes = []
         self.box_anexos.remove_all()
         self.box_anexos.set_visible(False)
+        self._rascunho_mudou()
         self._atualizar_botao_enviar()
 
     def _chip_anexo(self, caminho, removivel=False):
@@ -1755,7 +1771,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         else:
             conteudo = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             conteudo.add_css_class("anexo-arquivo")
-            icone = "image-x-generic-symbolic" if anexos.eh_imagem(caminho) else "text-x-generic-symbolic"
+            icone = ("image-x-generic-symbolic" if anexos.eh_imagem(caminho) else "video-x-generic-symbolic"
+                     if anexos.eh_video(caminho) else "text-x-generic-symbolic")
             conteudo.append(Gtk.Image.new_from_icon_name(icone))
             nome = Gtk.Label(label=Path(caminho).name)
             nome.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
@@ -1782,7 +1799,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
     def _abrir_arquivo(self, caminho):
         if not Path(caminho).exists():
             return
-        Gtk.FileLauncher.new(Gio.File.new_for_path(caminho)).launch(self, None, None)
+        anexos.abrir(caminho)
 
     def _atualizar_pasta_ui(self):
         nome = self.work_dir.name or str(self.work_dir)
@@ -1809,7 +1826,9 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
         itens = [{"id": "auto", "nome": _t("Automático (Cascata)"), "curto": _t("Automático"),
                   "sub": _t("Usa o primeiro disponível e troca sozinho quando o limite acaba")}]
-        for i, a in enumerate(self.candidatos):
+        extras = {M.base(a) for a in self.candidatos if M.contas.eh_extra(a)}
+        com_contas = {a for a in self.candidatos if M.base(a) in extras}
+        for i, a in enumerate(a for a in self.candidatos if a not in M.LOCAIS):
             nome = M.AGENTES.get(a, {}).get("nome", a)
             modelo = M.modelo_escolhido(a, cfg)
             ate = M.esgotado_ate(a)
@@ -1818,27 +1837,29 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             if M.usa_gratis(a, cfg):
                 it["sub"] = (modelo.split("/", 1)[-1] if modelo else _t("Grátis automático · troca sozinho entre os modelos grátis"))
                 it["selo"] = _t("Grátis")
-            elif a == "muse-gratis":
-                it["sub"] = _t("%1 · sem conta e sem chave", M.modelo_muse_gratis().split("/")[-1].removesuffix("-free"))
-                it["selo"] = _t("Grátis")
             elif M.AGENTES.get(a, {}).get("nuvem"):
                 it["sub"] = ia_local.rotulo(modelo) if modelo else _t("Melhor modelo sem censura que cabe na GPU")
                 it["selo"] = _t("Sem censura")
-            elif M.AGENTES.get(a, {}).get("local"):
-                it["sub"] = (ia_local.rotulo(modelo) if modelo else
-                             _t("Melhor modelo sem censura baixado") if a == "livre" else _t("Melhor modelo baixado"))
-                it["selo"] = _t("Sem censura") if a == "livre" else _t("Offline")
+            if a in com_contas:
+                # mais de uma conta deste agente: o e-mail diz qual é qual
+                email = M.contas.identidade(a)[0]
+                it["sub"] = " · ".join(x for x in (email, it["sub"]) if x)
             if ate:
                 it["aviso"] = f"{_t('volta')} {M.hora(ate)}"
             if i == 0:
                 it["separar"] = True
             itens.append(it)
-        if self.navegador is not None:
-            itens.append({"id": "muse-site", "nome": _t("Muse no navegador"), "curto": "Muse",
-                          "sub": _t("Abre o muse.ai aqui ao lado: entre com a sua conta Meta"), "selo": _t("Grátis")})
+        # IA local: uma entrada só, sempre à vista; o modelo é escolhido na tela dela
+        a = M.ia_local_atual(cfg)
+        modelo = M.modelo_escolhido(a, cfg)
+        pronta = any(x in self.candidatos for x in M.LOCAIS)
+        itens.append({"id": a, "nome": _t("IA local"), "curto": _t("IA local"),
+                      "sub": (ia_local.rotulo(modelo) if modelo else _t("Melhor modelo baixado")) if pronta
+                      else _t("Baixe um modelo e use sem internet"),
+                      "selo": _t("Configurar") if not pronta else _t("Sem censura") if a == "livre" else _t("Offline")})
         self.dropdown_items = itens
         self.dropdown.atualizar(itens)
-        if not self.dropdown.selecionar_id(anterior):
+        if not self._selecionar_agente(anterior):
             self.dropdown.set_selected(0)
 
         self.agente_escolhido = self.dropdown.atual().get("id")
@@ -1873,13 +1894,27 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                             it.pop("aviso", None)
         return self.dropdown_items
 
-    def _on_agente_selecionado(self, _i, item):
-        if item.get("id") == "muse-site":
-            # é o site da Meta, usado pela própria pessoa: o agente deste chat continua o mesmo
-            if not self.dropdown.selecionar_id(self.agente_escolhido):
+    def _selecionar_agente(self, aid):
+        """Marca o agente no seletor; "local" e "livre" são a mesma entrada "IA local"."""
+        if aid in M.LOCAIS:
+            if not M._achar(aid):
+                return False
+            aid = next((i["id"] for i in self.dropdown_items if i["id"] in M.LOCAIS), aid)
+        return self.dropdown.selecionar_id(aid)
+
+    def _escolheu_agente(self, i, item):
+        """Clique no seletor. A IA local abre a tela dela, para escolher ou baixar o modelo."""
+        if item.get("id") in M.LOCAIS:
+            if M._achar(item["id"]):
+                M.ativar_ia_local()
+                self._on_agente_selecionado(i, item)
+            elif not self._selecionar_agente(self.agente_escolhido):   # sem modelo não há com quem conversar
                 self.dropdown.set_selected(0)
-            self.navegador.abrir("https://muse.ai")
+            self._abrir_ia_local()
             return
+        self._on_agente_selecionado(i, item)
+
+    def _on_agente_selecionado(self, _i, item):
         self.agente_escolhido = item.get("id")
         # Durante uma resposta, agente_atual é quem está respondendo
         if not self._rodando():
@@ -1914,8 +1949,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                        "sub": _t("O melhor modelo sem censura que cabe na GPU grátis")}]
         elif M.AGENTES.get(agente, {}).get("local"):
             opcoes = [{"id": "", "valor": "", "nome": _t("Automático"), "curto": _t("Melhor baixado"),
-                       "sub": _t("O melhor modelo sem censura baixado") if agente == "livre"
-                       else _t("O modelo baixado mais recente")}]
+                       "sub": _t("O modelo baixado mais recente")}]
         else:
             opcoes = [{"id": "", "valor": "", "nome": _t("Padrão do agente"), "curto": _t("Modelo padrão"),
                        "sub": _t("O que o %1 escolher", nome)}]
@@ -1975,12 +2009,14 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         if not isinstance(mods, dict):
             mods = {}
             cfg["modelos"] = mods
-        if valor:
-            mods[agente] = valor
-        else:
-            mods.pop(agente, None)
+        for a in M.LOCAIS if agente in M.LOCAIS else (agente,):
+            if valor:
+                mods[a] = valor
+            else:
+                mods.pop(a, None)
         M.gravar_config(cfg)
         self._carregar_agentes()
+        self._atualizar_modo_livre()    # IA local: modelo com ou sem censura
         # Conversa em andamento: o modelo novo relê tudo no próximo pedido (sem o cache
         # do anterior) e pode ter de resumir a conversa — avisa, para a demora não parecer travamento.
         if self.sessoes.get(agente) and agente in self.conversas_iniciadas:
@@ -2025,9 +2061,10 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
 
     def _limpar_chat(self, descartar=False):
-        if self.conversa_id and self.conversa_id in self.execucoes:
-            self._desanexar_widgets_ativos(self.execucoes[self.conversa_id])
+        if self._sair_da_conversa():
+            pass
         elif self.conversa_id:
+            self._fila_para_rascunho(self.conversa_id, self.fila)
             if descartar:
                 self.conversa_id = None
                 self.conversa_criada = None
@@ -2061,11 +2098,13 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         if hasattr(self, "detalhes"):
             self.detalhes.limpar()
             self._atualizar_detalhes_ambiente()
+        self._restaurar_rascunho()
         self.text_input.grab_focus()
 
     def _on_input_text_changed(self, buf):
         if hasattr(self, "lbl_placeholder"):
             self.lbl_placeholder.set_visible(buf.get_char_count() == 0)
+        self._rascunho_mudou()
         self._atualizar_botao_enviar()
 
     def _on_key_pressed(self, _controller, keyval, _keycode, state):
@@ -2113,6 +2152,22 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         foco = self.get_focus()
         no_texto = isinstance(foco, (Gtk.Text, Gtk.TextView)) and foco.get_editable()
+        if self.bv:
+            return self.get_visible_dialog() is None and self._bv_tecla(keyval)
+        if self.central_aberta:
+            # os atalhos do chat não valem aqui (Esc não pode interromper a resposta que está atrás)
+            if self.get_visible_dialog() is not None:
+                return False
+            if keyval == Gdk.KEY_Escape and self._central_voltar_passo():
+                return True
+            if keyval == Gdk.KEY_Escape or (ctrl and shift and keyval in (Gdk.KEY_a, Gdk.KEY_A)):
+                self._fechar_central()
+                return True
+            if ctrl and not shift and keyval in (Gdk.KEY_f, Gdk.KEY_F):
+                self.central_split.set_show_content(False)
+                self.central_busca.grab_focus()
+                return True
+            return False
         if ctrl and not shift and keyval in (Gdk.KEY_l, Gdk.KEY_L):
             self._limpar_chat()
             return True
@@ -2223,6 +2278,9 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
 
     def _devolver_fila(self):
         """Interrompido: as mensagens da fila (e anexos) voltam para a caixa de texto."""
+        if self.em_fundo:   # a caixa de texto na tela é de outra conversa
+            self._fila_para_rascunho(self.conversa_id, self.fila)
+            return
         if not self.fila:
             return
         textos = [i["texto"] for i in self.fila if i["texto"]]
@@ -2239,7 +2297,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.text_input_buf.place_cursor(self.text_input_buf.get_end_iter())
 
     def _agente_escolhido(self):
-        aid = self.dropdown.atual().get("id")
+        aid = self.agente_escolhido if self.em_fundo else self.dropdown.atual().get("id")
         return None if aid in (None, "auto") else aid
 
     def _iniciar_execucao(self, pedido, agente_forcado=None, arq_passagem=None):
@@ -2302,14 +2360,17 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 extras.append(integracoes.INSTRUCAO_AGENTE)
             if not seguro:
                 extras.append(integracoes.INSTRUCAO_LIVRE)
+                extras += plugins.instrucoes()
             if extras:
                 pedido = "\n\n".join(extras) + "\n\n" + pedido
+        elif not info.get("semFerramentas") and getattr(self, "integracoes", None) and self.integracoes.socket:
+            pedido += "\n\n" + "\n\n".join([integracoes.LEMBRETE] + ([] if seguro else plugins.lembretes()))
         self.precisa_contexto = False
 
         cmd = M.montar_comando(agente, pedido, cfg, sessao=sessao, continuar=continuar, seguro=seguro)
         # OpenCode: na cascata, o arquivo de passagem vai anexado com --file
         # (leitura mais confiável do que o caminho no meio do texto).
-        if arq_passagem and agente in ("opencode", "muse-gratis"):
+        if arq_passagem and agente == "opencode":
             curto = (
                 "Você vai continuar um trabalho que outro agente de IA começou e não terminou "
                 "porque o limite de uso dele acabou. O contexto completo está no arquivo anexo. "
@@ -2329,7 +2390,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self.finalizado = False
         self.ativo_texto = ""
 
-        self.btn_historico.set_sensitive(False)
+        if not self.em_fundo:
+            self.btn_historico.set_sensitive(False)
         self._adicionar_bolha_assistente(agente)
         if seguro and self.ativo_registro is not None:
             self.ativo_registro["seguro"] = True
@@ -2339,10 +2401,12 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         env = dict(os.environ)
         env.update(AGENTES_ATUAL=agente, PYTHONUNBUFFERED="1", TERM="xterm-256color",
                    COLUMNS="240", LINES="60")
+        env.update(M.contas.ambiente(agente))   # conta a mais do Claude/ChatGPT: o login dela
         if self.navegador and self.navegador.socket:
             env["SIMBA_NAVEGADOR"] = self.navegador.socket
         if getattr(self, "integracoes", None) and self.integracoes.socket:
             env["SIMBA_CHAT"] = self.integracoes.socket
+            env["SIMBA_CHAT_CONVERSA"] = str(cid)
         try:
             proc = subprocess.Popen(
                 cmd, stdin=escravo, stdout=escravo, stderr=escravo, cwd=str(self.work_dir),
@@ -2371,12 +2435,6 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             "sessoes": self.sessoes,
             "ativo_registro": self.ativo_registro,
             "ativo_texto": self.ativo_texto,
-            "ativo_mensagem": self.ativo_mensagem,
-            "ativo_bloco": self.ativo_bloco,
-            "ativo_digitando": self.ativo_digitando,
-            "ativo_duracao_lbl": self.ativo_duracao_lbl,
-            "ativo_card": getattr(self, "ativo_card", None),
-            "ativo_modelo": getattr(self, "ativo_modelo", None),
             "fila": self.fila,
             "pedido_original": pedido_original,
             "passagem": arq_passagem,
@@ -2391,7 +2449,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         def na_gui(fn, *args):
             def chamar():
                 if exec_info.get("eid") == eid and not exec_info.get("interrompido"):
-                    fn(*args, info=exec_info)
+                    self._na_conversa(cid, fn, *args, info=exec_info)
                 return False
             GLib.idle_add(chamar)
 
@@ -2399,15 +2457,16 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             on_status=lambda s: na_gui(self._atualizar_status_ativo, s),
             on_text=lambda t: na_gui(self._anexar_texto_ativo, t),
             on_done=lambda _d: None,
-            agente=agente,
+            agente=M.base(agente),   # o formato da saída é o da ferramenta
             on_meta=lambda m: na_gui(self._meta_recebida, agente, m),
             on_evento=lambda e: na_gui(self._evento_ativo, e),
         )
         exec_info["parser"] = parser
         self.ativo_parser = parser
 
-        self.btn_parar.set_visible(True)
-        self.btn_enviar.set_visible(True)
+        if not self.em_fundo:
+            self.btn_parar.set_visible(True)
+            self.btn_enviar.set_visible(True)
         self._atualizar_uso_ui()
         self.ultimo_sinal = time.monotonic()
         self.vigia_cfg = cfg
@@ -2428,6 +2487,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             return False
         parser, cfg = info.get("parser"), info.get("vigia_cfg") or {}
         cid = info.get("cid")
+        if cid != self.conversa_id:
+            return self._na_conversa(cid, self._vigiar, eid)
         if self.conversa_id == cid and self.perguntas:
             info["ultimo_sinal"] = time.monotonic()   # esperando a pessoa responder não é travamento
         parado = time.monotonic() - info.get("ultimo_sinal", time.monotonic())
@@ -2564,7 +2625,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         except subprocess.TimeoutExpired:
             self._encerrar_proc(proc)
             rc = None
-        GLib.idle_add(self._fim_execucao, eid, parser, rc, bytes(tela), cfg, info)
+        GLib.idle_add(self._na_conversa, info["cid"], self._fim_execucao, eid, parser, rc, bytes(tela), cfg, info)
 
     @staticmethod
     def _encerrar_proc(proc):
@@ -2596,7 +2657,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         if parser.limite:
             return True
         resposta = parser.texto.strip()
-        if parser.agente in ("claude", "codex", "opencode", "muse", "muse-gratis"):
+        if parser.agente in ("claude", "codex", "opencode"):
             suspeito = bool(parser.erro) or rc not in (0, None) or not resposta
         else:
             suspeito = rc not in (0, None) or bool(parser.erro) or len(resposta) < 300
@@ -2607,6 +2668,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             info = next((v for v in self.execucoes.values() if v.get("eid") == eid), None)
         if info is None and (eid != self.exec_atual or self.finalizado):
             return False
+        if info and info.get("finalizado"):
+            return False   # o vigia já encerrou esta resposta
         cid = info.get("cid") if info else self.conversa_id
         if info:
             info["proc"] = None
@@ -2656,6 +2719,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         info["ativo_texto"] = msg
         if self.conversa_id == cid:
             self.ativo_texto = msg
+        self.segurar.add(cid)
         self._finalizar_resposta(info=info)
 
         def consultar():
@@ -2665,6 +2729,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 return antigo
 
         def pronto(novo):
+            self.segurar.discard(cid)
             if self.conversa_id != cid or self.proc is not None:
                 return False   # a pessoa mudou de conversa ou já mandou outra coisa
             if novo and novo != antigo and pedido:
@@ -2678,7 +2743,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 self._adicionar_sistema(_t("Não encontrei outro modelo do %1. Escolha um nas Configurações.", nome))
                 self._proximo_da_fila()
             return False
-        threading.Thread(target=lambda: GLib.idle_add(pronto, consultar()), daemon=True).start()
+        threading.Thread(target=lambda: GLib.idle_add(self._na_conversa, cid, pronto, consultar()), daemon=True).start()
         return True
 
     def _meta_recebida(self, agente, meta, info=None):
@@ -2696,7 +2761,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 info["ativo_registro"]["contexto"] = meta["contexto"]
             elif self.ativo_registro is not None:
                 self.ativo_registro["contexto"] = meta["contexto"]
-            if eh_visivel and hasattr(self, "detalhes"):
+            if eh_visivel and not self.em_fundo:
                 self.detalhes.contexto(
                     meta["contexto"],
                     detalhes.janela_contexto(agente, (self.ativo_registro or {}).get("modelo"))
@@ -2715,6 +2780,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             self.janelas_volta[agente] = meta["voltas"]
         if meta.get("janelas"):
             self.janelas_uso[agente] = meta["janelas"]
+            self._guardar_uso()
             self._atualizar_uso_ui()
 
     def _dados_uso(self):
@@ -2722,9 +2788,55 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         agente = (self.agente_atual if self._rodando() else None) or self._agente_escolhido()
         if not agente:
             # Automático: o limite que importa é o de quem vai responder agora
-            agente = next((a for a in getattr(self, "candidatos", []) if not M.esgotado_ate(a)), None)
+            cfg = M.ler_config(verificar=False)
+            agente = next((a for a in getattr(self, "candidatos", [])
+                           if M.na_cascata(a, cfg) and not M.esgotado_ate(a)), None)
         if not agente:
             return None, {}, {}
+        return (agente, *self._uso_de(agente))
+
+    def _ler_uso_guardado(self):
+        """Último limite informado por cada agente: vale entre uma abertura do app e outra."""
+        try:
+            for a, d in json.loads((M.ESTADO / "uso.json").read_text()).items():
+                self.janelas_uso[a] = {k: float(v) for k, v in d["janelas"].items() if k in d["voltas"]}
+                self.janelas_volta[a] = {k: float(v) for k, v in d["voltas"].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    def _guardar_uso(self):
+        try:
+            M.ESTADO.mkdir(parents=True, exist_ok=True)
+            tmp = M.ESTADO / "uso.json.tmp"
+            tmp.write_text(json.dumps({a: {"janelas": j, "voltas": self.janelas_volta.get(a) or {}}
+                                       for a, j in self.janelas_uso.items()}))
+            tmp.replace(M.ESTADO / "uso.json")
+        except (OSError, TypeError):
+            pass
+
+    def _esquecer_uso(self, agente):
+        """Entrou de novo (talvez em outra conta): o limite guardado pode não ser o dela."""
+        self.janelas_uso.pop(agente, None)
+        self.janelas_volta.pop(agente, None)
+        self._guardar_uso()
+
+    def _texto_volta(self, epoch):
+        return f"{_t('Zera em')} {_falta(epoch - time.time())} · {_quando(epoch, longo=True)}"
+
+    def _medidor_uso(self, frac):
+        """Barra do limite usado (0–1): muda de cor em 75% e 90%."""
+        barra = Gtk.LevelBar(min_value=0, max_value=1, value=max(0.0, min(1.0, float(frac))))
+        barra.set_mode(Gtk.LevelBarMode.CONTINUOUS)
+        for nome_off in ("low", "high", "full"):
+            barra.remove_offset_value(nome_off)
+        barra.add_css_class("uso-medidor")
+        barra.add_offset_value("uso-ok", 0.75)
+        barra.add_offset_value("uso-alto", 0.9)
+        barra.add_offset_value("uso-critico", 1.0)
+        return barra
+
+    def _uso_de(self, agente):
+        """({"5h": fração, "7d": fração}, {"5h": epoch de quando zera, ...}) de um agente."""
         janelas = dict(self.janelas_uso.get(agente) or {})
         voltas = dict(self.janelas_volta.get(agente) or {})
         agora = time.time()
@@ -2740,9 +2852,12 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 if chave in u and volta:
                     janelas[rotulo] = u[chave]
                     voltas[rotulo] = _epoch_iso(volta)
-        return agente, janelas, voltas
+        return janelas, voltas
 
     def _atualizar_uso_ui(self):
+        if self.em_fundo:
+            self.uso_sujo = True   # o medidor é da conversa na tela: atualiza na volta
+            return
         if not hasattr(self, "lbl_uso"):
             return
         agente, janelas, voltas = self._dados_uso()
@@ -2816,18 +2931,9 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             pct.add_css_class("uso-pop-pct")
             topo.append(pct)
             linha.append(topo)
-            barra = Gtk.LevelBar(min_value=0, max_value=1, value=frac)
-            barra.set_mode(Gtk.LevelBarMode.CONTINUOUS)
-            for nome_off in ("low", "high", "full"):
-                barra.remove_offset_value(nome_off)
-            barra.add_css_class("uso-medidor")
-            barra.add_offset_value("uso-ok", 0.75)
-            barra.add_offset_value("uso-alto", 0.9)
-            barra.add_offset_value("uso-critico", 1.0)
-            linha.append(barra)
+            linha.append(self._medidor_uso(frac))
             if voltas.get(k):
-                nota = Gtk.Label(label=f"{_t('Zera em')} {_falta(voltas[k] - agora)} · {_quando(voltas[k], longo=True)}",
-                                 xalign=0)
+                nota = Gtk.Label(label=self._texto_volta(voltas[k]), xalign=0)
             else:
                 nota = Gtk.Label(label=_t("Começa a contar no próximo pedido"), xalign=0)
             nota.add_css_class("uso-pop-nota")
@@ -2884,6 +2990,10 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
     def _evento_ativo(self, ev, info=None):
         """Evento estruturado do parser: passo (com entrada, saída, estado) ou raciocínio."""
         cid = info.get("cid") if info else self.conversa_id
+        if ev.get("ev") == "plano":
+            if info:
+                self._definir_plano(ev.get("itens") or [], info)
+            return
         if cid and cid != self.conversa_id:
             return
         bloco = self.ativo_bloco
@@ -2909,7 +3019,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         # Markdown durante a resposta: atualiza a mensagem a cada ~120 ms. Só o
         # último bloco muda (MensagemView), então o custo não cresce com o tamanho.
         if not self.render_fonte:
-            self.render_fonte = GLib.timeout_add(120, self._render_parcial)
+            self.render_fonte = self._depois(120, self._render_parcial)
 
     def _render_parcial(self):
         self.render_fonte = 0
@@ -2985,7 +3095,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self._iniciar_execucao(novo_pedido, agente_forcado=proximo, arq_passagem=arq)
 
     def _interromper(self):
-        if self.gravador and self.gravador.gravando:
+        if self.gravador and self.gravador.gravando and not self.em_fundo:
             self.gravador.cancelar()
             self._ditado_ui("parado")
         cid = self.conversa_id
@@ -3067,6 +3177,17 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 reg["contexto"] = parser.contexto
             if interrompida:
                 reg["interrompida"] = True
+            else:
+                # terminou bem: a etapa em que ele estava acabou junto
+                for i in reg.get("plano") or []:
+                    if i.get("estado") == "fazendo":
+                        i["estado"] = "feito"
+                if info and not reg.get("resultado"):
+                    # não mandou a foto, mas criou uma imagem e falou dela na resposta
+                    for arq in anexos.imagens_citadas(texto, info.get("work_dir") or self.work_dir, inicio)[-3:]:
+                        copia = anexos.guardar_resultado(arq, self._pasta_resultados(cid))
+                        if copia is not None:
+                            reg.setdefault("resultado", []).append({"arquivo": str(copia), "legenda": arq.name})
 
         if eh_visivel or not info:
             if self.ativo_duracao_lbl and rotulo:
@@ -3089,25 +3210,29 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 card.acoes.set_visible(True)
                 if self.ativo_bloco is not None:
                     card.atualizar_acoes(self.ativo_bloco.passos)
+                    self.ativo_bloco.plano_mudou()
+                card.mostrar_resultado((reg or {}).get("resultado"))
 
-            if reg and reg.get("contexto") and hasattr(self, "detalhes"):
+            if reg and reg.get("contexto") and not self.em_fundo:
                 self.detalhes.contexto(
                     reg["contexto"],
                     detalhes.janela_contexto(info.get("agente") if info else self.agente_atual, reg.get("modelo"))
                 )
 
             self.proc = None
-            self.btn_historico.set_sensitive(True)
-            self.btn_parar.set_visible(False)
-            self.btn_enviar.set_visible(True)
-            self._focar_composer()
-            self._scroll_para_fim()
+            if not self.em_fundo:
+                self.btn_historico.set_sensitive(True)
+                self.btn_parar.set_visible(False)
+                self.btn_enviar.set_visible(True)
+                self._focar_composer()
+                self._scroll_para_fim()
 
         agente_nome = (info.get("agente") if info else self.agente_atual) or _t("Agente de IA")
         nome = M.AGENTES.get(agente_nome, {}).get("nome", agente_nome)
-        if notificar and not interrompida:
-            if not self.is_active() or not eh_visivel:
+        if notificar and not interrompida and self._pref("avisarFim", True):
+            if not self.is_active() or self.em_fundo:
                 self._notificar_conclusao(nome)
+                plugins_mais_ui.avisar_no_celular(nome, self._titulo_conversa(), time.time() - inicio if inicio > 0 else 0)
 
         if info:
             self._salvar_execucao(info)
@@ -3284,7 +3409,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         self, agente, registro=True, ativo=True, modelo=None, hora=None, duracao=None
     ):
         info = M.AGENTES.get(agente, {})
-        nome = info.get("nome", agente)
+        nome = M.nome_agente(agente)
         if modelo is None:
             modelo = M.modelo_efetivo(agente, M.ler_config(verificar=False)) or info.get("modelo", "")
 
@@ -3336,7 +3461,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
                 selo.set_tooltip_text(valor)
             ico_mod.set_visible(bool(icone))
             selo.set_visible(bool(valor))
-            if agente not in marcas.AGENTE_MARCA:  # Crush, Pi: o logo vem do modelo
+            if agente not in marcas.AGENTE_MARCA:  # sem logo próprio: vale o do modelo
                 img_icone.set_from_icon_name(marcas.icone_agente(agente, valor))
         mostrar_modelo(modelo)
 
@@ -3422,6 +3547,36 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             btn_repetir.connect("clicked", lambda _b, m=pedido_ant: self._repetir_pedido(m))
             act_row.append(btn_repetir)
         act_row.append(lbl_duracao)
+        # imagem do que foi criado (simba-chat resultado), logo abaixo do texto final
+        resultado = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+        resultado.add_css_class("resultado")
+        card.append(resultado)
+
+        def mostrar_resultado(imagens):
+            chave = [(i.get("arquivo"), i.get("legenda")) for i in imagens or []]
+            if chave == getattr(resultado, "chave", None):
+                return      # nada novo: refazer pararia o vídeo que a pessoa está vendo
+            resultado.chave = chave
+            while (f := resultado.get_first_child()) is not None:
+                resultado.remove(f)
+            for img in imagens or []:
+                arq = Path(str(img.get("arquivo") or ""))
+                if not arq.is_file():
+                    quadro = None
+                elif anexos.eh_video(arq) or video.eh_animado(arq):
+                    quadro = video.QuadroVideo(arq, 560, 340, nome=img.get("legenda") or arq.name)
+                else:
+                    quadro = atividade.quadro_imagem(arq, 560, 340, nome=img.get("legenda") or _t("Imagem"))
+                if quadro is None:
+                    continue
+                resultado.append(quadro)
+                if img.get("legenda"):
+                    leg = Gtk.Label(label=img["legenda"], xalign=0, wrap=True)
+                    leg.add_css_class("resultado-legenda")
+                    resultado.append(leg)
+            resultado.set_visible(resultado.get_first_child() is not None)
+
+        card.mostrar_resultado = mostrar_resultado
         card.append(act_row)
         card.atualizar_acoes = atualizar_acoes
         card.acoes = act_row
@@ -3461,7 +3616,7 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
             self.ativo_card = card
             self.ativo_renderizado = False
             self.ultimo_bloco = bloco
-            if hasattr(self, "detalhes"):
+            if hasattr(self, "detalhes") and not self.em_fundo:
                 self._detalhes_bloco(bloco, abrir=False)
                 self._atualizar_detalhes_ambiente()
 
@@ -3585,6 +3740,8 @@ class MainWindow(NuvemMixin, LoginMixin, IALocalMixin, CentralMixin, HistoricoMi
         return time.monotonic() - getattr(self, "_rolou_em", 0) < ROLAGEM_PAUSA
 
     def _scroll_para_fim(self, forcar=False):
+        if self.em_fundo:
+            return
         # conteúdo novo da IA leva a conversa até o fim (foco no que acabou de chegar)
         if forcar or not self._lendo_acima():
             self.seguir_fim = True
@@ -3616,7 +3773,7 @@ class App(Adw.Application):
     def do_command_line(self, cl):
         args = list(cl.get_arguments())
         pasta = None
-        prompt = None
+        prompt = entrar = None
         i = 1
         while i < len(args):
             arg = args[i]
@@ -3625,6 +3782,9 @@ class App(Adw.Application):
                 i += 2
             elif arg in ("--prompt", "-p") and i + 1 < len(args):
                 prompt = args[i + 1]
+                i += 2
+            elif arg == "--entrar" and i + 1 < len(args):
+                entrar = args[i + 1]
                 i += 2
             else:
                 i += 1
@@ -3638,6 +3798,10 @@ class App(Adw.Application):
                 win.definir_prompt(prompt)
         win.present()
         win.maximize()
+        if entrar:
+            win._entrar_agente(entrar)
+        elif not prompt:
+            win._boas_vindas_se_primeira()
         return 0
 
     def do_startup(self):
@@ -3649,7 +3813,7 @@ class App(Adw.Application):
         except Exception:
             pass
         css_prov = Gtk.CssProvider()
-        css_prov.load_from_data((CSS + IA_LOCAL_CSS + LOGIN_CSS + NUVEM_CSS).encode("utf-8"))
+        css_prov.load_from_data((CSS + GUIA_CSS + IA_LOCAL_CSS + LOGIN_CSS + PLUGINS_CSS + plugins_mais_ui.CSS + BOAS_VINDAS_CSS + NUVEM_CSS).encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css_prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
@@ -3669,6 +3833,7 @@ class App(Adw.Application):
         # O chat abre sempre maximizado: ocupa a área útil da tela, mas mantém a
         # barra de tarefas visível (tela cheia de verdade esconderia a barra).
         win.maximize()
+        win._boas_vindas_se_primeira()
 
 
 def _renovar_modelos():

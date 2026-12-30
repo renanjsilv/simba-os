@@ -34,10 +34,10 @@ pub fn buscar(texto: &str) -> Vec<Achado> {
 }
 
 const ITENS: &[Item] = &[
-    ("personalizacao", "tema", "Tema", "Cores do sistema inteiro: claro, escuro, paleta", "aparencia cor cores modo escuro claro dark light preto branco paleta skin estilo loja baixar instalar mais temas comunidade github remover", "#Tema"),
+    ("personalizacao", "tema", "Modo claro ou escuro", "Barra, menus, janelas e apps", "aparencia cor cores modo escuro claro dark light preto branco tema", "Modo"),
     ("personalizacao", "papel", "Papel de parede", "Imagem de fundo da área de trabalho", "fundo wallpaper plano imagem foto background tela", "#Papel de parede"),
-    ("personalizacao", "papelProximo", "Próximo papel de parede", "Troca para o próximo fundo do tema", "wallpaper fundo seguinte trocar", "Próximo papel de parede"),
-    ("personalizacao", "papelEscolher", "Escolher imagem para o fundo", "Usar qualquer imagem do computador", "wallpaper arquivo foto procurar", "Escolher imagem do computador"),
+    ("personalizacao", "papelProximo", "Próximo papel de parede", "Troca para o próximo fundo", "wallpaper fundo seguinte trocar", "Modo"),
+    ("personalizacao", "papelEscolher", "Escolher imagem para o fundo", "Usar qualquer imagem do computador", "wallpaper arquivo foto procurar", "Modo"),
     ("personalizacao", "icones", "Tema de ícones", "Fluent, Tela, Papirus, Colloid, WhiteSur, Yaru…", "icones icone tema pacote fluent tela papirus colloid whitesur qogir yaru breeze aparencia", "#Ícones"),
     ("personalizacao", "iconesCor", "Cor dos ícones", "Combina com o tema ou escolha uma", "icones cor pasta pastas azul verde", "Cor dos ícones"),
     ("personalizacao", "iconesBarra", "Ícones na barra de tarefas", "Monocromáticos ou coloridos", "icones barra tarefas colorido monocromatico", "Ícones na barra de tarefas"),
@@ -75,7 +75,6 @@ const ITENS: &[Item] = &[
     ("contas", "contaBoasVindas", "Oferecer entrar com o Google no primeiro boot", "Boas-vindas da conta nas instalações pela ISO", "primeira inicializacao boas vindas primeiro boot iso google opcional", ""),
     ("contas", "contaFormatada", "Restaurar numa máquina formatada", "Restaurar-Simba.sh", "formatar reinstalar maquina nova restaurar", ""),
     ("personalizacao", "temaBoot", "Tela de inicialização", "Escuro, claro, vidro (transparente), bloom e aurora", "plymouth boot inicializacao ligar desligar reiniciar windows 11 tema escuro claro transparente vidro bloom aurora spinner", "#Inicialização"),
-    ("personalizacao", "desbloqueio", "Cores do tema Simba original (boot)", "Recolore a tela de senha do disco do Simba", "plymouth boot inicializacao desbloqueio senha disco cores", "Cores do tema de inicialização original"),
     ("janelas", "gapsIn", "Espaço entre janelas", "Distância entre janelas lado a lado", "gaps gap espacamento margem interna gaps_in", "Espaço entre janelas"),
     ("janelas", "gapsOut", "Margem da tela", "Distância entre as janelas e a borda da tela", "gaps gaps_out externa borda", "Margem da tela"),
     ("janelas", "borda", "Espessura da borda", "Moldura colorida da janela", "border borda contorno moldura", "Espessura da borda"),

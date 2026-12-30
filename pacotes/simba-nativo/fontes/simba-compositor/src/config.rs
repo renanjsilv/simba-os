@@ -501,6 +501,6 @@ mod testes {
         let c = Config::nova(p);
         assert_eq!(c.erros, Vec::<String>::new());
         assert!(c.atalhos.len() > 100, "só {} atalhos", c.atalhos.len());
-        assert_eq!(c.decidir("com.simba.BoasVindas", "", false).tamanho, Some((900, 620)));
+        assert_eq!(c.decidir("com.simba.BoasVindas", "", false).flutua, Some(true));
     }
 }

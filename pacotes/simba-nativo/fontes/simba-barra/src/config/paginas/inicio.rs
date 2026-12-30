@@ -12,7 +12,7 @@ pub fn nova() -> Box<dyn Pagina> {
 struct Estado {
     luz: bool, dnd: bool, acordado: bool, tela: Value, ssid: String, wifi: bool, bt: Option<bool>,
     perfil: String, desempenho: bool, volume: Option<(f32, bool)>, saida: String, bateria: Option<(f32, bool)>,
-    barra_oculta: bool, tema: String, fonte: String,
+    barra_oculta: bool, fonte: String,
 }
 struct Inicio { e: Option<Estado>, ler: Tarefa<Estado>, ultimo: Instant, acoes: Vec<Tarefa<(i32, String)>> }
 
@@ -49,7 +49,6 @@ fn ler() -> Estado {
         desempenho: perfis.contains("performance:"),
         volume, saida, bateria,
         barra_oculta: std::process::Command::new("simba-toggle-enabled").arg("bar-off").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()),
-        tema: std::fs::read_to_string(crate::dados::estado().join("simba/current/theme.name")).unwrap_or_default().trim().to_string(),
         fonte: sh(&["fc-match", "-f", "%{family[0]}", "monospace"]).trim().to_string(),
     }
 }
@@ -58,9 +57,6 @@ fn ler() -> Estado {
 pub(super) fn ir(id: &str) {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or("simba-barra".into());
     soltar(&[exe.as_str(), "configuracoes", id]);
-}
-fn maiusculas(s: &str) -> String {
-    s.split('-').map(|w| { let mut c = w.chars(); c.next().map(|p| p.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
 }
 
 /// Bloco dos ajustes rápidos; devolve se foi clicado.
@@ -184,7 +180,7 @@ impl Pagina for Inicio {
                 if e.tela.is_null() { String::new() } else { nomes_modo(e.tela["modo"].as_str().unwrap_or("")) + &t(" · Super+P para mudar") }, -1.0, "tela"),
             (VOLUME_HIGH, t("Som"), vol_valor, if e.volume.is_some() { e.saida.clone() } else { t("Sem saída de áudio") }, vol_prog, "som"),
             (BATTERY_HEART, t("Bateria"), e.bateria.map_or(t("Na tomada"), |(p, _)| format!("{}%", (p * 100.0).round())), bat_det, e.bateria.map_or(-1.0, |b| b.0), "energia"),
-            (PALETTE, t("Tema"), maiusculas(&e.tema), format!("{} · {}", t(if c.escuro { "Escuro" } else { "Claro" }), e.fonte), -1.0, "personalizacao"),
+            (PALETTE, t("Aparência"), t(if c.escuro { "Escuro" } else { "Claro" }), e.fonte.clone(), -1.0, "personalizacao"),
             (if e.wifi { WIFI } else { WIFI_OFF }, t("Rede"), if !e.ssid.is_empty() { e.ssid.clone() } else { t(if e.wifi { "Sem Wi-Fi" } else { "Wi-Fi desligado" }) },
                 t(if e.ssid.is_empty() { "Toque para ver as redes" } else { "Conectado" }), -1.0, "rede"),
             (KEYBOARD, t("Atalhos"), "Super + P".into(), t("Projetar: notebook, duplicar, estender…"), -1.0, "atalhos"),

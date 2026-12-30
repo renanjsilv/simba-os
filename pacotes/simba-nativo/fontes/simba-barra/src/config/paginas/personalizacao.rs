@@ -1,4 +1,4 @@
-//! Personalização: tema, loja de temas, papel de parede, tipografia, ícones,
+//! Aparência: modo claro ou escuro, papel de parede, tipografia, ícones,
 //! menu Iniciar e tema de inicialização. Tudo aplicado na hora pelos comandos do Simba.
 use super::*;
 use serde_json::{json, Value};
@@ -12,25 +12,19 @@ pub fn nova() -> Box<dyn Pagina> {
     let mut p = Pers::default();
     p.texto_tam = 12.0;
     p.estilo_barra = "tema".into();
-    p.loja_limite = 24;
-    p.compositor = [0.0, 1.0, 1.0, 2.0];
     p.carregar();
     p.carregar_boot();
     p.carregar_icones();
     p.ler_nome();
-    p.compositor_t = Tarefa::nova(|| {
-        let v = |o: &str, ch: &str, padrao: f32| serde_json::from_str::<Value>(&crate::compositor::pedir(&format!("j/getoption {o}"))).ok().and_then(|v| v[ch].as_f64()).map_or(padrao, |x| x as f32);
-        [v("decoration:rounding", "int", 0.0), v("decoration:active_opacity", "float", 1.0), v("decoration:inactive_opacity", "float", 1.0), v("general:border_size", "int", 2.0)]
-    });
     p.quando = Some(Instant::now());
     Box::new(p)
 }
 
 /// O que fazer quando um comando termina.
 enum Depois {
-    LerTemas, LerFundos, LerFontes, LerFonte, LerTam, LerIcones, LerBarra, LerBoot, PreviasBoot(u8),
-    Tema(String), Fundo, ProximoFundo, Escolher, RemoverTema(String), RemoverFundo, Fonte(String), Tamanho(f32), TamanhoReset,
-    AplicarIcones, InstalarIcones(String, bool), ReverIcones, Loja, Previas(Vec<String>), InstalarLoja(String), Boot(String), Nada,
+    LerFundos, LerFontes, LerFonte, LerTam, LerIcones, LerBarra, LerBoot, PreviasBoot(u8),
+    Tema(String), Fundo, ProximoFundo, Escolher, RemoverFundo, Fonte(String), Tamanho(f32), TamanhoReset,
+    AplicarIcones, InstalarIcones(String, bool), ReverIcones, Boot(String), Nada,
 }
 
 /// Fotos carregadas em segundo plano, já no tamanho e com os cantos arredondados.
@@ -129,29 +123,13 @@ struct Pers {
     fotos: Fotos,
     quando: Option<Instant>,
     nome_tema: String,
-    cores: HashMap<String, String>,
-    compositor: [f32; 4],
-    compositor_t: Tarefa<[f32; 4]>,
-    temas: Vec<Value>,
     fundos: Value,
     fontes: Vec<String>,
     fonte_atual: String,
     texto_tam: f32,
     aplicando_tema: String,
     aplicando_fundo: String,
-    filtro: usize,
-    confirmar_remover_tema: Option<Value>,
     confirmar_remover_fundo: Option<Value>,
-    // loja
-    loja_aberta: bool,
-    loja: Option<Value>,
-    loja_erro: String,
-    loja_carregando: bool,
-    loja_busca: String,
-    loja_filtro: usize,
-    loja_limite: usize,
-    loja_previas: HashMap<String, Option<String>>,
-    instalando_loja: String,
     // ícones
     icones: Option<Value>,
     estilo_barra: String,
@@ -167,17 +145,14 @@ struct Pers {
     // deslizantes enquanto arrastam
     vivo: HashMap<String, f32>,
 }
-impl Default for Tarefa<[f32; 4]> { fn default() -> Self { Tarefa::vazia() } }
 
 impl Pers {
     fn rodar(&mut self, t: Tarefa<(i32, String, String)>, d: Depois) { self.pend.push((t, d)) }
     fn carregar(&mut self) {
-        self.rodar(cmd(&[&bin("ajudante"), "temas"]), Depois::LerTemas);
         self.carregar_fundos();
         self.rodar(cmd(&[&bin("ajudante"), "fontes"]), Depois::LerFontes);
         self.rodar(cmd(&["simba-font-current"]), Depois::LerFonte);
         self.rodar(cmd(&["simba-display-text-size"]), Depois::LerTam);
-        self.cores = crate::dados::toml_tema("colors.toml");
     }
     fn carregar_fundos(&mut self) {
         if self.pend.iter().any(|p| matches!(p.1, Depois::LerFundos)) { return }
@@ -228,33 +203,6 @@ impl Pers {
         self.instalando_icones = id.clone();
         self.rodar(cmd(&[&bin("icones"), "instalar", &id]), Depois::InstalarIcones(id, f["fonte"].as_str() == Some("oficial")));
     }
-    fn carregar_loja(&mut self, renovar: bool) {
-        self.loja_carregando = true;
-        self.loja_erro.clear();
-        let b = bin("loja-temas");
-        let mut v = vec![b.as_str(), "catalogo"];
-        if renovar { v.push("--renovar") }
-        self.rodar(cmd(&v), Depois::Loja);
-    }
-    fn instalar_da_loja(&mut self, t: &Value) {
-        if !self.instalando_loja.is_empty() { return }
-        let nome = t["nome"].as_str().unwrap_or("").to_string();
-        if let Some(i) = t["instalado"].as_str().filter(|s| !s.is_empty()) { if i != self.nome_tema { let i = i.to_string(); self.aplicar_tema(&i, &nome) } return }
-        let repo = t["repo"].as_str().unwrap_or("").to_string();
-        self.instalando_loja = repo.clone();
-        self.rodar(cmd(&[&bin("loja-temas"), "instalar", &repo]), Depois::InstalarLoja(nome));
-    }
-    fn pedir_previas(&mut self, visiveis: &[Value]) {
-        let faltam: Vec<&Value> = visiveis.iter().filter(|t| !self.loja_previas.contains_key(t["repo"].as_str().unwrap_or(""))).collect();
-        if faltam.is_empty() { return }
-        let repos: Vec<String> = faltam.iter().map(|t| t["repo"].as_str().unwrap_or("").to_string()).collect();
-        let args: Vec<String> = faltam.iter().map(|t| format!("{}@{}", t["repo"].as_str().unwrap_or(""), t["ramo"].as_str().unwrap_or(""))).collect();
-        for r in &repos { self.loja_previas.insert(r.clone(), None); }
-        let b = bin("loja-temas");
-        let mut v = vec![b.as_str(), "previas"];
-        v.extend(args.iter().map(String::as_str));
-        self.rodar(cmd(&v), Depois::Previas(repos));
-    }
     fn aplicar_boot(&mut self, id: &str, titulo: &str) {
         if !self.aplicando_boot.is_empty() { return }
         self.aplicando_boot = id.into();
@@ -273,7 +221,6 @@ impl Pers {
     fn tratar(&mut self, k: &mut Kit, cod: i32, o: String, e: String, d: Depois) {
         let js = || serde_json::from_str::<Value>(o.trim()).ok();
         match d {
-            Depois::LerTemas => if let Some(Value::Array(v)) = js() { self.temas = v },
             Depois::LerFundos => if let Some(v) = js().filter(Value::is_object) { self.fundos = v },
             Depois::LerFontes => if let Some(v) = js().and_then(|v| serde_json::from_value::<Vec<String>>(v).ok()) { self.fontes = v },
             Depois::LerFonte => if !o.trim().is_empty() { self.fonte_atual = o.trim().into() },
@@ -292,7 +239,7 @@ impl Pers {
             }
             Depois::Tema(nome) => {
                 self.aplicando_tema.clear();
-                if cod == 0 { k.confirmar(&format!("{}{nome}{}", t("Tema "), t(" aplicado")), PALETTE) } else { k.confirmar(&t("Não foi possível aplicar o tema"), ALERT) }
+                if cod == 0 { k.confirmar(&nome, THEME_LIGHT_DARK) } else { k.confirmar(&t("Não foi possível trocar o modo"), ALERT) }
                 self.ler_nome();
                 self.carregar();
                 self.carregar_icones();
@@ -302,12 +249,6 @@ impl Pers {
             Depois::Escolher => {
                 let p = o.trim().lines().next().unwrap_or("").to_string();
                 if cod == 0 && !p.is_empty() { let p = decodificar(p.trim_start_matches("file://")); self.aplicar_fundo(&p) }
-            }
-            Depois::RemoverTema(nome) => {
-                if cod == 0 { k.confirmar(&format!("{}{nome}", t("Tema removido: ")), DELETE_OUTLINE) }
-                else { k.confirmar(&js().and_then(|v| v["erro"].as_str().map(String::from)).unwrap_or_else(|| t("Não foi possível remover")), ALERT) }
-                self.carregar();
-                if self.loja_aberta { self.carregar_loja(false) }
             }
             Depois::RemoverFundo => {
                 if cod == 0 { k.confirmar(&if o.trim().is_empty() { t("Papel de parede excluído") } else { o.trim().into() }, DELETE_OUTLINE) }
@@ -334,22 +275,6 @@ impl Pers {
                 self.icones = Some(v);
                 if pronto { let id = std::mem::take(&mut self.instalando_icones); self.rever = None; self.escolher_icones(json!({ "tema": id })) }
             },
-            Depois::Loja => {
-                self.loja_carregando = false;
-                match js() { Some(v) if v["temas"].is_array() => self.loja = Some(v), v => self.loja_erro = v.and_then(|v| v["erro"].as_str().map(String::from)).unwrap_or_else(|| t("Não foi possível carregar a lista de temas")) }
-            }
-            Depois::Previas(repos) => {
-                let v = js().unwrap_or(Value::Null);
-                for r in repos { let p = v[&r].as_str().unwrap_or("").to_string(); self.loja_previas.insert(r, Some(p)); }
-            }
-            Depois::InstalarLoja(nome) => {
-                self.instalando_loja.clear();
-                let v = js();
-                match v.as_ref().and_then(|v| v["slug"].as_str()) {
-                    Some(slug) if cod == 0 => { let slug = slug.to_string(); self.carregar(); self.carregar_loja(false); self.aplicar_tema(&slug, &nome) }
-                    _ => k.confirmar(&v.and_then(|v| v["erro"].as_str().map(String::from)).unwrap_or_else(|| t("Não foi possível instalar")), ALERT),
-                }
-            }
             Depois::Boot(titulo) => {
                 self.aplicando_boot.clear();
                 self.carregar_boot();
@@ -379,12 +304,6 @@ fn borda(k: &mut Kit, r: Ret, raio: f32, cor: Cor) {
     if r.y >= v.y && r.baixo() <= v.baixo() { k.t.borda(r, raio, cor); return }
     for l in [ret(r.x, r.y, r.w, 1.0), ret(r.x, r.baixo() - 1.0, r.w, 1.0), ret(r.x, r.y, 1.0, r.h), ret(r.dir() - 1.0, r.y, 1.0, r.h)] { k.t.caixa(l, 0.0, cor) }
 }
-fn bolinha(k: &mut Kit, r: Ret, cor: Cor, cor_borda: Cor) {
-    let c = k.c;
-    let raio = if c.raio > 0.0 { r.w / 2.0 } else { 0.0 };
-    k.t.caixa(r, raio, cor);
-    borda(k, r, raio, cor_borda);
-}
 /// Selo redondo com ícone (o ✓ no canto das miniaturas).
 fn selo(k: &mut Kit, r: Ret, g: char) {
     let c = k.c;
@@ -400,16 +319,6 @@ fn botao_redondo(k: &mut Kit, r: Ret, g: char, perigo: bool) -> bool {
     k.t.caixa(r, if c.raio > 0.0 { r.w / 2.0 } else { 0.0 }, fundo);
     k.glifo(g, r.w * 0.53, cor, r);
     k.clicou(r)
-}
-fn hex(s: Option<&str>) -> Option<Cor> { s.and_then(Cor::hex) }
-/// Linha de bolinhas sobrepostas com as cores de um tema.
-fn amostras(k: &mut Kit, cores: &Value, dir: f32, cy: f32, cor_borda: Cor) -> f32 {
-    let nomes = ["background", "accent", "red", "green", "blue"];
-    let x0 = dir - (nomes.len() as f32 * 10.0 + 4.0);
-    for (i, n) in nomes.iter().enumerate() {
-        if let Some(c) = hex(cores[*n].as_str()) { bolinha(k, ret(x0 + i as f32 * 10.0, cy - 7.0, 14.0, 14.0), c, cor_borda) }
-    }
-    x0
 }
 /// Texto com outra fonte (prévia da tipografia): cada família é aberta uma vez e fica guardada.
 fn texto_fonte(k: &mut Kit, familia: &str, s: &str, px: f32, cor: Cor, r: Ret) {
@@ -433,11 +342,6 @@ fn confirmacao(k: &mut Kit, id: &str, g: char, titulo: &str, desc: &str, acao: &
     });
     res
 }
-/// Segmentado do tamanho do texto, em (x, y).
-fn segmentado_livre(k: &mut Kit, x: f32, y: f32, opcoes: &[&str], atual: usize) -> (Option<usize>, f32) {
-    let w = k.largura_segmentado(opcoes);
-    (k.segmentado_em(ret(x, y, w, 34.0), opcoes, atual), w)
-}
 /// Deslizante de uma preferência: mostra o valor ao arrastar e grava ao soltar.
 fn deslizante_pref(k: &mut Kit, vivo: &mut HashMap<String, f32>, chave: &str, padrao: f32, de: f32, ate: f32, sufixo: &str, r: Ret) {
     let v = vivo.get(chave).copied().unwrap_or_else(|| pref(chave).as_f64().map_or(padrao, |x| x as f32));
@@ -449,252 +353,39 @@ fn deslizante_pref(k: &mut Kit, vivo: &mut HashMap<String, f32>, chave: &str, pa
 }
 
 impl Pers {
-    // ── topo: miniatura viva da área de trabalho ────────────────────────────
-    fn heroi(&mut self, k: &mut Kit) {
-        let c = k.c;
-        let estreito = k.w < 640.0;
-        let (pw, ph) = if estreito { (k.w - 32.0, ((k.w - 32.0) * 0.5).round()) } else { ((k.w * 0.4).min(340.0).round(), 196.0) };
-        let h = if estreito { ph + 32.0 + 14.0 + 190.0 } else { ph + 32.0 };
-        let r = k.reservar(h);
-        if k.visivel(r) { k.t.caixa(r, c.raio_grande, c.superficie); borda(k, r, c.raio_grande, c.linha) }
-        let p = ret(r.x + 16.0, r.y + 16.0, pw, ph);
-        if k.visivel(p) {
-            let rr = c.raio + 2.0;
-            k.t.caixa(p, rr, c.fundo);
+    // ── aparência: só claro ou escuro ───────────────────────────────────────
+    /// 0 = claro, 1 = escuro (o que está sendo aplicado já aparece marcado).
+    fn modo(&self, k: &Kit) -> usize {
+        match if self.aplicando_tema.is_empty() { &self.nome_tema } else { &self.aplicando_tema }.as_str() { "white" => 0, "black" => 1, _ => k.c.escuro as usize }
+    }
+    fn mudar_modo(&mut self, n: usize) { if n == 0 { self.aplicar_tema("white", &t("Modo claro")) } else { self.aplicar_tema("black", &t("Modo escuro")) } }
+    fn aparencia(&mut self, k: &mut Kit) {
+        let modo = self.modo(k);
+        let ops = [com_icone(WHITE_BALANCE_SUNNY, &t("Claro")), com_icone(WEATHER_NIGHT, &t("Escuro"))];
+        let refs: Vec<&str> = ops.iter().map(String::as_str).collect();
+        let (mut novo, mut proximo, mut escolher) = (None, false, false);
+        k.cartao("aparencia", |k| {
+            let c = k.c;
+            let (t1, t2) = (t("Escolher imagem…"), t("Próximo"));
+            let (w1, w2) = (k.largura(&t1, T_CORPO, true) + 56.0, k.largura(&t2, T_CORPO, true) + 30.0);
+            // janela estreita: o texto e os botões vão para baixo da foto
+            let lado = k.w >= 192.0 + 46.0 + (w1 + 8.0 + w2).max(300.0);
+            let r = k.reservar(if lado { 132.0 } else { 228.0 });
+            let p = ret(r.x + 12.0, r.y + 12.0, 192.0, 108.0);
             let atual = self.fundos["atual"].as_str().unwrap_or("").to_string();
-            foto(&mut self.fotos, k, &atual, p, rr, "");
-            borda(k, p, rr, c.linha);
-            // barra de cima com o relógio
-            let b = ret(p.x + 1.0, p.y + 1.0, p.w - 2.0, 12.0);
-            k.t.caixa(b, 0.0, c.fundo.alfa(0.92));
-            for i in 0..4 { k.t.caixa(ret(b.x + 6.0 + i as f32 * 8.0, b.y + 3.5, 5.0, 5.0), if c.raio > 0.0 { 2.5 } else { 0.0 }, if i == 0 { c.texto } else { c.texto3 }) }
-            let hora = crate::dados::formatar("HH:mm", &crate::dados::agora());
-            k.texto(&hora, 7.0, false, c.texto, b, Al::Meio);
-            let [arred, op_a, op_i, esp_borda] = self.compositor;
-            let raio_j = arred.min(10.0) * 0.5;
-            let grossa = esp_borda * 0.6 >= 1.5;
-            let cor = |n: &str, p: Cor| hex(self.cores.get(n).map(String::as_str)).unwrap_or(p);
-            let j1 = ret(p.x + 8.0, p.y + 20.0, (p.w * 0.55 - 12.0).round(), p.h - 28.0);
-            k.t.caixa(j1, raio_j, c.fundo.alfa(op_a));
-            contorno(k, j1, raio_j, c.acento, grossa);
-            let cs = [cor("green", c.texto), c.texto2, cor("blue", c.texto3), c.texto3, cor("yellow", c.texto2), c.texto3];
-            for (i, w) in [60.0, 90.0, 44.0, 70.0, 30.0, 80.0].into_iter().enumerate() { k.t.caixa(ret(j1.x + 8.0, j1.y + 8.0 + i as f32 * 8.0, w, 4.0), 2.0, cs[i]) }
-            let j2 = ret((p.x + p.w * 0.55).round(), p.y + 20.0, (p.w * 0.45 - 8.0).round(), p.h - 28.0);
-            k.t.caixa(j2, raio_j, c.fundo.alfa(op_i));
-            contorno(k, j2, raio_j, c.texto.alfa(0.25), grossa);
-            k.t.caixa(ret(j2.x + 8.0, j2.y + 8.0, j2.w - 16.0, (j2.h * 0.4).round()), 2.0, c.superficie_alta);
-            k.t.caixa(ret(j2.x + 8.0, j2.y + (j2.h * 0.4).round() + 14.0, (j2.w * 0.6).round(), 4.0), 2.0, c.texto3);
-        }
-        // coluna do texto
-        let (x, mut y, w) = if estreito { (r.x + 16.0, p.baixo() + 14.0, r.w - 32.0) } else { (p.dir() + 22.0, r.y + 16.0, r.dir() - 16.0 - p.dir() - 22.0) };
-        k.texto(&t("TEMA ATUAL"), T_LEGENDA, true, c.texto3, ret(x, y, w, 16.0), Al::Esq);
-        y += 22.0;
-        let nome = self.temas.iter().find(|t| t["slug"].as_str() == Some(&self.nome_tema)).and_then(|t| t["nome"].as_str()).unwrap_or(&self.nome_tema).to_string();
-        k.texto(&nome, 34.0, true, c.texto, ret(x, y, w, 42.0), Al::Esq);
-        y += 48.0;
-        let fonte = if self.fonte_atual.is_empty() { "JetBrainsMono Nerd Font".to_string() } else { self.fonte_atual.clone() };
-        k.texto(&format!("{} · {fonte}", if c.escuro { t("Escuro") } else { t("Claro") }), T_CORPO, false, c.texto2, ret(x, y, w, 20.0), Al::Esq);
-        y += 32.0;
-        let mut sx = x;
-        for n in ["background", "foreground", "accent", "red", "green", "yellow", "blue", "magenta", "cyan"] {
-            if sx + 22.0 > x + w { sx = x; y += 28.0 }
-            let cor = hex(self.cores.get(n).map(String::as_str)).unwrap_or(Cor(0, 0, 0, 0));
-            bolinha(k, ret(sx, y, 22.0, 22.0), cor, c.linha_forte);
-            sx += 28.0;
-        }
-        // botões no pé
-        let (t1, t2) = (t("Próximo papel de parede"), t("Escolher imagem…"));
-        let (w1, w2) = (k.largura(&t1, T_CORPO, true) + 56.0, k.largura(&t2, T_CORPO, true) + 56.0);
-        let lado = x + w1 + 8.0 + w2 <= x + w;
-        let yb = r.baixo() - 16.0 - if lado { 34.0 } else { 76.0 };
-        if k.botao_em(ret(x, yb, w1, 34.0), &t1, WALLPAPER, Tipo::Primario) { self.proximo_fundo() }
-        let (x2, y2) = if lado { (x + w1 + 8.0, yb) } else { (x, yb + 42.0) };
-        if k.botao_em(ret(x2, y2, w2, 34.0), &t2, FOLDER_OPEN, Tipo::Normal) { self.escolher_imagem() }
-        k.espaco(8.0);
-    }
-
-    // ── temas instalados ────────────────────────────────────────────────────
-    fn temas(&mut self, k: &mut Kit) {
-        let c = k.c;
-        k.secao_desc(&t("Tema"), &format!("{}{}", self.temas.len(), t(" temas instalados. Muda cores do shell, terminais, navegador, editor e bordas.")));
-        let r = k.reservar(42.0);
-        let ops = [t("Todos"), com_icone(WEATHER_NIGHT, &t("Escuros")), com_icone(WHITE_BALANCE_SUNNY, &t("Claros"))];
-        let refs: Vec<&str> = ops.iter().map(String::as_str).collect();
-        let (e, ws) = segmentado_livre(k, r.x, r.y, &refs, self.filtro);
-        if let Some(i) = e { self.filtro = i }
-        let tl = if self.loja_aberta { t("Fechar a loja") } else { t("Mais temas…") };
-        let wl = k.largura(&tl, T_CORPO, true) + 56.0;
-        if k.botao_em(ret(r.x + ws + 8.0, r.y + 1.0, wl, 32.0), &tl, STOREFRONT_OUTLINE, if self.loja_aberta { Tipo::Normal } else { Tipo::Primario }) {
-            self.loja_aberta = !self.loja_aberta;
-            if self.loja_aberta && self.loja.is_none() { self.carregar_loja(false) }
-        }
-        k.espaco(4.0);
-        let filtro = self.filtro;
-        let lista: Vec<Value> = self.temas.iter().filter(|t| { let claro = t["modo"].as_str() == Some("light"); filtro == 0 || (filtro == 1 && !claro) || (filtro == 2 && claro) }).cloned().collect();
-        let (cols, iw) = grade(k.w, 200.0, 12.0);
-        let ih = ((iw - 10.0) * 0.625).round() + 46.0;
-        for (n, tm) in lista.iter().enumerate() {
-            if n % cols == 0 { if n > 0 { k.espaco(12.0) } k.reservar(ih); }
-            let r = ret(k.x + (n % cols) as f32 * (iw + 12.0), k.y - ih, iw, ih);
-            let slug = tm["slug"].as_str().unwrap_or("").to_string();
-            let nome = tm["nome"].as_str().unwrap_or(&slug).to_string();
-            let atual = slug == self.nome_tema;
-            let em = k.sobre(r);
-            if !k.visivel(r) { continue }
-            k.t.caixa(r, c.raio_grande, c.superficie);
-            let ri = ret(r.x + 5.0, r.y + 5.0, r.w - 10.0, r.h - 46.0);
-            let rr = (c.raio_grande - 4.0).max(0.0);
-            let prev = tm["preview"].as_str().unwrap_or("").to_string();
-            if !foto(&mut self.fotos, k, &prev, ri, rr, "") { k.t.caixa(ri, rr, hex(tm["cores"]["background"].as_str()).unwrap_or(Cor(0, 0, 0, 255))) }
-            if self.aplicando_tema == slug { k.t.caixa(ri, rr, c.fundo.alfa(0.7)); k.texto(&t("Aplicando…"), T_CORPO, true, c.texto, ri, Al::Meio); }
-            contorno(k, r, c.raio_grande, if atual { c.realce } else if em { c.linha_forte } else { c.linha }, atual);
-            let linha = ret(r.x + 10.0, r.baixo() - 9.0 - 26.0, r.w - 20.0, 26.0);
-            let mut dir = linha.dir();
-            if atual { k.glifo(CHECKBOX_MARKED_CIRCLE, 15.0, c.realce, ret(dir - 16.0, linha.y, 16.0, 26.0)); dir -= 22.0 }
-            let x0 = amostras(k, &tm["cores"], dir, linha.y + 13.0, c.superficie);
-            k.texto(&nome, T_CORPO, atual, c.texto, ret(linha.x, linha.y, x0 - linha.x - 6.0, 26.0), Al::Esq);
-            // lixeira: só temas que a pessoa instalou, e não o que está em uso
-            let lixo = ret(r.dir() - 11.0 - 28.0, r.y + 11.0, 28.0, 28.0);
-            let mut no_lixo = false;
-            if tm["usuario"].as_bool() == Some(true) && !atual && em {
-                no_lixo = k.sobre(lixo);
-                if botao_redondo(k, lixo, DELETE_OUTLINE, true) { self.confirmar_remover_tema = Some(tm.clone()); continue }
-            }
-            if !no_lixo && k.clicou(r) && !atual { self.aplicar_tema(&slug, &nome) }
-        }
-        k.espaco(12.0);
-        if let Some(tm) = self.confirmar_remover_tema.clone() {
-            let nome = tm["nome"].as_str().unwrap_or("").to_string();
-            match confirmacao(k, "remover-tema", DELETE_OUTLINE, &format!("{}{nome}”?", t("Remover o tema “")), &t("Apaga a pasta do tema em ~/.config/simba/themes. Dá para instalar de novo pela loja."), &t("Remover"), Tipo::Perigo) {
-                Some(true) => { self.confirmar_remover_tema = None; self.rodar(cmd(&[&bin("loja-temas"), "remover", tm["slug"].as_str().unwrap_or("")]), Depois::RemoverTema(nome)) }
-                Some(false) => self.confirmar_remover_tema = None,
-                None => {}
-            }
-        }
-    }
-
-    // ── loja de temas da comunidade ─────────────────────────────────────────
-    fn loja(&mut self, k: &mut Kit) {
-        let c = k.c;
-        k.espaco(10.0);
-        let y0 = k.y;
-        let h = k.m.alturas.get("loja-caixa").copied().unwrap_or(0.0);
-        let caixa = ret(k.x, y0, k.w, h);
-        if h > 0.0 && k.visivel(caixa) { k.t.caixa(caixa, c.raio_grande, c.superficie); borda(k, caixa, c.raio_grande, c.linha) }
-        let (x, w) = (k.x, k.w);
-        (k.x, k.w) = (x + 16.0, w - 32.0);
-        k.espaco(16.0);
-        // cabeçalho
-        let total = self.loja.as_ref().and_then(|l| l["temas"].as_array().map(Vec::len));
-        let desc = format!("{}{}", total.map_or(String::new(), |n| format!("{n}{}", t(" temas feitos por outras pessoas e publicados no GitHub. "))), t("Clique para instalar e aplicar; o tema fica em ~/.config/simba/themes."));
-        let linhas = k.quebrar(&desc, T_LEGENDA + 1.0, k.w - 38.0 - 40.0);
-        let r = k.reservar(22.0 + linhas.len() as f32 * 16.0);
-        k.glifo(STOREFRONT_OUTLINE, 26.0, c.realce, ret(r.x, r.y, 26.0, 30.0));
-        k.texto(&t("Temas da comunidade"), T_SUBTITULO, true, c.texto, ret(r.x + 38.0, r.y, r.w - 80.0, 20.0), Al::Esq);
-        for (i, l) in linhas.iter().enumerate() { k.texto(l, T_LEGENDA + 1.0, false, c.texto3, ret(r.x + 38.0, r.y + 22.0 + i as f32 * 16.0, r.w - 80.0, 16.0), Al::Esq); }
-        let rb = ret(r.dir() - 28.0, r.y, 28.0, 28.0);
-        if self.loja_carregando { k.t.caixa(rb, c.raio_pequeno + 1.0, c.hover.alfa(0.02)); k.glifo(REFRESH, 14.0, c.texto3, rb) }
-        else if k.botao_em(rb, "", REFRESH, Tipo::Fantasma) { self.carregar_loja(true) }
-        k.espaco(12.0);
-        // busca e filtro
-        let r = k.reservar(36.0);
-        let wb = r.w.min(320.0);
-        let antes = self.loja_busca.clone();
-        k.campo_com("loja-busca", ret(r.x, r.y + 1.0, wb, 34.0), &mut self.loja_busca, &t("Buscar por nome ou autor"), false, MAGNIFY);
-        if antes != self.loja_busca { self.loja_limite = 24 }
-        let ops = [t("Todos"), t("Escuros"), t("Claros")];
-        let refs: Vec<&str> = ops.iter().map(String::as_str).collect();
-        let ws = k.largura_segmentado(&refs);
-        let (sx, sy) = if wb + 8.0 + ws <= r.w { (r.x + wb + 8.0, r.y) } else { k.reservar(42.0); (r.x, r.y + 42.0) };
-        if let Some(i) = k.segmentado_em(ret(sx, sy + 1.0, ws, 34.0), &refs, self.loja_filtro) { self.loja_filtro = i; self.loja_limite = 24 }
-        k.espaco(12.0);
-        // lista
-        let busca = self.loja_busca.trim().to_lowercase();
-        let filtro = self.loja_filtro;
-        let filtrados: Vec<Value> = self.loja.as_ref().and_then(|l| l["temas"].as_array()).into_iter().flatten().filter(|t| {
-            let claro = t["modo"].as_str() == Some("light");
-            if (filtro == 1 && claro) || (filtro == 2 && !claro) { return false }
-            busca.is_empty() || t["nome"].as_str().unwrap_or("").to_lowercase().contains(&busca) || t["autor"].as_str().unwrap_or("").to_lowercase().contains(&busca)
-        }).cloned().collect();
-        if self.loja_carregando || !self.loja_erro.is_empty() || (self.loja.is_some() && filtrados.is_empty()) {
-            let s = if self.loja_carregando { t("Procurando temas no GitHub… (a primeira vez leva uns 15 segundos)") } else if !self.loja_erro.is_empty() { self.loja_erro.clone() } else { t("Nenhum tema encontrado") };
-            k.espaco(8.0);
-            for l in k.quebrar(&s, T_CORPO, k.w) { let r = k.reservar(19.0); k.texto(&l, T_CORPO, false, if self.loja_erro.is_empty() { c.texto3 } else { c.perigo }, r, Al::Meio); }
-            k.espaco(8.0);
-        }
-        if !self.loja_carregando {
-            let visiveis: Vec<Value> = filtrados.iter().take(self.loja_limite).cloned().collect();
-            self.pedir_previas(&visiveis);
-            let (cols, iw) = grade(k.w, 200.0, 12.0);
-            let ih = ((iw - 10.0) * 0.625).round() + 62.0;
-            for (n, tm) in visiveis.iter().enumerate() {
-                if n % cols == 0 { if n > 0 { k.espaco(12.0) } k.reservar(ih); }
-                let r = ret(k.x + (n % cols) as f32 * (iw + 12.0), k.y - ih, iw, ih);
-                if !k.visivel(r) { continue }
-                let repo = tm["repo"].as_str().unwrap_or("").to_string();
-                let instalado = tm["instalado"].as_str().filter(|s| !s.is_empty()).map(String::from);
-                let em_uso = instalado.as_deref() == Some(self.nome_tema.as_str());
-                let instalando = self.instalando_loja == repo;
-                let em = k.sobre(r);
-                k.t.caixa(r, c.raio_grande, c.superficie_alta);
-                let ri = ret(r.x + 5.0, r.y + 5.0, r.w - 10.0, r.h - 62.0);
-                let rr = (c.raio_grande - 4.0).max(0.0);
-                let previa = self.loja_previas.get(&repo).cloned();
-                let tem = matches!(&previa, Some(Some(p)) if !p.is_empty()) && foto(&mut self.fotos, k, previa.as_ref().unwrap().as_ref().unwrap(), ri, rr, "");
-                if !tem {
-                    let cores = &tm["cores"];
-                    let fg = hex(cores["foreground"].as_str());
-                    k.t.caixa(ri, rr, hex(cores["background"].as_str()).unwrap_or(Cor(0, 0, 0, 255)));
-                    if matches!(&previa, Some(Some(p)) if p.is_empty()) {
-                        // sem prévia: um desenho com as cores do tema
-                        for (i, (n, wl)) in [("accent", 70.0), ("foreground", 110.0), ("green", 50.0), ("blue", 90.0), ("yellow", 40.0), ("red", 80.0), ("magenta", 60.0)].into_iter().enumerate() {
-                            let y = ri.y + 12.0 + i as f32 * 11.0;
-                            if y + 5.0 > ri.baixo() { break }
-                            k.t.caixa(ret(ri.x + 12.0, y, (wl * ri.w / 240.0).min(ri.w - 24.0), 5.0), 2.5, hex(cores[n].as_str()).or(fg).unwrap_or(Cor(136, 136, 136, 255)));
-                        }
-                    } else {
-                        k.texto(&t("Carregando prévia…"), T_LEGENDA, false, fg.unwrap_or(c.texto3).alfa(0.6), ri, Al::Meio);
-                    }
-                }
-                if instalando { k.t.caixa(ri, rr, c.fundo.alfa(0.75)); k.texto(&t("Instalando…"), T_CORPO, true, c.texto, ri, Al::Meio); }
-                else if instalado.is_some() {
-                    let s = if em_uso { t("Em uso") } else { t("Instalado") };
-                    let sw = k.largura(&s, T_LEGENDA, true) + 16.0;
-                    let rs = ret(ri.x + 6.0, ri.y + 6.0, sw, 22.0);
-                    k.t.caixa(rs, if c.raio > 0.0 { 11.0 } else { 0.0 }, c.realce);
-                    k.texto(&s, T_LEGENDA, true, c.sobre_realce, rs, Al::Meio);
-                }
-                contorno(k, r, c.raio_grande, if em_uso { c.realce } else if em { c.linha_forte } else { c.linha }, em_uso);
-                let l1 = ret(r.x + 10.0, r.baixo() - 8.0 - 38.0, r.w - 20.0, 21.0);
-                let x0 = amostras(k, &tm["cores"], l1.dir(), l1.y + 10.5, c.superficie_alta);
-                k.texto(tm["nome"].as_str().unwrap_or(""), T_CORPO, false, c.texto, ret(l1.x, l1.y, x0 - l1.x - 6.0, 21.0), Al::Esq);
-                let l2 = ret(l1.x, l1.baixo() + 1.0, l1.w, 16.0);
-                let estrelas = tm["estrelas"].as_i64().map(|n| n.to_string()).or_else(|| tm["estrelas"].as_str().map(String::from)).unwrap_or_default();
-                let we = k.largura(&estrelas, T_LEGENDA, false);
-                k.texto(&estrelas, T_LEGENDA, false, c.texto3, ret(l2.dir() - we, l2.y, we, 16.0), Al::Esq);
-                k.glifo(STAR_OUTLINE, 12.0, c.texto3, ret(l2.dir() - we - 18.0, l2.y, 14.0, 16.0));
-                k.texto(&format!("{}{}", t("por "), tm["autor"].as_str().unwrap_or("")), T_LEGENDA, false, c.texto3, ret(l2.x, l2.y, l2.w - we - 24.0, 16.0), Al::Esq);
-                // abrir a página do repositório
-                let gh = ret(r.dir() - 11.0 - 28.0, r.y + 11.0, 28.0, 28.0);
-                let mut no_gh = false;
-                if em {
-                    no_gh = k.sobre(gh);
-                    if botao_redondo(k, gh, GITHUB, false) { soltar(&["xdg-open", &format!("https://github.com/{repo}")]); continue }
-                }
-                if !no_gh && k.clicou(r) { self.instalar_da_loja(tm) }
-            }
-            if filtrados.len() > self.loja_limite {
-                k.espaco(12.0);
-                let s = format!("{}{}{}", t("Mostrar mais ("), filtrados.len() - self.loja_limite, t(" restantes)"));
-                let wm = k.largura(&s, T_CORPO, true) + 32.0;
-                let r = k.reservar(34.0);
-                if k.botao_em(ret(r.x + (r.w - wm) / 2.0, r.y, wm, 34.0), &s, '\0', Tipo::Normal) { self.loja_limite += 24 }
-            }
-        }
-        k.espaco(16.0);
-        (k.x, k.w) = (x, w);
-        let n = k.y - y0;
-        if (n - h).abs() > 0.5 { k.m.alturas.insert("loja-caixa".into(), n); k.de_novo = true }
+            if k.visivel(p) && !foto(&mut self.fotos, k, &atual, p, c.raio, "") { k.t.caixa(p, c.raio, c.superficie_alta) }
+            borda(k, p, c.raio, c.linha);
+            let (x, y, w) = if lado { (p.dir() + 20.0, p.y + 8.0, r.dir() - p.dir() - 34.0) } else { (p.x, p.baixo() + 8.0, r.w - 24.0) };
+            k.texto(&t("Papel de parede atual"), T_CORPO + 1.0, true, c.texto, ret(x, y, w, 20.0), Al::Esq);
+            k.texto(&t("Escolha outro abaixo ou use uma imagem sua"), T_LEGENDA + 1.0, false, c.texto3, ret(x, y + 22.0, w, 16.0), Al::Esq);
+            escolher = k.botao_em(ret(x, y + 60.0, w1, 32.0), &t1, FOLDER_OPEN, Tipo::Normal);
+            proximo = k.botao_em(ret(x + w1 + 8.0, y + 60.0, w2, 32.0), &t2, '\0', Tipo::Fantasma);
+            k.divisoria();
+            if let Resposta::Escolheu(n) = k.linha(THEME_LIGHT_DARK, &t("Modo"), &t("Barra, menus, janelas e apps"), Controle::Segmentado(&refs, modo)) { novo = Some(n) }
+        });
+        if let Some(n) = novo { self.mudar_modo(n) }
+        if proximo { self.proximo_fundo() }
+        if escolher { self.escolher_imagem() }
     }
 }
 /// Amostras das cores dos temas de ícones (só para os botões de cor) e os nomes.
@@ -734,13 +425,14 @@ impl Pers {
     // ── papéis de parede ────────────────────────────────────────────────────
     fn fundos(&mut self, k: &mut Kit) {
         let c = k.c;
-        k.secao_desc(&t("Papel de parede"), &t("Clique numa imagem para usá-la; passe o mouse para excluir. Os do tema mudam junto quando você troca de tema."));
+        k.secao_desc(&t("Papel de parede"), &t("Clique numa imagem para usá-la; passe o mouse para excluir. O modo claro e o escuro guardam papéis diferentes."));
         let atual = self.fundos["atual"].as_str().unwrap_or("").to_string();
         let grupos = self.fundos["grupos"].as_array().cloned().unwrap_or_default();
         for g in &grupos {
             k.espaco(4.0);
             let r = k.reservar(18.0);
-            k.texto(g["titulo"].as_str().unwrap_or(""), T_LEGENDA + 1.0, false, c.texto2, r, Al::Esq);
+            let titulo = match g["origem"].as_str() { Some("tema" | "usuario-tema") => t(if c.escuro { "Do modo escuro" } else { "Do modo claro" }), _ => g["titulo"].as_str().unwrap_or("").to_string() };
+            k.texto(&titulo, T_LEGENDA + 1.0, false, c.texto2, r, Al::Esq);
             k.espaco(8.0);
             let itens = g["itens"].as_array().cloned().unwrap_or_default();
             let (cols, iw) = grade(k.w, 150.0, 8.0);
@@ -782,22 +474,13 @@ impl Pers {
         }
         if let Some(f) = self.confirmar_remover_fundo.clone() {
             let real = f["real"].as_str().unwrap_or("");
-            let desc = if real.contains("/usr/share/backgrounds/simba/") || real.contains("/simba/sistema/papeis/") { t("É um papel do Simba: some de todos os temas e não volta quando o tema muda.") } else { t("A imagem vai para a lixeira (dá para recuperar).") };
+            let desc = if real.contains("/usr/share/backgrounds/simba/") || real.contains("/simba/sistema/papeis/") { t("É um papel do Simba: some do modo claro e do escuro e não volta.") } else { t("A imagem vai para a lixeira (dá para recuperar).") };
             match confirmacao(k, "remover-fundo", DELETE_OUTLINE, &t("Excluir este papel de parede?"), &desc, &t("Excluir"), Tipo::Perigo) {
                 Some(true) => { self.confirmar_remover_fundo = None; self.rodar(cmd(&[&bin("fundos"), "remover", f["caminho"].as_str().unwrap_or("")]), Depois::RemoverFundo) }
                 Some(false) => self.confirmar_remover_fundo = None,
                 None => {}
             }
         }
-        k.espaco(6.0);
-        let mut proximo = false;
-        let mut escolher = false;
-        k.cartao("papel", |k| {
-            proximo = k.linha(IMAGE_MULTIPLE, &t("Próximo papel de parede"), &t("Também pelo clique direito na área de trabalho"), Controle::Botao(&t("Trocar"), Tipo::Normal)) == Resposta::Clicou;
-            escolher = k.linha(FOLDER_OPEN, &t("Escolher imagem do computador"), &t("Qualquer imagem PNG, JPG ou WebP"), Controle::Botao(&t("Procurar…"), Tipo::Normal)) == Resposta::Clicou;
-        });
-        if proximo { self.proximo_fundo() }
-        if escolher { self.escolher_imagem() }
     }
 
     // ── tipografia ──────────────────────────────────────────────────────────
@@ -1078,19 +761,13 @@ impl Pers {
                 None => {}
             }
         }
-        k.cartao("boot-cores", |k| {
-            if k.linha(MONITOR_LOCK, &t("Cores do tema de inicialização original"), &t("Recolore o tema “Simba (original)” com as cores de um tema do sistema."), Controle::Botao(&t("Escolher…"), Tipo::Normal)) == Resposta::Clicou {
-                soltar(&["bash", "-c", "unlock=$(simba-plymouth-switcher); if [[ $unlock == default ]]; then simba-launch-floating-terminal-with-presentation simba-plymouth-reset; elif [[ -n $unlock ]]; then simba-launch-floating-terminal-with-presentation \"simba-plymouth-set-by-theme $(printf %q \"$unlock\")\"; fi"]);
-            }
-        });
     }
 }
 
 impl Pagina for Pers {
-    fn subtitulo(&self) -> String { t("Tema, papel de parede e tipografia. Tudo é aplicado na hora, no sistema inteiro.") }
+    fn subtitulo(&self) -> String { t("Claro ou escuro, papel de parede, letras e ícones. Tudo muda na hora.") }
     fn desenhar(&mut self, k: &mut Kit) {
         self.tratar_prontos(k);
-        if let Some(h) = self.compositor_t.pronta() { self.compositor = *h; self.compositor_t = Tarefa::vazia() }
         // a cada 3 s: papéis de parede e o nome do tema (trocado por fora → recarrega tudo)
         if self.quando.is_none_or(|q| q.elapsed() >= Duration::from_secs(3)) {
             self.quando = Some(Instant::now());
@@ -1108,9 +785,7 @@ impl Pagina for Pers {
         }
         k.atualizar_em(3000);
 
-        self.heroi(k);
-        self.temas(k);
-        if self.loja_aberta { self.loja(k) }
+        self.aparencia(k);
         self.fundos(k);
         self.tipografia(k);
         self.icones(k);

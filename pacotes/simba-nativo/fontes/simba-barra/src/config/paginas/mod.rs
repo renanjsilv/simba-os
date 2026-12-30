@@ -69,7 +69,7 @@ pub const PAGINAS: &[Info] = &[
     Info { id: "entrada", titulo: "Teclado, mouse e touchpad", aba: "Teclado e mouse", glifo: KEYBOARD, grupo: "g-dispositivos" },
     Info { id: "atalhos", titulo: "Atalhos de teclado", aba: "Atalhos", glifo: KEYBOARD_OUTLINE, grupo: "g-dispositivos" },
     Info { id: "rede", titulo: "Rede e internet", aba: "", glifo: WIFI, grupo: "g-rede" },
-    Info { id: "personalizacao", titulo: "Tema e papel de parede", aba: "Tema e fundo", glifo: PALETTE, grupo: "g-personalizacao" },
+    Info { id: "personalizacao", titulo: "Aparência", aba: "", glifo: PALETTE, grupo: "g-personalizacao" },
     Info { id: "bloqueio", titulo: "Bloqueio e inatividade", aba: "Tela de bloqueio", glifo: LOCK_CLOCK, grupo: "g-personalizacao" },
     Info { id: "barra", titulo: "Barra", aba: "", glifo: DOCK_TOP, grupo: "g-personalizacao" },
     Info { id: "area", titulo: "Área de trabalho", aba: "", glifo: VIEW_GRID_OUTLINE, grupo: "g-personalizacao" },

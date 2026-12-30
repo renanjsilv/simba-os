@@ -161,7 +161,7 @@ fn perfil() -> (String, String) {
     let versao = dados::saida(&["simba-version"]).lines().next().unwrap_or("").trim().to_string();
     let versao = versao.rsplit_once('-').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit())).map_or(versao.clone(), |(v, _)| v.to_string());
     let tema = std::fs::read_to_string(dados::estado().join("simba/current/theme.name")).unwrap_or_default();
-    let tema = tema.trim().split('-').map(|w| { let mut c = w.chars(); c.next().map(|p| p.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ");
+    let tema = match tema.trim() { "white" => dados::t("Claro"), "black" => dados::t("Escuro"), o => o.to_string() };
     (nome, format!("Simba OS {versao} · {tema}"))
 }
 

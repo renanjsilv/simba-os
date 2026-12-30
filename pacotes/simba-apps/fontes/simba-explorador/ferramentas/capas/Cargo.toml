@@ -1,0 +1,12 @@
+[package]
+name = "capas"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+png = "0.18"
+
+[profile.dev]
+opt-level = 2

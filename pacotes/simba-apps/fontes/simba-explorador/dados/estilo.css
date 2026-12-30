@@ -1,0 +1,123 @@
+:root {
+  --window-bg-color: @FUNDO@; --window-fg-color: @TEXTO@; --view-bg-color: @PAPEL@; --view-fg-color: @TEXTO@;
+  --headerbar-bg-color: @FUNDO@; --headerbar-fg-color: @TEXTO@; --headerbar-backdrop-color: @FUNDO@;
+  --card-bg-color: @PAPEL@; --card-fg-color: @TEXTO@; --popover-bg-color: @POPOVER@; --popover-fg-color: @TEXTO@;
+  --dialog-bg-color: @FUNDO@; --dialog-fg-color: @TEXTO@; --accent-bg-color: @ACENTO@; --accent-color: @ACENTO@; --accent-fg-color: @SOBREACENTO@;
+}
+window.explorador { background: @FUNDO@; }
+window, dialog, popover > contents, popover > arrow { color: @TEXTO@; }
+.serifa { font-family: "Noto Serif Display", "Noto Serif", "Liberation Serif", serif; }
+
+/* topo: navegação, abas e botões da janela */
+.topo { min-height: 44px; padding: 4px 0 0 0; }
+.topo button.flat { min-width: 32px; min-height: 32px; padding: 0; border-radius: 8px; }
+.topo button.flat image { -gtk-icon-size: 15px; }
+windowcontrols > button { min-width: 34px; min-height: 32px; padding: 0; margin: 0 1px; border-radius: 8px; background: none; box-shadow: none; }
+windowcontrols > button image { background: none; box-shadow: none; padding: 0; -gtk-icon-size: 14px; }
+windowcontrols > button:hover { background: @HOVER@; }
+windowcontrols > button.close:hover { background: #c42b1c; color: #ffffff; }
+tabbar .box { background: none; box-shadow: none; min-height: 36px; padding: 0; }
+tabbar tabbox { padding: 2px 0; }
+tabbar tab { min-height: 30px; border-radius: 0; background: none; box-shadow: none; color: @APAGADO@; font-weight: normal; }
+tabbar tab:hover { background: none; color: @TEXTO@; }
+tabbar tab:selected { background: none; color: @TEXTO@; font-weight: 700; box-shadow: inset 0 -2px @TEXTO@; }
+tabbar .separator { opacity: 0; }
+
+/* capa */
+.capa-texto { padding: 0 30px 24px 30px; transition: padding 200ms ease-out; }
+.capa-titulo { font-size: 46px; font-weight: 500; letter-spacing: -0.5px; margin: 2px 0 6px 0; transition: font-size 200ms ease-out; }
+.capa-sub { font-size: 13px; color: mix(@FUNDO@, @TEXTO@, 0.72); }
+.recolhida .capa-texto { padding: 0 24px 9px 24px; }
+.recolhida .capa-titulo { font-size: 25px; margin: 0; }
+.sem-capa .capa-texto { padding: 0 4px 10px 4px; }
+.sem-capa .capa-titulo { font-size: 30px; margin: 0 0 3px 0; }
+.sem-capa.recolhida .capa-titulo { font-size: 25px; margin: 0; }
+.caminho button { min-height: 24px; padding: 0 4px; font-weight: normal; font-size: 13px; border-radius: 6px; color: mix(@FUNDO@, @TEXTO@, 0.72); }
+.caminho button:hover { color: @TEXTO@; }
+.caminho menubutton > button { min-width: 16px; padding: 0; }
+.caminho menubutton image { -gtk-icon-size: 10px; }
+entry.endereco { min-height: 30px; font-size: 13px; background: @PAPEL@; border-radius: 8px; box-shadow: inset 0 0 0 1px @FORTE@; outline: none; }
+
+/* comandos */
+.comandos { padding: 12px 0 10px 0; }
+.comandos button { min-height: 32px; padding: 0 10px; border-radius: 8px; font-weight: normal; font-size: 14px; }
+.comandos .icone > button, .comandos button.icone { padding: 0 8px; }
+.comandos .novo label { font-weight: 700; }
+.comandos .fraco { color: @APAGADO@; }
+.comandos .fraco:hover { color: @TEXTO@; }
+.comandos separator { margin: 7px 6px; background: @LINHA@; min-width: 1px; }
+.procurar { background: none; border-radius: 0; box-shadow: inset 0 -1px @FORTE@; outline: none; min-height: 32px; font-size: 14px; }
+.procurar:focus-within { box-shadow: inset 0 -2px @TEXTO@; }
+
+/* lateral */
+.lateral { padding: 0 6px 0 0; }
+.lateral list { background: none; }
+.lateral row { min-height: 34px; border-radius: 8px; padding: 0 8px 0 0; margin: 0; color: mix(@FUNDO@, @TEXTO@, 0.68); background: none; }
+.lateral row:hover { color: @TEXTO@; background: none; }
+.lateral row:selected { color: @TEXTO@; font-weight: 700; background: none; }
+.lateral .traco { min-width: 14px; min-height: 2px; background: none; }
+.lateral row:selected .traco { background: @ACENTO@; }
+.lateral .secao { font-size: 15px; font-style: italic; color: @APAGADO@; margin: 18px 0 4px 26px; font-weight: normal; }
+.lateral .seta { min-width: 20px; min-height: 20px; padding: 0; border-radius: 6px; opacity: 0.6; }
+.lateral .seta image { -gtk-icon-size: 11px; transition: -gtk-icon-transform 160ms ease-out; }
+.lateral .seta.aberto image { -gtk-icon-transform: rotate(90deg); }
+.logo { filter: grayscale(1); }
+
+/* arquivos */
+.quadro { background: @QUADRO@; border-radius: 7px; }
+.quadro.nu { background: none; border-radius: 0; }
+gridview { background: none; padding: 4px 0 16px 0; }
+gridview > child { border-radius: 14px; padding: 10px 6px; margin: 2px; }
+gridview > child:hover { background: @HOVER@; }
+gridview > child:selected { background: @SELECAO@; }
+listview.lista { background: none; }
+listview.lista > row { border-radius: 8px; padding: 3px 10px; }
+listview.lista > row:hover { background: @HOVER@; }
+listview.lista > row:selected { background: @SELECAO@; }
+columnview { background: none; }
+columnview > header > button { font-weight: normal; font-size: 12px; color: @APAGADO@; padding: 2px 12px; min-height: 26px; background: none; box-shadow: none; }
+columnview > header > button:hover { color: @TEXTO@; }
+columnview > listview { background: none; }
+columnview > listview > row { border-bottom: 1px solid @LINHA@; padding: 0; margin: 0; }
+columnview > listview > row > cell { padding: 8px 12px; border: none; }
+columnview > listview > row:hover { background: @HOVER@; border-radius: 10px; }
+columnview > listview > row:selected { background: @SELECAO@; border-radius: 10px; }
+.nome { font-weight: 600; font-size: 14px; }
+.nome-grade { font-weight: 500; font-size: 13px; }
+.cartao { background: @PAPEL@; border: 1px solid @LINHA@; border-radius: 12px; padding: 11px 14px; transition: background-color 120ms ease-out; }
+.cartao:hover { background: @HOVER@; }
+.cartao:active { background: @PRESSIONADO@; }
+.cartao.on { background: @SELECAO@; border-color: @FORTE@; }
+.cartao.vertical { padding: 18px 10px; }
+.cartao:focus-visible { outline: 2px solid @ACENTO@; outline-offset: -1px; }
+flowbox > flowboxchild { padding: 0; }
+flowbox > flowboxchild:hover, flowbox > flowboxchild:active { background: none; }
+row:drop(active), .cartao:drop(active), gridview > child:drop(active) { box-shadow: inset 0 0 0 2px @ACENTO@; }
+.oculto { opacity: 0.55; }
+.recortado { opacity: 0.4; }
+.fraco { color: @APAGADO@; }
+.legenda { font-size: 12px; color: @APAGADO@; }
+.titulo-secao { font-size: 22px; font-weight: 500; margin: 16px 0 10px 0; }
+.recentes { background: none; }
+.recentes > row { border-bottom: 1px solid @LINHA@; padding: 7px 10px; border-radius: 0; }
+.recentes > row:hover { background: @HOVER@; border-radius: 10px; }
+.vazio { font-size: 19px; color: @APAGADO@; }
+
+/* uso de disco */
+levelbar.uso trough { min-height: 4px; padding: 0; background: none; border: none; }
+levelbar.uso block { min-height: 4px; border-radius: 2px; border: none; }
+levelbar.uso block.filled { background: @ACENTO@; }
+levelbar.uso block.empty { background: @LINHA@; }
+levelbar.uso.cheio block.filled { background: #e5484d; }
+.perigo { color: #e5484d; }
+
+.painel { border-left: 1px solid @LINHA@; }
+.painel textview { font-size: 12px; }
+.estado { font-size: 12px; color: @APAGADO@; padding: 3px 2px 5px 0; min-height: 24px; }
+.estado button { min-height: 22px; min-width: 26px; padding: 0; border-radius: 6px; }
+.estado button image { -gtk-icon-size: 14px; }
+.menu-topo button { min-width: 38px; min-height: 36px; border-radius: 8px; }
+
+/* estado na nuvem */
+.emblema { background: @PAPEL@; border-radius: 9px; padding: 1px; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
+.st-ok { color: #34a853; } .st-syncing, .st-cloud { color: #4285f4; } .st-paused { color: #fbbc05; } .st-error { color: #ea4335; }

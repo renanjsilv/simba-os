@@ -1,0 +1,31 @@
+[package]
+name = "simba-explorador"
+version = "1.0.0"
+edition = "2024"
+description = "Explorador de Arquivos do Simba OS"
+license = "MIT"
+
+[[bin]]
+name = "simba-explorador"
+path = "src/main.rs"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+gdk-pixbuf = "0.22"
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+md-5 = "0.11"
+unicode-normalization = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2

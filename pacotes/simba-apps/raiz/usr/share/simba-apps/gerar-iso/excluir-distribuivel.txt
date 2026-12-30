@@ -8,6 +8,7 @@
 .config/opencode
 .config/xournalpp
 .config/explorador/config.json
+.config/explorador/editorial.json
 .config/explorador/nuvens.json
 .local/state/simba/current/background
 .local/state/simba/papel-definido

@@ -9,7 +9,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -c "import sys; sys.path.insert(0, '/usr/share/simba-apps/explorador'); import explorador; sys.exit(explorador.main())" --residente
+ExecStart=/usr/bin/simba-explorador --residente
 # on-failure: depois de 15 min sem janela ele sai sozinho (exit 0) e só volta pelo D-Bus
 Restart=on-failure
 RestartSec=2

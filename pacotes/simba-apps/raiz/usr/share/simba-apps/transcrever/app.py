@@ -20,6 +20,7 @@ from simba_i18n import t as _t, DECIMAL as _DEC  # noqa: E402  (traduções: /us
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
 APP_ID = "com.simba.Transcrever"
 BASE = Path(__file__).resolve().parent

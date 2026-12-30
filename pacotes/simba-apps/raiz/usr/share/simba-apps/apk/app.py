@@ -365,6 +365,7 @@ def rodar_janela(apk=None, so_preparar=False):
             self.ja_instalado = False
             self.pacote = None
 
+            import simba_canto  # noqa: F401  (o canto da janela fecha)
             prov = Gtk.CssProvider()
             prov.load_from_data(CSS)
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,

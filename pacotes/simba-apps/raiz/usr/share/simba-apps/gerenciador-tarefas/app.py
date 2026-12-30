@@ -24,6 +24,7 @@ from simba_i18n import t as _t, n as _n, DECIMAL as _DEC  # noqa: E402  (traduç
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coleta as C  # noqa: E402

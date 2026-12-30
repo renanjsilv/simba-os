@@ -26,6 +26,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Pango", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
 APP_ID = "com.simba.BoasVindas"
 HOME = os.path.expanduser("~")

@@ -398,7 +398,7 @@ impl Janela {
         centro.set_margin_start(22);
         meio.set_margin_end(26);
         est.set_margin_end(26);
-        let alca = gtk::WindowHandle::builder().child(&topo).margin_end(10).build();
+        let alca = gtk::WindowHandle::builder().child(&topo).build();
         nav.set_margin_end(26);
         centro.append(&alca);
         centro.append(&nav);

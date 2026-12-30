@@ -46,7 +46,11 @@ headerbar { box-shadow: none; }
 .ponto.espera { background: #E0A060; }
 .verde { color: #2EC27E; }
 .icone-recurso { color: #B8BCC4; }
-.abas-topo { padding: 0 6px; min-height: 46px; background: #0F1012; }
+/* o botao fechar vai ate o canto da janela: jogar o mouse na ponta da tela e clicar basta */
+headerbar > windowhandle > box { padding-top: 0; padding-right: 0; padding-bottom: 0; }
+windowcontrols.end > button.close:last-child { margin: 0; padding: 0 7px 0 5px; border-radius: 0; }
+.abas-topo windowcontrols.end > button.close:last-child { padding-right: 9px; }
+.abas-topo { padding: 0 0 0 6px; min-height: 46px; background: #0F1012; }
 .estado { background: rgba(0,0,0,0.26); border-radius: 12px; padding: 10px 14px; }
 """
 

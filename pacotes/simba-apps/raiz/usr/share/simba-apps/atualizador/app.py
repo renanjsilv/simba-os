@@ -31,6 +31,7 @@ import gi  # noqa: E402
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk, Pango  # noqa: E402
+import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
 APP_ID = "com.simba.Atualizador"
 RAIZ = "/usr/share/simba-apps/atualizador/raiz-atualizar"

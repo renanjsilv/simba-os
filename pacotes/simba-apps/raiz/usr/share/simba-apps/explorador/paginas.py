@@ -138,7 +138,8 @@ class Inicio(Gtk.Box):
     def _menu_linha(self, lb, x, y):
         row = lb.get_row_at_y(int(y))
         if row is not None:
-            self.janela.menu_arquivo_avulso(lb, row._info, x, y)
+            mods = Gdk.Display.get_default().get_default_seat().get_keyboard().get_modifier_state()
+            self.janela.menu_arquivo_avulso(lb, row._info, x, y, bool(mods & Gdk.ModifierType.SHIFT_MASK))
 
 
 # ── Este Computador ─────────────────────────────────────────────────────────
@@ -423,6 +424,7 @@ class Lateral(Gtk.Box):
         row = Gtk.ListBoxRow(child=caixa, tooltip_text=nome)
         row._destino, row._secao, row._pasta = destino, secao, pasta
         row._seta = b if seta else None
+        row._img = img
         if pasta:
             self.janela.alvo_soltar_pasta(row, pasta)
         self.lista.append(row)
@@ -463,13 +465,21 @@ class Lateral(Gtk.Box):
         self._mostrar_discos()
         L(self._linha(_t("Nuvem"), "folder-remote", "nuvem", "pc"))
         L(self._linha(_t("Rede"), "network-workgroup", Gio.File.new_for_uri("network:///"), "pc"))
-        cheia = False
+        lixeira = Gio.File.new_for_uri("trash:///")
+        linha = self._linha(_t("Lixeira"), "user-trash", lixeira, "lixo")
+        L(linha)
+        # Sem esperar a resposta: o gvfsd-trash olha todas as montagens e fica preso se uma delas
+        # (FTP desligado, por exemplo) não responde; esperar aqui impedia a janela de abrir
+        lixeira.query_info_async("trash::item-count", Gio.FileQueryInfoFlags.NONE, GLib.PRIORITY_LOW, None,
+                                 self._lixeira_contada, linha._img)
+
+    @staticmethod
+    def _lixeira_contada(lixeira, res, img):
         try:
-            lix = Gio.File.new_for_uri("trash:///").query_info("trash::item-count", Gio.FileQueryInfoFlags.NONE, None)
-            cheia = lix.get_attribute_uint32("trash::item-count") > 0
+            if lixeira.query_info_finish(res).get_attribute_uint32("trash::item-count") > 0:
+                img.set_from_icon_name("user-trash-full")
         except GLib.Error:
             pass
-        L(self._linha(_t("Lixeira"), "user-trash-full" if cheia else "user-trash", Gio.File.new_for_uri("trash:///"), "lixo"))
 
     def alternar_remoto(self):
         self.janela.cfg["remotoExpandido"] = not self.janela.cfg.get("remotoExpandido", True)

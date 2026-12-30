@@ -1,11 +1,13 @@
 """Nuvens no Explorador (rclone): Google Drive, OneDrive, Dropbox, MEGA, Box, pCloud,
-iCloud, Proton Drive, Nextcloud/WebDAV e servidores SFTP.
+iCloud, Proton Drive, Nextcloud/WebDAV e servidores SFTP, FTP e FTPS.
 
 Cada conta vira um "remote" do rclone e é montada em ~/Nuvem/<nome> por um serviço
 do usuário (explorador-nuvem@<nome>.service, rclone mount com cache), então aparece
 como uma pasta comum — abre, copia, arrasta e funciona com qualquer app.
 O login das nuvens com OAuth abre no navegador (o rclone recebe a resposta).
 """
+import configparser
+import ftplib
 import json
 import os
 import re
@@ -14,6 +16,7 @@ from pathlib import Path
 import sys as _sys, os as _os  # noqa: E401
 _sys.path.insert(0, _os.path.expanduser("/usr/share/simba-apps/idiomas"))
 from simba_i18n import t as _t  # noqa: E402  (traduções: /usr/share/simba-apps/idiomas)
+import ftp_ponte  # noqa: E402
 
 HOME = Path.home()
 RAIZ = HOME / _t("Nuvem")
@@ -40,6 +43,10 @@ def opcoes_montagem(tipo):
         o += " --dir-cache-time 1000h --poll-interval 1m --vfs-refresh"
     else:
         o += " --dir-cache-time 5m"
+    if tipo == "ftp":
+        # cada transferência é uma conexão, e muitos servidores FTP só aceitam umas poucas
+        # por usuário (erro 421); o último valor é o que vale
+        o += " --transfers 2 --checkers 2"
     if tipo == "onedrive":
         # o Cofre Pessoal (Personal Vault) não pode ser listado pela API: só gera erro a cada atualização
         o += " --exclude=/Cofre?Pessoal/** --exclude=/Personal?Vault/**"
@@ -47,6 +54,8 @@ def opcoes_montagem(tipo):
         # o ritmo padrão do rclone para o Google Drive é bem conservador
         o += " --drive-pacer-min-sleep 10ms --drive-pacer-burst 200 --drive-chunk-size 64M"
     return o
+
+_ROTULOS_FTP = {"user": _t("Usuário (vazio = anônimo)"), "pass": _t("Senha")}
 
 PROVEDORES = [
     {"id": "gdrive", "nome": _t("Google Drive"), "tipo": "drive", "oauth": True, "params": ["scope=drive"]},
@@ -63,14 +72,25 @@ PROVEDORES = [
     {"id": "nextcloud", "nome": _t("Nextcloud / WebDAV"), "tipo": "webdav", "oauth": False,
      "campos": [("url", _t("Endereço (https://…/remote.php/dav/files/USUÁRIO)"), False), ("user", _t("Usuário"), False),
                 ("pass", _t("Senha ou senha de app"), True)]},
-    {"id": "sftp", "nome": _t("Servidor SFTP/SSH"), "tipo": "sftp", "oauth": False,
+    {"id": "sftp", "nome": _t("Servidor SFTP / FTP"), "tipo": "sftp", "oauth": False,
+     # o mesmo cartão serve para os quatro; "rotulos" troca o nome dos campos
+     "protocolos": [
+         {"nome": "SFTP (SSH)", "tipo": "sftp", "porta": "22", "dica": _t("Conexão criptografada pelo SSH")},
+         {"nome": "FTP", "tipo": "ftp", "porta": "21", "rotulos": _ROTULOS_FTP,
+          "dica": _t("Sem criptografia: a senha e os arquivos passam abertos pela rede")},
+         {"nome": _t("FTPS (TLS explícito)"), "tipo": "ftp", "porta": "21", "params": ["explicit_tls=true"],
+          "rotulos": _ROTULOS_FTP, "dica": _t("FTP com criptografia, o tipo mais comum")},
+         {"nome": _t("FTPS (TLS implícito)"), "tipo": "ftp", "porta": "990", "params": ["tls=true"],
+          "rotulos": _ROTULOS_FTP, "dica": _t("FTP com criptografia desde o início, em porta própria")},
+     ],
      "campos": [("host", _t("Servidor"), False), ("user", _t("Usuário"), False), ("pass", _t("Senha (vazio = chave SSH)"), True),
                 ("port", _t("Porta"), False)]},
 ]
 POR_ID = {p["id"]: p for p in PROVEDORES}
 POR_TIPO = {}
 for _p in PROVEDORES:
-    POR_TIPO.setdefault(_p["tipo"], _p)
+    for _t_rc in [_p["tipo"], *(x["tipo"] for x in _p.get("protocolos", []))]:
+        POR_TIPO.setdefault(_t_rc, _p)
 
 SERVICO = """[Unit]
 Description=Nuvem %i (Explorador de Arquivos)
@@ -199,10 +219,30 @@ def _resposta_padrao(opt):
     return str(ex[0].get("Value", "")) if ex else ""
 
 
-def conectar(prov_id, titulo, campos, aviso_link=None):
+def _campos_servidor(campos, protocolo):
+    """Aceita o endereço colado inteiro (ftp://servidor:2121/) e o FTP anônimo."""
+    c = {k: v if k == "pass" else v.strip() for k, v in campos.items()}
+    m = re.fullmatch(r"(?:\w+://)?(?:([^@/]+)@)?([^/:]+|\[[^\]]+\])(?::(\d+))?/*", c.get("host", ""))
+    if not m:
+        raise RuntimeError(_t("confira o endereço do servidor (sem a pasta no final)"))
+    usuario, c["host"], porta = m.groups()
+    c["user"] = c.get("user") or usuario or ""
+    c["port"] = c.get("port") or porta or ""
+    if c["port"] and not c["port"].isdigit():
+        raise RuntimeError(_t("a porta precisa ser um número"))
+    if protocolo["tipo"] == "ftp" and not c["user"]:
+        c["user"], c["pass"] = "anonymous", c.get("pass") or "anonymous"
+    return c
+
+
+def conectar(prov_id, titulo, campos, aviso_link=None, protocolo=None):
     """Cria o remote (login no navegador, se OAuth), monta e liga na inicialização.
     Devolve o nome do remote. aviso_link(url) é chamado com o link de login."""
     p = POR_ID[prov_id]
+    if p.get("protocolos"):
+        protocolo = protocolo or p["protocolos"][0]
+        campos = _campos_servidor(campos or {}, protocolo)
+        p = {**p, "tipo": protocolo["tipo"], "params": protocolo.get("params", [])}
     nome = nome_seguro(titulo)
     existentes = set(_remotes())
     base, n = nome, 2
@@ -250,6 +290,23 @@ def conectar(prov_id, titulo, campos, aviso_link=None):
                     "--result", resp, "--non-interactive", timeout=300).stdout
     if nome not in _remotes():
         raise RuntimeError(_t("o login não foi concluído"))
+    if p.get("protocolos"):
+        # testa antes de montar: com protocolo ou porta errados o servidor só fica mudo, e a
+        # montagem levaria mais de um minuto para desistir
+        try:
+            r = _rc("lsd", f"{nome}:", "--contimeout", "15s", "--timeout", "15s", "--retries", "1",
+                    "--low-level-retries", "1", timeout=25)
+            erro = r.stderr.strip().splitlines()[-1:] if r.returncode else None
+        except subprocess.TimeoutExpired:
+            erro = [_t("o servidor não respondeu; confira a porta e o protocolo")]
+        if erro is not None:
+            _rc("config", "delete", nome, timeout=30)
+            erro = "".join(erro)
+            if "i/o timeout" in erro:
+                erro = _t("o servidor não respondeu; confira a porta e o protocolo")
+            elif "x509:" in erro:
+                erro = _t("o certificado do servidor não é reconhecido (autoassinado, vencido ou de outro endereço)")
+            raise RuntimeError(re.sub(r"^.*?(?:ERROR|CRITICAL|NOTICE)\s*:\s*", "", erro)[:300])
     reg = _registro()
     reg[nome] = {"provedor": prov_id, "titulo": titulo}
     _gravar_registro(reg)
@@ -295,9 +352,44 @@ def atualizar_montagens():
                            capture_output=True, timeout=90)
 
 
+def _ajuste_ponte(nome):
+    return UNIDADE.parent / f"explorador-nuvem@{nome}.service.d" / "ponte.conf"
+
+
+def _preparar_ponte(nome):
+    """FTP comum: descobre (uma vez) se o servidor precisa da ftp_ponte e ajusta o serviço."""
+    c = configparser.RawConfigParser(interpolation=None)
+    c.read(CONF_RCLONE)
+    if not c.has_section(nome) or c.get(nome, "type", fallback="") != "ftp" \
+            or "true" in (c.get(nome, "tls", fallback=""), c.get(nome, "explicit_tls", fallback="")):
+        return
+    servidor, porta = c.get(nome, "host"), int(c.get(nome, "port", fallback="") or 21)
+    reg = _registro()
+    usar = reg.get(nome, {}).get("ponte")
+    if usar is None:
+        senha = c.get(nome, "pass", fallback="")
+        try:
+            usar = ftp_ponte.precisa(servidor, porta, c.get(nome, "user", fallback="anonymous"),
+                                     _rc("reveal", senha).stdout.rstrip("\n") if senha else "")
+        except (OSError, EOFError, ftplib.Error):
+            return
+        if usar is None:
+            return
+        reg.setdefault(nome, {})["ponte"] = usar
+        _gravar_registro(reg)
+    f = _ajuste_ponte(nome)
+    if usar and not f.exists():
+        exec_ = re.search(r"^ExecStart=(.*)$", SERVICO, re.M).group(1)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"[Service]\nNotifyAccess=all\nExecStart=\nExecStart=/usr/bin/python3 "
+                     f"{Path(ftp_ponte.__file__).resolve()} {servidor} {porta} {exec_}\n")
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+
+
 def montar(nome):
     _unidade()
     _gravar_opcoes(nome)
+    _preparar_ponte(nome)
     (RAIZ / nome).mkdir(parents=True, exist_ok=True)
     r = subprocess.run(["systemctl", "--user", "enable", "--now", f"explorador-nuvem@{nome}.service"],
                        capture_output=True, text=True, timeout=90)
@@ -312,6 +404,10 @@ def desmontar(nome):
 def desconectar(nome):
     desmontar(nome)
     _rc("config", "delete", nome, timeout=30)
+    if _ajuste_ponte(nome).exists():
+        _ajuste_ponte(nome).unlink()
+        _ajuste_ponte(nome).parent.rmdir()
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
     try:
         (RAIZ / nome).rmdir()
     except OSError:

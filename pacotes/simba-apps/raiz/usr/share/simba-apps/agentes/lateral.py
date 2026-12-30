@@ -3,7 +3,7 @@
 Mostra um código ou arquivo ao lado da conversa, com números de linha e realce: a
 pessoa abre pelo botão "Abrir ao lado" de um bloco de código, e o agente pelo
 `simba-chat mostrar <arquivo>` (o painel acompanha o arquivo enquanto ele muda).
-Guarda os últimos documentos abertos numa lista, para voltar a eles.
+Imagens aparecem como imagem. Guarda os últimos documentos abertos numa lista, para voltar a eles.
 """
 from pathlib import Path
 import subprocess
@@ -24,6 +24,7 @@ sys.path.insert(0, "/usr/share/simba-apps/idiomas")
 from simba_i18n import t as _t  # noqa: E402
 
 MAX_BYTES = 2_000_000
+MAX_IMAGEM = 60_000_000
 MAX_DOCS = 12
 EXTENSOES = {".py": "python3", ".sh": "sh", ".js": "js", ".ts": "typescript", ".json": "json", ".md": "markdown",
              ".html": "html", ".css": "css", ".qml": "qml", ".lua": "lua", ".rs": "rust", ".c": "c", ".h": "c",
@@ -109,7 +110,13 @@ class PainelCodigo(Gtk.Box):
         rolagem.set_vexpand(True)
         rolagem.set_child(self.view)
         self.rolagem = rolagem
-        self.append(rolagem)
+        self.foto = Gtk.Picture(content_fit=Gtk.ContentFit.SCALE_DOWN, can_shrink=True)
+        for lado in ("top", "bottom", "start", "end"):
+            getattr(self.foto, f"set_margin_{lado}")(12)
+        self.pilha = Gtk.Stack(vexpand=True)
+        self.pilha.add_named(rolagem, "texto")
+        self.pilha.add_named(self.foto, "imagem")
+        self.append(self.pilha)
 
     def _tema(self):
         if GtkSource is None:
@@ -130,17 +137,36 @@ class PainelCodigo(Gtk.Box):
         p = Path(caminho).expanduser()
         if not p.is_absolute():
             p = Path(self.pasta()) / p
+        texto, imagem = "", None
         try:
-            if p.stat().st_size > MAX_BYTES:
+            tamanho = p.stat().st_size
+            if self._e_imagem(p):
+                if tamanho > MAX_IMAGEM:
+                    return _t("arquivo grande demais para o painel")
+                imagem = Gdk.Texture.new_from_filename(str(p))
+            elif tamanho > MAX_BYTES:
                 return _t("arquivo grande demais para o painel")
-            texto = p.read_text(encoding="utf-8", errors="replace")
+            else:
+                dados = p.read_bytes()
+                if b"\0" in dados[:8192] and dados[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+                    return _t("este tipo de arquivo não abre no painel")
+                texto = dados.decode("utf-8", errors="replace")
         except OSError as e:
             return str(e)
+        except GLib.Error as e:
+            return e.message
         existente = next((d for d in self.docs if d.get("arquivo") == str(p)), None)
         doc = existente or {"titulo": p.name, "lang": "", "arquivo": str(p)}
         doc["texto"] = texto
+        doc["imagem"] = imagem
         self._abrir_doc(doc, linha=linha)
         return None
+
+    @staticmethod
+    def _e_imagem(p):
+        """SVG fica de fora: aqui interessa o código dele."""
+        tipo = Gio.content_type_guess(p.name, None)[0] or ""
+        return tipo.startswith("image/") and "svg" not in tipo
 
     def _abrir_doc(self, doc, linha=None):
         if doc in self.docs:
@@ -157,6 +183,8 @@ class PainelCodigo(Gtk.Box):
         self.btn_docs.set_visible(len(self.docs) > 1)
         self._linguagem(doc)
         self.buf.set_text(doc["texto"])
+        self.foto.set_paintable(doc.get("imagem"))
+        self.pilha.set_visible_child_name("imagem" if doc.get("imagem") else "texto")
         self._vigiar(doc)
         if linha:
             GLib.idle_add(self._ir_para, int(linha))
@@ -208,6 +236,13 @@ class PainelCodigo(Gtk.Box):
         doc = self.atual
         if not doc or not doc.get("arquivo"):
             return
+        if doc.get("imagem"):
+            try:
+                doc["imagem"] = Gdk.Texture.new_from_filename(doc["arquivo"])
+            except GLib.Error:
+                return   # ainda sendo gravada: vem outro aviso no fim
+            self.foto.set_paintable(doc["imagem"])
+            return
         try:
             texto = Path(doc["arquivo"]).read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -251,7 +286,7 @@ class PainelCodigo(Gtk.Box):
         GLib.timeout_add_seconds(2, lambda: (b.set_icon_name(icone), False)[1])
 
     def _copiar(self, b):
-        Gdk.Display.get_default().get_clipboard().set(self.texto())
+        Gdk.Display.get_default().get_clipboard().set((self.atual or {}).get("imagem") or self.texto())
         self._feedback(b, "edit-copy-symbolic")
 
     def _salvar(self, b):
@@ -268,7 +303,10 @@ class PainelCodigo(Gtk.Box):
             except GLib.Error:
                 return
             if f is not None:
-                Path(f.get_path()).write_text(self.texto(), encoding="utf-8")
+                if self.atual.get("imagem"):
+                    Path(f.get_path()).write_bytes(Path(self.atual["arquivo"]).read_bytes())
+                else:
+                    Path(f.get_path()).write_text(self.texto(), encoding="utf-8")
                 self._feedback(b, "document-save-symbolic")
         dialogo.save(self.get_root(), None, fim)
 

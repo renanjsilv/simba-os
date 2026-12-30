@@ -640,6 +640,9 @@ class Vista(Gtk.Overlay):
                 self.selecao.select_item(w._pos, True)
         else:
             self.selecao.unselect_all()
+        if g.get_current_event_state() & Gdk.ModifierType.SHIFT_MASK and self.janela.roda():
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+            return
         jx, jy = u.coords(self.rolagem, self.janela.raiz, x, y)
         self.emit("menu", jx, jy, w is not None)
         g.set_state(Gtk.EventSequenceState.CLAIMED)

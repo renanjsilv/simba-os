@@ -1606,6 +1606,19 @@ class Janela(Adw.ApplicationWindow):
         m.append_section(None, s4)
         self._popover(m, x, y)
 
+    def roda(self, caminhos=None):
+        """Shift + botão direito: a Roda de Arquivos (converter, ferramentas e ações em círculo), com a
+        seleção ou, no vazio, com a pasta aberta. False = aqui não dá (lixeira, celular…): fica o menu."""
+        if caminhos is None:
+            a = self.aba()
+            caminhos = self._caminhos()
+            if not self._selecao() and a and isinstance(a.local, Gio.File) and a.local.get_path():
+                caminhos = [a.local.get_path()]
+        if not caminhos or not shutil.which("simba-barra"):
+            return False
+        subprocess.Popen(["simba-barra", "roda", "--", *caminhos], start_new_session=True)
+        return True
+
     def _menu_teclado(self):
         """Shift+F10 / tecla Menu: o menu de contexto da seleção."""
         v = self._vista()
@@ -1658,9 +1671,11 @@ class Janela(Adw.ApplicationWindow):
         jx, jy = u.coords(lista, self.raiz, x, y)
         self._popover(m, jx, jy)
 
-    def menu_arquivo_avulso(self, w, info, x, y):
+    def menu_arquivo_avulso(self, w, info, x, y, shift=False):
         """Botão direito num item da página Início (recentes/favoritos)."""
         g = u.arquivo_de(info)
+        if shift and g.get_path() and self.roda([g.get_path()]):
+            return
         for nome in ("av-abrir", "av-local", "av-fav", "av-prop"):
             if self.lookup_action(nome):
                 self.remove_action(nome)
@@ -1699,6 +1714,11 @@ class Janela(Adw.ApplicationWindow):
         pag.add(g)
         nome = Adw.EntryRow(title=_t("Nome da pasta"), text=prov["nome"])
         g.add(nome)
+        protocolos = prov.get("protocolos", [])
+        escolha = None
+        if protocolos:
+            escolha = Adw.ComboRow(title=_t("Protocolo"), model=Gtk.StringList.new([p["nome"] for p in protocolos]))
+            g.add(escolha)
         campos = {}
         for chave, rotulo, segredo in prov.get("campos", []):
             r = Adw.PasswordEntryRow(title=rotulo) if segredo else Adw.EntryRow(title=rotulo)
@@ -1710,6 +1730,16 @@ class Janela(Adw.ApplicationWindow):
                     texto.set_property("im-module", "gtk-im-context-simple")
             g.add(r)
             campos[chave] = r
+
+        def trocar_protocolo(linha, *a):
+            p = protocolos[linha.get_selected()]
+            linha.set_subtitle(p["dica"])
+            for chave, rotulo, _segredo in prov["campos"]:
+                campos[chave].set_title(p.get("rotulos", {}).get(chave, rotulo))
+            campos["port"].set_title(_t("Porta (vazio = %1)", p["porta"]))
+        if escolha is not None:
+            escolha.connect("notify::selected", trocar_protocolo)
+            trocar_protocolo(escolha)
         estado = Gtk.Label(wrap=True, css_classes=["legenda"], margin_top=12, visible=False)
         link = Gtk.LinkButton(label=_t("Abrir a página de login"), visible=False)
         bt = Gtk.Button(label=_t("Conectar"), css_classes=["suggested-action", "pill"], halign=Gtk.Align.CENTER, margin_top=16)
@@ -1723,6 +1753,7 @@ class Janela(Adw.ApplicationWindow):
         def conectar(*a):
             titulo = nome.get_text().strip() or prov["nome"]
             valores = {k: r.get_text() for k, r in campos.items()}
+            protocolo = protocolos[escolha.get_selected()] if escolha is not None else None
             bt.set_sensitive(False)
             bt.set_label(_t("Conectando…"))
             estado.set_visible(True)
@@ -1733,7 +1764,7 @@ class Janela(Adw.ApplicationWindow):
 
             def trabalho():
                 try:
-                    n = nuvem.conectar(prov["id"], titulo, valores, aviso_link)
+                    n = nuvem.conectar(prov["id"], titulo, valores, aviso_link, protocolo)
                     erro = None
                 except Exception as e:  # noqa: BLE001
                     n, erro = None, str(e)
@@ -1827,7 +1858,8 @@ class Janela(Adw.ApplicationWindow):
                          (_t("Mover para a Lixeira"), _t("Delete")), (_t("Excluir permanentemente"), "<Shift>Delete"),
                          (_t("Propriedades"), "<Alt>Return"), (_t("Copiar como caminho"), "<Control><Shift>c"),
                          (_t("Selecionar tudo"), "<Control>a"), (_t("Abrir no Terminal"), "<Control><Alt>t"),
-                         (_t("Menu de contexto"), "<Shift>F10")],
+                         (_t("Menu de contexto"), "<Shift>F10"),
+                         (_t("Shift + botão direito: converter, ferramentas e ações em círculo"), "")],
             _n("Exibir"): [(_t("Ícones extragrandes … Detalhes"), "<Control><Shift>1"), (_t("Aumentar ícones"), "<Control>plus"),
                        (_t("Diminuir ícones"), "<Control>minus"), (_t("Itens ocultos"), "<Control>h"),
                        (_t("Painel de visualização"), "<Alt>p"), (_t("Painel de detalhes"), "<Alt><Shift>p"),

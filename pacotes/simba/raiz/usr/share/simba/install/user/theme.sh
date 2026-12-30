@@ -12,7 +12,6 @@ if [[ ! -s $HOME/.local/state/simba/current/theme.name ]]; then
     simba-theme-set "black"
   fi
 fi
-simba-theme-set-pi --activate
 
 mkdir -p ~/.config/btop/themes
 ln -snf "$HOME/.local/state/simba/current/theme/btop.theme" ~/.config/btop/themes/current.theme

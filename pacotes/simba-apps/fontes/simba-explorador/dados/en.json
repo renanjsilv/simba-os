@@ -72,5 +72,9 @@
  "Tipo: ": "Type: ",
  "Usar uma foto neste lugar…": "Use a photo for this folder…",
  "Voltar à capa padrão": "Back to the default cover",
- "Ícones extragrandes … Editorial": "Extra large icons … Editorial"
+ "Ícones extragrandes … Editorial": "Extra large icons … Editorial",
+ "Atalho": "Shortcut",
+ "O programa do atalho “%1” não está instalado": "The program for the shortcut “%1” is not installed",
+ "Abrir o atalho “%1”?": "Open the shortcut “%1”?",
+ "Ele não está marcado como confiável. Só abra se souber de onde veio. O que ele executa: %1": "It is not marked as trusted. Only open it if you know where it came from. What it runs: %1"
 }

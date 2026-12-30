@@ -176,12 +176,60 @@ pub fn tipo_desc(i: &gio::FileInfo) -> String {
     let ct = tipo(i);
     D.with_borrow_mut(|d| {
         d.entry(ct).or_insert_with_key(|ct| {
-            let s = if ct == "text/plain" { t("Documento de texto") } else if ct == "application/x-zerosize" { t("Arquivo vazio") } else if ct.is_empty() { String::new() } else { gio::content_type_get_description(ct).to_string() };
+            let s = if ct == "application/x-desktop" { t("Atalho") } else if ct == "text/plain" { t("Documento de texto") } else if ct == "application/x-zerosize" { t("Arquivo vazio") } else if ct.is_empty() { String::new() } else { gio::content_type_get_description(ct).to_string() };
             let mut c = s.chars();
             c.next().map(|x| x.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_else(|| t("Arquivo"))
         })
         .clone()
     })
+}
+/// Atalho de programa ou de página (.desktop).
+pub struct Atalho {
+    pub caminho: String,
+    pub icone: gio::Icon,
+    pub comando: String,
+    pub endereco: Option<String>,
+    /// Só vale como atalho o que pode ser executado ou já é do sistema: um baixado da internet não
+    /// ganha o ícone que pede nem abre sem perguntar.
+    pub confiavel: bool,
+    pub instalado: bool,
+}
+pub fn atalho_de(i: &gio::FileInfo) -> Option<Atalho> {
+    use std::os::unix::fs::PermissionsExt;
+    let caminho = caminho_de(i).filter(|p| tipo(i) == "application/x-desktop" && !em_nuvem(p) && !crate::remoto::dentro(p))?;
+    let m = std::fs::metadata(&caminho).ok().filter(|m| m.is_file() && m.len() < 1 << 20)?;
+    let k = glib::KeyFile::new();
+    k.load_from_file(&caminho, glib::KeyFileFlags::NONE).ok()?;
+    let v = |c: &str| k.string("Desktop Entry", c).map(String::from).ok().filter(|x| !x.is_empty());
+    let tem = |p: &str| if p.contains('/') { std::path::Path::new(p).exists() } else { existe_programa(p) };
+    let comando = v("Exec").unwrap_or_default();
+    let programa = glib::shell_parse_argv(&comando).ok().and_then(|a| a.first().map(|x| x.to_string_lossy().into_owned()));
+    let endereco = v("URL").filter(|_| v("Type").as_deref() == Some("Link"));
+    // o tema prefere qualquer nome que ele mesmo tenha: o genérico só entra se o do programa não existir
+    let achado = v("Icon").and_then(|p| if p.starts_with('/') {
+        icone_de_arquivo(&p)
+    } else {
+        let n = [".png", ".svg", ".xpm"].iter().find_map(|e| p.strip_suffix(e)).unwrap_or(&p);
+        gtk::IconTheme::for_display(&gtk::gdk::Display::default()?).has_icon(n).then(|| gio::ThemedIcon::new(n).upcast())
+    });
+    let icone = achado.unwrap_or_else(|| gio::ThemedIcon::new("application-x-executable").upcast());
+    Some(Atalho {
+        confiavel: m.permissions().mode() & 0o111 != 0 || caminho.starts_with("/usr/share/applications/") || dentro_de(&caminho, &HOME.join(".local/share/applications").to_string_lossy()),
+        instalado: endereco.is_some() || (programa.is_some_and(|p| tem(&p)) && v("TryExec").is_none_or(|p| tem(&p))),
+        caminho, icone, comando, endereco,
+    })
+}
+/// Imagem de ícone num caminho qualquer. O GTK não desenha .ico (jogos e programas do Windows): vira PNG.
+fn icone_de_arquivo(p: &str) -> Option<gio::Icon> {
+    if ["png", "svg", "svgz"].iter().any(|e| p.to_lowercase().ends_with(&format!(".{e}"))) {
+        return std::path::Path::new(p).is_file().then(|| gio::FileIcon::new(&gio::File::for_path(p)).upcast());
+    }
+    let b = gdk_pixbuf::Pixbuf::from_file(p).ok()?.save_to_bufferv("png", &[]).ok()?;
+    Some(gio::BytesIcon::new(&glib::Bytes::from_owned(b)).upcast())
+}
+/// Ícone próprio de um atalho confiável.
+pub fn icone_atalho(i: &gio::FileInfo) -> Option<gio::Icon> {
+    atalho_de(i).filter(|a| a.confiavel).map(|a| a.icone)
 }
 /// Ícone de traço do tipo, sem cair num ícone colorido quando o tema não tem o do tipo.
 pub fn simbolo(i: &gio::FileInfo) -> gio::Icon {

@@ -1177,6 +1177,9 @@ impl Janela {
         if f.has_uri_scheme("trash") {
             return self.aviso(&t("Restaure o item para abri-lo"), 3);
         }
+        if let Some(a) = u::atalho_de(i) {
+            return self.abrir_atalho(a, u::nome(i).trim_end_matches(".desktop"));
+        }
         let ct = u::tipo(i);
         let mut app = if ct.is_empty() { None } else { gio::AppInfo::default_for_type(&ct, false) };
         if app.is_none() && COMPACTADOS.contains(&ct.as_str()) {
@@ -1190,6 +1193,21 @@ impl Janela {
         if !app.is_some_and(|a| self.lancar(&a, std::slice::from_ref(&f))) {
             gtk::FileLauncher::new(Some(&f)).launch(Some(&self.win), gio::Cancellable::NONE, |_| {});
         }
+    }
+    /// Atalho: abre o programa (ou a página). Sem permissão de execução, mostra o comando e pergunta antes.
+    fn abrir_atalho(&self, a: u::Atalho, nome: &str) {
+        if !a.instalado {
+            return self.aviso(&tf!("O programa do atalho “%1” não está instalado", nome), 4);
+        }
+        let texto = a.endereco.clone().unwrap_or(a.comando);
+        let abrir = move || match &a.endereco {
+            Some(e) => { let _ = gio::AppInfo::launch_default_for_uri(e, gio::AppLaunchContext::NONE); }
+            None => { u::rodar("gio", &["launch".into(), a.caminho.clone()]); }
+        };
+        if a.confiavel {
+            return abrir();
+        }
+        self.confirmar(&tf!("Abrir o atalho “%1”?", nome), &tf!("Ele não está marcado como confiável. Só abra se souber de onde veio. O que ele executa: %1", texto), &t("Abrir"), abrir);
     }
     pub fn lancar(&self, a: &gio::AppInfo, f: &[gio::File]) -> bool {
         a.launch(f, Some(&WidgetExt::display(&self.win).app_launch_context())).is_ok()

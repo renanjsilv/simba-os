@@ -166,6 +166,10 @@ fn quadro(i: &gio::FileInfo, l: i32, a: i32) -> gtk::Box {
         q.add_css_class("nu");
         img.set_pixel_size(a - 2);
         arte::por_pasta(&img, u::caminho_de(i).as_deref());
+    } else if let Some(ic) = u::icone_atalho(i) {
+        q.add_css_class("nu");
+        img.set_pixel_size(a * 4 / 5);
+        img.set_from_gicon(&ic);
     } else {
         img.set_from_gicon(&u::simbolo(i));
     }

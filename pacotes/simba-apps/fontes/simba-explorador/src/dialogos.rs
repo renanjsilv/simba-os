@@ -18,7 +18,7 @@ pub fn propriedades(j: &Rc<Janela>, s: Vec<gio::FileInfo>) {
     let g = adw::PreferencesGroup::new();
     let c = gtk::Box::builder().spacing(16).build();
     let im = gtk::Image::builder().pixel_size(56).build();
-    if u::eh_pasta(i) { crate::arte::por_pasta(&im, u::caminho_de(i).as_deref()) } else if let Some(ic) = i.icon() { im.set_from_gicon(&ic) }
+    if u::eh_pasta(i) { crate::arte::por_pasta(&im, u::caminho_de(i).as_deref()) } else if let Some(ic) = u::icone_atalho(i).or_else(|| i.icon()) { im.set_from_gicon(&ic) }
     c.append(&im);
     c.append(&gtk::Label::builder().label(if um { u::nome(i) } else { tf!("%1 itens", s.len()) }).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).xalign(0.0).hexpand(true).css_classes(["titulo-secao", "serifa"]).build());
     g.add(&c);

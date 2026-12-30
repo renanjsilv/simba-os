@@ -244,6 +244,12 @@ impl Item {
             }
             return arte::por_pasta(img, u::caminho_de(info).as_deref());
         }
+        if let Some(ic) = u::icone_atalho(info) {
+            if tipo == Tipo::Linha {
+                img.set_pixel_size(34);
+            }
+            return img.set_from_gicon(&ic);
+        }
         if tipo == Tipo::Linha {
             // na linha editorial o tipo vira um desenho discreto dentro do quadro
             img.set_pixel_size(20);

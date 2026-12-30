@@ -50,6 +50,14 @@ Limites: sem medidores de pico no Som; "Identificar" telas só no rodapé; Bluet
 `escolher.rs`: `escolher-tela` (o que compartilhar), `conta-gotas` e congelar; também pelos nomes `simba-escolher-tela` e `simba-pipeta`.
 Ajustes do Draco: página `draco` das Configurações (`src/config/paginas/draco.rs`, fala com `/usr/share/draco/lib/config.py`; `DRACO_CONFIG_PY` nos testes).
 
+## Roda de Arquivos (`src/roda/`)
+Shift + botão direito num arquivo (Explorador e área de trabalho): converter, ferramentas e ações em círculo. Versão nativa do FileWheel (MIT).
+- `simba-barra roda [arquivos…]` abre a roda (sem arquivos, deixa escolher) · `roda-trabalho` faz o serviço e mostra o cartão (uma fila por sessão) · `roda-fazer <converter|ferramentas> <opção> <arquivos…>` sem tela, resposta em JSON.
+- `motor.rs` tabela de opções, receitas e conversão · `mod.rs` a roda · `trabalho.rs` fila e cartão · `formatos.py` EPUB, recorte do Mac, gzip e CSV → XLSX.
+- Escritório: quem converte é a suíte Craft do sistema (WordCraft, GridCraft, DeckCraft, PdfCraft), pelos `*craft-cli`. O LibreOffice é opcional e fica para o que ela não faz: `.odp`, `.pages`, gravar ODS e manter o visual de `.xls`/`.ods` (`Motores::escritorio`). `RODA_SEM=libreoffice|craft` testa sem um deles.
+- O resultado nasce em `.simba-roda-<pid>-N` ao lado do original e só aparece pronto, com nome livre (`renameat2` sem substituir).
+- Testes: `testes/roda_motor.py [família…]` (todas as opções com arquivos de verdade; famílias podem rodar ao mesmo tempo) e `testes/roda.py [nome…]` (na tela).
+
 ## Falta
 - plugins de terceiros na barra (os itens dela são os de `modulos-da-barra.json`)
 - pareamento Bluetooth com PIN (`src/config/agente_bt.rs`) e digital (`src/digital.rs`) nunca rodaram com aparelho de verdade

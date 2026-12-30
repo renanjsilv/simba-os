@@ -991,6 +991,17 @@ impl Area {
             PointerEventKind::Leave { .. } => { self.mouse = None; self.sujar() }
             PointerEventKind::Press { button, serial, .. } => {
                 let it = self.item_em(&tela, p).map(|i| self.itens[i].caminho.clone());
+                // Shift + botão direito: a Roda de Arquivos, com o que está escolhido (fora de um ícone, ela deixa escolher)
+                if button == DIR && self.b.mods.shift {
+                    match &it { Some(c) if !self.sel.contains(c) => self.sel = vec![c.clone()], None => self.sel.clear(), _ => {} }
+                    let l = self.arquivos_sel();
+                    if it.is_none() || !l.is_empty() {
+                        let mut c = vec![crate::roda::eu(), "roda".into(), "--".into()];
+                        c.extend(l);
+                        soltar(&c);
+                        return self.sujar();
+                    }
+                }
                 match (&it, button) {
                     (Some(c), ESQ) => {
                         if ctrl { if let Some(k) = self.sel.iter().position(|x| x == c) { self.sel.remove(k); } else { self.sel.push(c.clone()) } }
@@ -1220,7 +1231,7 @@ crate::cliente!(Area);
 
 // ── arquivos soltos vindos do gerenciador de arquivos ───────────────────────
 /// Caminho → endereço file://, com tudo que não é simples em %XX.
-fn uri(c: &str) -> String {
+pub fn uri(c: &str) -> String {
     c.bytes().fold("file://".to_string(), |mut s, b| {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) { s.push(b as char) } else { s += &format!("%{b:02X}") }
         s

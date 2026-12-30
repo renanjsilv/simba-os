@@ -546,6 +546,9 @@ where
     ) {
         if self.popup_grab.has_ended() {
             handle.unset_grab(self, data, event.serial, event.time, true);
+            // SIMBA: o movimento que descobre o menu fechado (Esc) também vale; sem isto ele se perdia
+            // e o cursor ficava no lugar antigo até o movimento seguinte.
+            handle.motion(data, focus, event);
             return;
         }
 

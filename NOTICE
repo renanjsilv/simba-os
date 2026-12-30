@@ -17,5 +17,9 @@ Os logos das empresas de IA do chat Agentes de IA vêm do LobeHub Icons (MIT, Co
 2023 LobeHub); texto em LICENSES/lobe-icons-MIT.txt e em agentes/logos/LICENSE. As marcas
 pertencem às respectivas empresas.
 
+A Roda de Arquivos (Shift + botão direito) é uma versão nativa do FileWheel
+(https://github.com/danny19862025/FileWheel), MIT, Copyright (c) 2026 FileWheel Linux contributors;
+texto em LICENSES/filewheel-MIT.txt.
+
 Programas de terceiros instalados pelo sistema (apps do Flathub,
 modelos do Whisper, vozes do Piper etc.) mantêm as licenças dos seus autores.

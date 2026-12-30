@@ -19,7 +19,7 @@ fn lista() -> &'static [(String, String)] {
         .filter_map(|v| Some((v["e"].as_str()?.into(), v["k"].as_str().unwrap_or("").to_lowercase()))).collect())
 }
 /// file:///a%20b → /a b
-fn caminho(l: &str) -> Option<String> {
+pub fn caminho(l: &str) -> Option<String> {
     let l = l.trim().strip_prefix("file://")?;
     let l = l.strip_prefix("localhost").unwrap_or(l);
     if !l.starts_with('/') { return None }

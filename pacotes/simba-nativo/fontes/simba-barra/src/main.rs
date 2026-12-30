@@ -12,7 +12,7 @@ mod marcar;
 mod escolher; mod pedir_atalhos; mod estilos;
 mod escala;
 mod servicos;
-mod sobreposta; mod projetar; mod luz; mod midia; mod lembretes; mod imagens; mod cortina; mod casca; mod encaixe; mod draco; mod gpu;
+mod sobreposta; mod projetar; mod luz; mod midia; mod lembretes; mod imagens; mod cortina; mod casca; mod encaixe; mod draco; mod gpu; mod roda;
 mod sistema; mod bandeja; mod barra; mod bloqueio; mod colar; mod dados; mod digital; mod compositor; mod iniciar; mod ligacoes; mod paineis; mod tela; mod ui;
 
 use barra::Modelo;
@@ -142,6 +142,10 @@ fn main() {
             "shell" => std::process::exit(casca::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
             "draco" => std::process::exit(draco::rodar()),
             "layouts" => std::process::exit(encaixe::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
+            "roda" => std::process::exit(roda::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
+            "roda-escolher" => std::process::exit(roda::escolher_arquivos()),
+            "roda-trabalho" => std::process::exit(roda::trabalhar(&std::env::args().skip(2).collect::<Vec<_>>())),
+            "roda-fazer" => std::process::exit(roda::fazer(&std::env::args().skip(2).collect::<Vec<_>>())),
             "identificar" => std::process::exit(projetar::identificar()),
             a if a.starts_with("area-") => {
                 // area-estado, area-roda 1, area-acao novaPasta…: fala com a área de trabalho e mostra a resposta

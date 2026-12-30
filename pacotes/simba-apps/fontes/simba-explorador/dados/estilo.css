@@ -5,6 +5,7 @@
   --dialog-bg-color: @FUNDO@; --dialog-fg-color: @TEXTO@; --accent-bg-color: @ACENTO@; --accent-color: @ACENTO@; --accent-fg-color: @SOBREACENTO@;
 }
 window.explorador { background: @FUNDO@; }
+.veu { background: @FUNDO@; }
 window, dialog, popover > contents, popover > arrow { color: @TEXTO@; }
 .serifa { font-family: "Noto Serif Display", "Noto Serif", "Liberation Serif", serif; }
 

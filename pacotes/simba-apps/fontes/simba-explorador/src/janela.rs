@@ -200,6 +200,12 @@ pub struct Janela {
     painel: paginas::Painel,
     centro: gtk::Box,
     capa: arte::Capa,
+    /// Retrato da tela anterior, que se dissolve sobre a nova (ver `esmaecer`).
+    veu: gtk::Picture,
+    /// Guarda sempre o último quadro pintado: um criado na hora vem vazio se algo já mudou (clique, aba).
+    quadro: gtk::WidgetPaintable,
+    veu_vez: Cell<u32>,
+    veu_novo: Cell<bool>,
     anim: RefCell<Option<adw::TimedAnimation>>,
     pilha: gtk::Stack,
     migalhas: gtk::Box,
@@ -403,7 +409,11 @@ impl Janela {
         raiz.append(&paned);
         paned.set_vexpand(true);
         let toast = adw::ToastOverlay::new();
-        toast.set_child(Some(&raiz));
+        let veu = gtk::Picture::builder().content_fit(gtk::ContentFit::Fill).can_target(false).can_focus(false).visible(false).css_classes(["veu"]).accessible_role(gtk::AccessibleRole::Presentation).build();
+        let palco = gtk::Overlay::builder().child(&raiz).build();
+        palco.add_overlay(&veu);
+        let quadro = gtk::WidgetPaintable::new(Some(&raiz));
+        toast.set_child(Some(&palco));
         win.set_content(Some(&toast));
 
         // janela estreita: some primeiro o texto dos botões, depois a barra lateral
@@ -428,7 +438,7 @@ impl Janela {
         win.add_breakpoint(b);
 
         let j = Rc::new(Janela {
-            win, toast, raiz, abas, lista: RefCell::default(), pagina_menu: RefCell::default(), fechadas: RefCell::default(), lateral, painel, centro, capa, anim: RefCell::default(),
+            win, toast, raiz, abas, lista: RefCell::default(), pagina_menu: RefCell::default(), fechadas: RefCell::default(), lateral, painel, centro, capa, veu, quadro, veu_vez: Cell::default(), veu_novo: Cell::default(), anim: RefCell::default(),
             pilha, migalhas, endereco, titulo, sub, pesquisa, menu_novo, rot_ordem, rot_visao, da_selecao, colar, da_lixeira, bt_painel, estado, prog, prog_rot, prog_barra, paned, sinais: RefCell::default(),
         });
         JANELAS.with_borrow_mut(|v| v.push(j.clone()));
@@ -448,7 +458,7 @@ impl Janela {
         secao(&m, None, &[("Fechar aba", "win.aba-fechar"), ("Fechar outras abas", "win.aba-outras"), ("Fechar abas à direita", "win.aba-direita")]);
         self.abas.set_menu_model(Some(&m));
         self.abas.connect_setup_menu(fr!(j, _, p => if p.is_some() { *j.pagina_menu.borrow_mut() = p.cloned(); }));
-        self.abas.connect_selected_page_notify(fr!(j, _ => j.local_mudou()));
+        self.abas.connect_selected_page_notify(fr!(j, _ => { j.esmaecer(); j.local_mudou(); }));
         let f = Rc::downgrade(self);
         self.abas.connect_close_page(move |v, p| {
             if let Some(j) = f.upgrade() && let Some(a) = j.aba_de(p) {
@@ -578,7 +588,7 @@ impl Janela {
         let tipo = inicial.type_().to_owned();
         let a = gio::SimpleAction::new_stateful(nome, (tipo.as_str() == "s").then_some(&*tipo), &inicial);
         let j = self.clone();
-        a.connect_change_state(fr!(j, a, v => if let Some(v) = v { a.set_state(v); f(&j, v); }));
+        a.connect_change_state(fr!(j, a, v => if let Some(v) = v { j.esmaecer(); a.set_state(v); f(&j, v); }));
         self.win.add_action(&a);
     }
     fn acoes(self: &Rc<Self>) {
@@ -798,6 +808,10 @@ impl Janela {
         }
     }
     fn ir_na(self: &Rc<Self>, a: &Rc<Aba>, l: Local, registrar: bool, sel: Option<String>) {
+        // digitando na pesquisa a tela muda a cada letra: aí a troca é seca
+        if self.aba().is_some_and(|x| Rc::ptr_eq(&x, a)) && !matches!((&*a.local.borrow(), &l), (Local::Busca(..), Local::Busca(..))) {
+            self.esmaecer();
+        }
         a.parar.replace(Arc::default()).store(true, Ordering::Relaxed);
         if registrar {
             let mut h = a.historia.borrow_mut();
@@ -857,6 +871,46 @@ impl Janela {
                 glib::idle_add_local_once(move || v.focar());
             }
         }
+    }
+    /// Chamar antes de trocar o que está na tela: a imagem de agora fica por cima e se dissolve. A tela
+    /// nova já está viva por baixo e recebe os cliques, então nada espera pela animação.
+    fn esmaecer(self: &Rc<Self>) {
+        const ESPERA: i64 = 120_000; // tempo que uma pasta tem para se encher antes de começar
+        if self.veu_novo.get() || !self.raiz.is_mapped() || !self.win.settings().is_gtk_enable_animations() {
+            return;
+        }
+        let dura = std::env::var("EXPLORADOR_ESMAECER").ok().and_then(|x| x.parse().ok()).unwrap_or(140.0) * 1000.0; // ms; os testes alongam para fotografar o meio
+        self.veu.set_paintable(Some(&self.quadro.current_image()));
+        self.veu.set_opacity(1.0);
+        self.veu.set_visible(true);
+        self.veu_novo.set(true);
+        let vez = self.veu_vez.get().wrapping_add(1);
+        self.veu_vez.set(vez);
+        let j = Rc::downgrade(self);
+        let (nasceu, comeco) = (Cell::new(0), Cell::new(0));
+        self.veu.add_tick_callback(move |veu, relogio| {
+            let Some(j) = j.upgrade().filter(|j| j.veu_vez.get() == vez) else { return glib::ControlFlow::Break };
+            j.veu_novo.set(false);
+            let agora = relogio.frame_time();
+            if nasceu.get() == 0 {
+                nasceu.set(agora);
+                return glib::ControlFlow::Continue;
+            }
+            if comeco.get() == 0 {
+                if agora - nasceu.get() < ESPERA && j.vista().is_some_and(|v| v.carregando() && v.n() == 0) {
+                    return glib::ControlFlow::Continue;
+                }
+                comeco.set(agora);
+            }
+            let p = (agora - comeco.get()) as f64 / dura;
+            if p >= 1.0 {
+                veu.set_visible(false);
+                veu.set_paintable(gdk::Paintable::NONE);
+                return glib::ControlFlow::Break;
+            }
+            veu.set_opacity((1.0 - p).powi(3));
+            glib::ControlFlow::Continue
+        });
     }
     fn acima(self: &Rc<Self>) {
         if let Local::Arq(f) = self.local() {

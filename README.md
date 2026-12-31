@@ -22,6 +22,8 @@ Distribuição baseada no Arch Linux, com área de trabalho e aplicativos própr
 </p>
 
 <p>
+<a href="https://simba-os.pages.dev/"><b>Site oficial</b></a> &nbsp;·&nbsp;
+<a href="https://simba-os.pages.dev/experimentar"><b>Experimente no navegador</b></a> &nbsp;·&nbsp;
 <a href="docs/INSTALAR.md"><b>Como instalar</b></a> &nbsp;·&nbsp;
 <a href="#instalação"><b>Instalação</b></a> &nbsp;·&nbsp;
 <a href="#capturas-de-tela"><b>Capturas de tela</b></a> &nbsp;·&nbsp;

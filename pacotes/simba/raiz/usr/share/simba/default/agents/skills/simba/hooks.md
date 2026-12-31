@@ -14,7 +14,7 @@ file first, if one exists.
 ├── battery-low.d/          # Low battery (percentage in $1)
 ├── font-set.d/             # After font change (font name in $1)
 ├── post-boot.d/            # After the desktop starts
-├── post-update.d/          # During `simba update`, after system packages and migrations
+├── post-update.d/          # During `simba update`, after system packages
 ├── pre-refresh-pacman.d/   # Before `simba refresh pacman` re-syncs packages
 └── theme-set.d/            # After theme change (theme slug in $1)
 ```

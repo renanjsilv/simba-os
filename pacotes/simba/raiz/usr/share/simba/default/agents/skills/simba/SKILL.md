@@ -34,7 +34,7 @@ It is not for contributing to Simba source code.
 
 **If you're about to edit a config file in ~/.config/ on this system, STOP and use this skill first.**
 
-**Do NOT use this skill for Simba development tasks** (editing the Simba source tree, creating migrations, or running `simba dev ...` workflows).
+**Do NOT use this skill for Simba development tasks** (editing the Simba source tree, or running `simba dev ...` workflows).
 
 ## Topic Guides
 
@@ -64,7 +64,6 @@ overwritten on the next `simba update`.
 ├── themes/                 # Stock themes
 ├── default/                # System defaults
 ├── shell/                  # Simba shell source and defaults
-├── migrations/             # Update migrations
 └── install/                # Installation scripts
 ```
 
@@ -271,8 +270,7 @@ simba reminder clear
 ## Out of Scope
 
 This skill intentionally does not cover Simba source development. Do not use this skill for:
-- Editing files in `/usr/share/simba/` (`bin/`, `config/`, `default/`, `shell/`, `themes/`, `migrations/`, etc.)
-- Creating or editing migrations
+- Editing files in `/usr/share/simba/` (`bin/`, `config/`, `default/`, `shell/`, `themes/`, etc.)
 - Running `simba dev ...` commands
 
 ## Example Requests

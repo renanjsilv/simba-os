@@ -1,9 +1,5 @@
 # Simba OS — scriptlet do pacote base.
 
-# O 50-simba.preset pede fstrim.timer e paccache.timer, mas o Arch não aplica presets ao
-# atualizar: instalações anteriores a 1.1.9-26 ficaram com os dois desligados (cache do
-# pacman sem limite, SSD sem TRIM periódico). Liga uma vez só, na passagem por esta versão;
-# quem desligar depois não é religado.
 # NVIDIA: o nvidia-utils só liga nvidia-suspend/resume/hibernate. Sem o
 # nvidia-suspend-then-hibernate, o "suspender e depois hibernar" (tampa fechada) falha com
 # "nvidia PM: failed to suspend async: error -5" e o notebook fica acordado na mochila.
@@ -20,61 +16,5 @@ post_install() {
 }
 
 post_upgrade() {
-  # 1.2.0: área de trabalho própria. A sessão aberta ainda é a anterior: só vale depois de reiniciar.
-  if (( $(vercmp "$2" 1.2.0) < 0 )); then
-    local u h
-    for u in $(loginctl list-users --no-legend 2>/dev/null | awk '$1 >= 1000 {print $2}'); do
-      h=$(getent passwd "$u" | cut -d: -f6)
-      [ -d "$h/.local/state/simba" ] && runuser -u "$u" -- touch "$h/.local/state/simba/reboot-required"
-    done
-    echo ":: O Simba agora tem a própria área de trabalho. Reinicie o computador para entrar nela."
-  fi
-  # 1.2.1: a tela de bloqueio passa a saber quando a conta travou por tentativas demais
-  if (( $(vercmp "$2" 1.2.1) < 0 )) && [ -f /etc/pam.d/simba-lock-password ]; then
-    sed -i 's/preauth silent deny/preauth deny/' /etc/pam.d/simba-lock-password
-  fi
-  # 1.2.1-4: a ISO deixava "/", "/etc" e alguns arquivos com o usuário comum como dono.
-  if (( $(vercmp "$2" 1.2.1-4) < 0 )); then
-    local f
-    for f in / /etc /etc/{default,kernel,limine-entry-tool.d,mkinitcpio.conf.d,systemd} /etc/default/limine /etc/kernel/cmdline \
-      /etc/{fstab,hostname,hosts,locale.conf,vconsole.conf} /etc/limine-entry-tool.d/*.conf /etc/mkinitcpio.conf.d/*.conf /etc/systemd/zram-generator.conf; do
-      [ -e "$f" ] && (( $(stat -c %u "$f") >= 1000 )) && chown -h root:root "$f"
-    done
-    find /etc/skel -uid +999 -exec chown -h root:root {} + 2>/dev/null || true
-    # O gerador do TPM na imagem de partida (o mesmo arquivo vem na ISO). Vale na próxima vez que ela for refeita.
-    if [ -d /etc/mkinitcpio.conf.d ] && [ ! -e /etc/mkinitcpio.conf.d/tpm_espera.conf ]; then
-      cat > /etc/mkinitcpio.conf.d/tpm_espera.conf <<'FIM'
-# O systemd 263 tenta usar o chip TPM antes de ele estar pronto na partida e marca três serviços com falha.
-# Quem faz a partida esperar é este gerador, que a imagem do Arch ainda não leva.
-if [[ -x /usr/lib/systemd/system-generators/systemd-tpm2-generator && -f /usr/lib/systemd/system/tpm2.target ]]; then
-  BINARIES+=(/usr/lib/systemd/system-generators/systemd-tpm2-generator)
-  FILES+=(/usr/lib/systemd/system/tpm2.target)
-fi
-FIM
-    fi
-  fi
   glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null 2>&1 || true
-  # 1.1.9-65: avisa (e resolve) o chaveiro com senha que pedia senha a cada início de sessão.
-  if (( $(vercmp "$2" 1.1.9-65) < 0 )); then
-    systemctl --global enable simba-chaveiro.service >/dev/null 2>&1 || true
-  fi
-  if (( $(vercmp "$2" 1.1.9-64) < 0 )); then
-    _simba_nvidia_sono
-  fi
-  # 1.1.9-63: abre a página de login de Wi-Fi com portal cativo (visitantes, hotéis).
-  if (( $(vercmp "$2" 1.1.9-63) < 0 )); then
-    systemctl --global enable simba-portal-cativo.service >/dev/null 2>&1 || true
-  fi
-  if (( $(vercmp "$2" 1.1.9-26) < 0 )); then
-    systemctl enable fstrim.timer paccache.timer >/dev/null 2>&1 || true
-    if [ -d /run/systemd/system ]; then
-      systemctl start fstrim.timer paccache.timer >/dev/null 2>&1 || true
-    fi
-  fi
-  # simba-wifi-vigia saiu (1.1.9-31): tirava o sintoma (Wi-Fi sem IPv4 após o band steering do
-  # roteador) sem resolver a causa. Limpa a máscara que ficou em quem o desligou à mão.
-  if [ -L /etc/systemd/system/simba-wifi-vigia.service ]; then
-    rm -f /etc/systemd/system/simba-wifi-vigia.service
-    systemctl daemon-reload >/dev/null 2>&1 || true
-  fi
 }

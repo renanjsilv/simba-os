@@ -47,7 +47,7 @@ Compositor Wayland do Simba OS, em Rust (base: Smithay). Configuração em `~/.c
 ## Sessão
 
 `sessao/instalar <raiz>` monta a árvore do pacote `simba-nativo`.
-- `iniciar` (chamado pela tela de entrada): converte a configuração antiga uma vez (`simba-migrar-configuracao`), prepara o ambiente
+- `iniciar` (chamado pela tela de entrada): prepara o ambiente
   (`/usr/share/simba/ambiente.d`, `~/.config/simba/ambiente`, `~/.config/simba/ambiente.d`) e abre `simba-compositor.service`.
   Se a entrada anterior não ficou 15 s de pé, a próxima desenha pelo processador (`~/.local/state/simba/entrada-tentando`).
 - `bin/`: `simba-sessao sair|ver`, `simba-app` (abre um app num escopo próprio), `simba-shell`, `simba-restart-shell`, `configuracoes`.

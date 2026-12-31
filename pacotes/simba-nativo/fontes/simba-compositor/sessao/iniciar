@@ -7,8 +7,8 @@ mkdir -p "$ST"
 if systemctl --user is-active -q graphical-session.target; then
   echo "simba: já há uma sessão gráfica ativa" >&2; exit 1
 fi
-# primeira entrada depois de uma versão antiga: traz a configuração da pessoa para os nomes novos
-[ -e "$ST/configuracao-migrada" ] || [ ! -x /usr/bin/simba-migrar-configuracao ] || /usr/bin/simba-migrar-configuracao
+# pasta pessoal sem a configuração (conta criada sem o /etc/skel): começa com a padrão
+[ -e "$CF/compositor/compositor.lua" ] || [ ! -d /etc/skel/.config/compositor ] || { mkdir -p "$CF/compositor"; cp -rn /etc/skel/.config/compositor/. "$CF/compositor/"; }
 # A última entrada não chegou à área de trabalho: desta vez desenha pelo processador, sem a placa de vídeo.
 if [ -e "$ST/entrada-tentando" ]; then
   export LIBGL_ALWAYS_SOFTWARE=1; echo "simba: a entrada anterior falhou; abrindo sem aceleração de vídeo" >&2

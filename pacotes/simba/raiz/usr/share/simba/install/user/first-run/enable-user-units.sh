@@ -16,7 +16,6 @@ systemctl --user enable --now \
   bt-agent.service \
   simba-recover-internal-monitor.service \
   simba-sleep-lock.service \
-  simba-migrate-notify.service \
   simba-fcitx5.service \
   simba-crash-watch.service
 # do simba-apps: canto "mostrar a área de trabalho", encaixe de janelas (Super+Z) e o aviso de

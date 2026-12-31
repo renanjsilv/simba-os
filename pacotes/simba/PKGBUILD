@@ -3,7 +3,7 @@
 # Derivado do Omarchy (MIT, ver /usr/share/licenses/simba/omarchy-MIT.txt).
 pkgname=simba
 pkgver=1.2.1
-pkgrel=6
+pkgrel=7
 pkgdesc="Simba OS: área de trabalho, ferramentas e configurações do sistema"
 arch=('any')
 url="https://github.com/SIMBA_GH_USER/simba-os"
@@ -14,7 +14,6 @@ depends=('cantarell-fonts' 'bash' 'sbctl' 'mokutil' 'binutils' 'curl' 'fakeroot'
          'plymouth' 'snap-pac' 'snapper' 'ttf-jetbrains-mono-nerd' 'wireplumber'
          'xdg-desktop-portal-gtk')
 optdepends=('simba-apps: Configurações, Explorador, Gerenciador de Tarefas e os demais apps do Simba OS')
-replaces=('omarchy' 'omarchy-nvim' 'omarchy-settings' 'omarchy-themes-intros')
 conflicts=('omarchy' 'omarchy-nvim' 'omarchy-settings' 'omarchy-themes-intros')
 backup=('etc/sddm.conf.d/99-simba-login.conf')
 install=simba.install
@@ -32,12 +31,6 @@ package() {
   local d
   for d in "Área de trabalho" Downloads Modelos Público Documentos Músicas Imagens Vídeos; do
     install -d "$pkgdir/etc/skel/$d"
-  done
-  # usuário novo já nasce com todas as migrações deste pacote aplicadas (senão o primeiro
-  # login avisa "migração pendente" de cada migração nova que ninguém lembrou de marcar)
-  local m
-  for m in "$pkgdir"/usr/share/simba/migrations/*.sh; do
-    install -Dm644 /dev/null "$pkgdir/etc/skel/.local/state/simba/migrations/${m##*/}"
   done
   install -Dm644 "$startdir/../../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/../../LICENSES/omarchy-MIT.txt" "$pkgdir/usr/share/licenses/$pkgname/omarchy-MIT.txt"

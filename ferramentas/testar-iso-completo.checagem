@@ -28,14 +28,12 @@ camadas=$(simbactl layers -j 2>/dev/null | jq -c '[.[].levels[][]?.namespace] | 
 boas=$(simbactl clients -j 2>/dev/null | jq '[.[] | select(.class == "com.simba.BoasVindas")] | length > 0')
 
 parados=()
-for u in botoes-janela.service simba-atualizar-avisar.timer simba-migrate-notify.service bt-agent.service; do
+for u in botoes-janela.service simba-atualizar-avisar.timer bt-agent.service; do
   systemctl --user cat "$u" >/dev/null 2>&1 || continue
   systemctl --user is-enabled --quiet "$u" || parados+=("$u")
 done
 falha_sis=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}')
 falha_usr=$(systemctl --user --failed --no-legend --plain 2>/dev/null | awk '{print "usuario:"$1}')
-
-pend=$(simba-migrate --pending 2>/dev/null | sed '/^\s*$/d' | wc -l)
 
 erros=0; amostra=""
 amostra=$(journalctl --user -b -t simba-compositor --no-pager -q 2>/dev/null | grep -E 'panicked|ERROR' | head -4 | cut -c1-200)
@@ -87,7 +85,7 @@ PAYLOAD=$(jq -n --argjson camadas "${camadas:-[]}" --argjson boas "${boas:-false
   --argjson remoto "$remoto" --argjson bibliotecas "$bibliotecas" \
   --argjson sem_brave "$sem_brave" --argjson donos "$donos" --argjson navegador "$navegador" --arg versao_web "$(pacman -Q simba-web 2>/dev/null)" \
   '{camadas:$camadas, boas_vindas:$boas, servicos_parados:$parados, unidades_falha:$falhas,
-    migracoes_pendentes:$pend, erros_shell:$erros, erros_shell_amostra:$amostra, tema_icones:$tema,
+    erros_shell:$erros, erros_shell_amostra:$amostra, tema_icones:$tema,
     tema_icones_existe:$tema_ok, cadeia_icones_ok:$cadeia, barra_simba:$barra, lixeira:$lixeira,
     limine_direto:$limine, conta_ok:$conta, opencode:$opencode, botoes_gtk:$botoes_gtk,
     fabrica:$fabrica, fundo_sync:$fundo_sync, som_volume:$som_volume, fotos:$fotos,

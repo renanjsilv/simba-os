@@ -21,18 +21,5 @@ _simba_entrada() {
     *) echo ":: Outra tela de entrada está ligada; para usar a do Simba: systemctl enable --force simba-entrada" ;;
   esac
 }
-post_install() {
-  # cópia de teste instalada à mão antes de existir o pacote (sessao/instalar): fica só a do pacote
-  local l=/usr/local
-  if [ -d $l/lib/simba-novo ]; then
-    rm -rf $l/lib/simba-novo $l/share/wayland-sessions/simba-novo.desktop \
-      $l/share/dbus-1/services/org.freedesktop.impl.portal.desktop.simba_tela.service $l/lib/systemd/user/simba-portal.service \
-      $l/lib/systemd/user/wayland-wm@simba-novo.desktop.service.d $l/lib/systemd/user/wayland-wm-env@simba-novo.desktop.service.d
-  fi
-  _simba_entrada
-}
-post_upgrade() {
-  # 1.1.0: tela de entrada própria (uma vez só: quem trocar depois não é mexido)
-  if (( $(vercmp "$2" 1.1.0) < 0 )); then _simba_entrada; fi
-}
+post_install() { _simba_entrada; }
 pre_remove() { rm -f /usr/lib/simba/libs/*; systemctl disable simba-entrada.service >/dev/null 2>&1 || true; }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # testar-iso-completo — teste de ponta a ponta da ISO numa VM descartável, sem ninguém:
 #   instala (lendo a tela por OCR a cada passo), reinicia no sistema instalado, espera a área de
-#   trabalho e roda uma checagem dentro da sessão (barra, papel de parede, serviços, migrações,
+#   trabalho e roda uma checagem dentro da sessão (barra, papel de parede, serviços,
 #   erros da barra, ícones, Lixeira, Limine…). O resultado volta para cá pela rede da VM.
 #
 #   testar-iso-completo <iso> [--manter]     sai com 0 se tudo passou
@@ -209,7 +209,6 @@ testes = [
     ("boas-vindas abertas", r.get("boas_vindas", False)),
     ("serviços do Simba ligados", not r.get("servicos_parados")),
     ("nenhuma unidade com falha", not r.get("unidades_falha")),
-    ("sem migração pendente", r.get("migracoes_pendentes", 1) == 0),
     ("barra sem erros no registro", r.get("erros_shell", 1) == 0),
     ("tema de ícones existe", r.get("tema_icones_existe", False)),
     ("cadeia de ícones da barra", r.get("cadeia_icones_ok", False)),

@@ -4,7 +4,7 @@
 A maior parte dos bugs achados em instalações novas vinha disto: coisas ajustadas à mão aqui
 (tema de ícones na pasta pessoal, serviço ligado manualmente, timeout do Limine…) que o Simba
 usa mas que não vêm nos pacotes nem no /etc/skel. Cada item vira uma decisão: entra no pacote
-(ou numa migração) ou é pessoal.
+ou é pessoal.
 
   diferencas-desta-maquina            relatório (⚠ = o Simba usa e não vem na instalação nova)
   diferencas-desta-maquina --tudo     inclui também o que é pessoal / de outros apps
@@ -112,7 +112,7 @@ for p in sorted(SKEL.rglob("*")):
     if p.is_dir() or p.is_symlink():
         continue
     rel = p.relative_to(SKEL)
-    if str(rel).startswith((".local/share/nvim", ".local/state/simba/migrations")) or IGNORAR_ARQ.search(p.name):
+    if str(rel).startswith(".local/share/nvim") or IGNORAR_ARQ.search(p.name):
         continue
     aqui = HOME / rel
     if not aqui.exists():
@@ -123,7 +123,7 @@ for p in sorted(SKEL.rglob("*")):
             # config do Simba diferente do modelo: ou é ajuste pessoal, ou o modelo está desatualizado
             achar("alerta" if str(rel).startswith((".config/compositor", ".config/simba", ".config/botoes"))
                   else "info", "diferente do modelo", str(rel),
-                  "diferente do /etc/skel: se é correção, levar ao modelo (e migração); se é pessoal, ignorar")
+                  "diferente do /etc/skel: se é correção, levar ao modelo; se é pessoal, ignorar")
     except OSError:
         pass
 

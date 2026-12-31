@@ -463,9 +463,8 @@ class Janela(Adw.ApplicationWindow):
         self.p_linha.set_label("")
 
         def trabalho():
-            # passos da pessoa (não do root): migrações do Simba, ganchos, ferramentas do mise
-            passos = [(["simba-migrate"], "Aplicando ajustes do Simba OS"),
-                      (["simba-hook", "post-update"], "Aplicando ajustes do Simba OS"),
+            # passos da pessoa (não do root): ganchos, ferramentas do mise
+            passos = [(["simba-hook", "post-update"], "Aplicando ajustes do Simba OS"),
                       (["simba-update-mise"], "Atualizando ferramentas de programação (mise)")]
             if self.fim != "erro":
                 for cmd, rotulo in passos:

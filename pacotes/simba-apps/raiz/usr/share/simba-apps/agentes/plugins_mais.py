@@ -832,7 +832,10 @@ class Canva(ComLogin):
         a = f.get("annotations") or {}
         if a.get("readOnlyHint"):
             return False
-        return bool(a.get("destructiveHint")) or bool(re.search(r"delete|remove|publish|share|trash|comment|reply|move", f["name"], re.I))
+        nomes = r"delete|publish|share|trash|comment|reply"
+        if a.get("destructiveHint") is not False:      # o Canva não garantiu que é seguro
+            nomes += "|remove|move"
+        return bool(a.get("destructiveHint")) or bool(re.search(nomes, f["name"], re.I))
 
     def conta(self):
         if not self._login().get("acesso"):

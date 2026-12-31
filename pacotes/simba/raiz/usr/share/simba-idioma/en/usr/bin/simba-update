@@ -40,11 +40,7 @@ if [[ ${1:-} == "-y" ]] || simba-update-confirm; then
 
   simba-update-keyring
 
-  # Migrations ship with the packages installed here and are written against
-  # them, so everything below waits on this finishing. An upgrade that stopped
-  # takes the update with it rather than migrating against what is still on disk.
   simba-update-system-pkgs
-  simba-migrate
   simba-hook post-update
   simba-update-aur-pkgs
   simba-update-mise

@@ -77,7 +77,7 @@ simba.on("layer.closed", function(layer)
   end
 end)
 
-o.bind("SUPER + CTRL + S", "Compartilhar", "simba-menu toggle share")
+o.bind("SUPER + CTRL + S", "Simba Remoto", "simba-remoto")
 
 o.bind("SUPER + CTRL + PERIOD", "Converter mídia", "simba-transcode")
 

@@ -85,7 +85,7 @@ pub(crate) fn glifo_app(id: &str, classe: &str, nome: &str, cats: &[&str]) -> ch
         (&["calculator", "calculadora", "qalculate"], '\u{F00EC}'), (&["text-editor", "gedit", "kate", "mousepad", "editor de texto"], '\u{F0DC8}'),
         (&["btop", "htop", "system monitor", "monitor do sistema", "resources", "mission center"], '\u{F012A}'),
         (&["pdf", "evince", "papers", "okular", "zathura"], '\u{F0226}'), (&["1password", "keepass", "bitwarden", "seahorse", "senhas"], '\u{F033E}'),
-        (&["localsend", "transmission", "qbittorrent", "download"], '\u{F01DA}'), (&["camera", "snapshot", "cheese"], '\u{F0100}'),
+        (&["transmission", "qbittorrent", "download"], '\u{F01DA}'), (&["camera", "snapshot", "cheese"], '\u{F0100}'),
         (&["pinta", "gimp", "krita", "inkscape", "drawing"], '\u{F03EB}'), (&["github"], '\u{F02A4}'), (&["calendar", "calendário", "agenda"], '\u{F00ED}'),
         (&["rhythmbox", "lollypop", "music", "música", "tidal", "deezer"], '\u{F075A}'), (&["pavucontrol", "wiremix", "easyeffects", "helvum"], '\u{F02CB}'),
     ];

@@ -676,7 +676,6 @@ impl Janela {
         });
         self.acao("extrair", |j| if let Some(c) = j.caminhos().first() { extrair(c); });
         self.acao("papel-parede", |j| if let Some(c) = j.caminhos().first() && u::rodar("simba-theme-bg-set", std::slice::from_ref(c)) { j.aviso(&t("Papel de parede alterado"), 1); });
-        self.acao("enviar-celular", |j| { u::rodar("localsend", &j.caminhos()); });
         self.acao("enviar-email", |j| { u::rodar("xdg-email", &j.caminhos().into_iter().flat_map(|c| ["--attach".into(), c]).collect::<Vec<_>>()); });
         self.acao("remoto", |j| j.ir(Local::Remoto, None));
         self.acao_com("enviar-remoto", |j, id: String| remoto::enviar(id, j.caminhos(), String::new()));
@@ -1548,9 +1547,7 @@ impl Janela {
     }
     fn compartilhar(&self) {
         let m = gio::Menu::new();
-        if u::existe_programa("localsend") {
-            m.append(Some(&t("Enviar com o LocalSend (computadores e celulares por perto)")), Some("win.enviar-celular"));
-        }
+        m.append(Some(&t("Enviar com o Simba Remoto")), Some("win.remoto"));
         m.append(Some(&t("Anexar num e-mail")), Some("win.enviar-email"));
         m.append(Some(&t("Copiar caminho")), Some("win.copiar-caminho"));
         let (x, y) = self.coords(&self.da_selecao, 60.0, self.da_selecao.height() as f64);
@@ -1635,9 +1632,6 @@ impl Janela {
             }
             secao(&e, None, &[("Ver todos os aparelhos…", "win.remoto")]);
             s.append_submenu(Some(&t("Enviar com o Simba Remoto")), &e);
-        }
-        if u::existe_programa("localsend") {
-            mais("Enviar com LocalSend (celular e PC)", "win.enviar-celular");
         }
         mais("Copiar como caminho", "win.copiar-caminho");
         m.append_section(None, &s);

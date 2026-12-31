@@ -580,7 +580,7 @@ impl Area {
         if um.as_ref().is_some_and(|i| i.pasta) { v.push(l("terminalItem", "Abrir no Terminal", '\u{F018D}')) }
         if um.as_ref().is_some_and(|i| !i.imagem.is_empty()) { v.push(l("definirFundo", "Definir como papel de parede", '\u{F0E09}')) }
         v.extend([sep(), l("copiarCaminho", if self.sel.len() > 1 { "Copiar caminhos" } else { "Copiar como caminho" }, '\u{F0339}'), l("revelar", "Mostrar no Arquivos", '\u{F0770}'),
-            l("enviarLocalSend", "Enviar com LocalSend (celular e PC)", '\u{F011C}'), sep(), l("propriedades", "Propriedades", '\u{F02FD}').tecla("Alt+Enter").se(self.sel.len() == 1)]);
+            sep(), l("propriedades", "Propriedades", '\u{F02FD}').tecla("Alt+Enter").se(self.sel.len() == 1)]);
         if um.as_ref().is_some_and(|i| i.atalho) { v.extend([sep(), l("desinstalar", "Desinstalar", '\u{F09E7}')]) }
         let r = vec![l("recortar", "Recortar", '\u{F0190}'), l("copiar", "Copiar", '\u{F018F}'), l("renomear", "Renomear", '\u{F0455}').se(self.sel.len() == 1), l("excluir", "Excluir", '\u{F01B4}')];
         (v, r)
@@ -635,7 +635,6 @@ impl Area {
             "definirFundo" => if let Some(i) = um { soltar(&["simba-theme-bg-set", &i.caminho]) },
             "copiarCaminho" => soltar(&["wl-copy", &self.sel.join("\n")]),
             "revelar" => if let Some(c) = self.sel.first() { soltar(&["simba-app", "--", "nautilus", "--new-window", "--select", c]) },
-            "enviarLocalSend" => { let mut c = vec!["localsend".to_string()]; c.extend(self.arquivos_sel()); if c.len() > 1 { soltar(&c) } }
             "propriedades" => if let Some(i) = um.filter(|i| !i.lixeira) { self.propriedades(&i.caminho) },
             "desinstalar" => if let Some(i) = um { soltar(&[aux().as_str(), "desinstalar", &i.caminho]) },
             "recortar" => self.copiar(true),

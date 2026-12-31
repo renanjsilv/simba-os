@@ -45,9 +45,7 @@ simba capture text    # Select a region; extracted text goes to the clipboard
 ## Sharing Files
 
 ```bash
-simba share clipboard               # Share the clipboard via LocalSend
-simba share file <path...>          # Share files with nearby devices
-simba share folder <path>           # Share a folder
+simba-remoto                        # Simba Remoto: send files to nearby computers and phones
 
 simba tailscale send <machine> <file...>    # Taildrop to a tailnet machine
 simba tailscale receive [directory]         # Save incoming Taildrop files

@@ -272,6 +272,7 @@ class Comando(unittest.TestCase):
                               env=dict(os.environ, AGENTES_LIB=str(RAIZ / "share/simba-apps/agentes"), SIMBA_CHAT_BIN=str(chat)))
 
     def test_tudo(self):
+        X.CANVA.sair()      # os testes do Canva deixam a conta de mentira conectada
         r = self.cmd("canva", "ferramentas")
         self.assertIn("Plugins › Canva", r.stderr)
         F.arquivo("dos-agentes-001", "Relatorio.txt", marca=True)

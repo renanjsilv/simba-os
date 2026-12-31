@@ -4742,5 +4742,10 @@
   "No meu projeto %1 do GitHub: ": "In my GitHub project %1: ",
   "Sobre o arquivo “%1” do meu Google Drive: ": "About the file “%1” in my Google Drive: ",
   "Público": "Public",
-  "Plugins: Google Drive, Canva, GitHub, Telegram, vídeos por IA": "Plugins: Google Drive, Canva, GitHub, Telegram, AI videos"
+  "Plugins: Google Drive, Canva, GitHub, Telegram, vídeos por IA": "Plugins: Google Drive, Canva, GitHub, Telegram, AI videos",
+  "Espaço no Google": "Google storage",
+  "Conectar conta": "Connect account",
+  "Resolver": "Resolve",
+  "A sincronização parou": "Sync stopped",
+  "livres de": "free of"
 }

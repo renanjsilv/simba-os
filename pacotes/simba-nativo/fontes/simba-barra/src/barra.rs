@@ -320,7 +320,7 @@ pub fn dica(m: &Modelo, a: &Acao, tela: &str) -> String {
     match a {
         Acao::Iniciar => t("Iniciar"),
         Acao::Tarefa(i) => m.grupos(tela).get(*i).map(|g| if g.janelas.len() == 1 { g.janelas[0].titulo.clone() } else { m.nome(g) }).unwrap_or_default(),
-        Acao::Icone(i) => m.icones.get(*i).map(|i| i.titulo.clone()).unwrap_or_default(),
+        Acao::Icone(i) => m.icones.get(*i).map(|i| if i.id == crate::nuvem::ICONE { t("Sincronização") } else { i.titulo.clone() }).unwrap_or_default(),
         Acao::Id("mostrar-area") => t("Mostrar área de trabalho"),
         Acao::Seta => t(if m.bandeja().1.is_empty() && m.guardados().is_empty() { "Ícones ocultos: arraste ícones para cá" } else { "Ícones ocultos" }),
         Acao::Atualizar => format!("{} {}", m.atualizacoes, t(if m.atualizacoes == 1 { "atualização disponível" } else { "atualizações disponíveis" })),

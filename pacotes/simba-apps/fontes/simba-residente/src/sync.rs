@@ -84,7 +84,7 @@ impl ksni::Tray for Sync {
         "simba-sync-tray".into()
     }
     fn title(&self) -> String {
-        "simba-sync-tray".into()
+        "Sincronização".into()
     }
     fn category(&self) -> ksni::Category {
         ksni::Category::ApplicationStatus

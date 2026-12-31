@@ -1070,7 +1070,54 @@ def combinar_lista_pastas(c):
     return remotas
 
 
-def _bisync(local, remoto, trabalho, resync, lixeira):
+def _ler_listagem(arq):
+    """Listagem do bisync: {caminho: (nome, tamanho, data)}, só arquivos."""
+    saida = {}
+    for linha in arq.read_text(errors="replace").splitlines():
+        m = re.match(r'(\S+)\s+(\d+) \S+ \S+ (\S+) "(.*)"$', linha)
+        if m and not m[1].startswith("d"):
+            saida[m[4]] = (m[4].rsplit("/", 1)[-1], m[2], m[3])
+    return saida
+
+
+def _apagados_de_verdade(trabalho, lado, desde):
+    """(apagados, total) de um lado do bisync, sem contar os que só mudaram de pasta.
+    None se as listagens da rodada (iniciada em `desde`) não servirem para decidir."""
+    try:
+        antes, = trabalho.glob(f"*.{lado}.lst")
+        depois, = trabalho.glob(f"*.{lado}.lst-new")
+        if depois.stat().st_mtime < desde - 2:
+            return None
+        antes, depois = _ler_listagem(antes), _ler_listagem(depois)
+    except (OSError, ValueError):
+        return None
+    if not antes:
+        return None
+    novos = [v for k, v in depois.items() if k not in antes]
+    apagados = 0
+    for k, v in antes.items():
+        if k in depois:
+            continue
+        if v in novos:
+            novos.remove(v)        # mesmo nome, tamanho e data em outra pasta: foi movido
+        else:
+            apagados += 1
+    return apagados, len(antes)
+
+
+def _pode_apagar(trabalho, desde, manual):
+    """O bisync parou por "too many deletes" (mais da metade). Ele conta arquivo movido como
+    apagado: arrumar a pasta em subpastas travava o backup para sempre. Libera se, sem os
+    movidos, os apagados não passam da metade; ou se a pessoa mandou sincronizar à mão e quem
+    apagou foi este computador (no Drive vai tudo para a lixeira da conta por 30 dias)."""
+    aqui = _apagados_de_verdade(trabalho, "path1", desde)
+    nuvem = _apagados_de_verdade(trabalho, "path2", desde)
+    if aqui is None or nuvem is None or nuvem[0] * 2 > nuvem[1]:
+        return False
+    return manual or aqui[0] * 2 <= aqui[1]
+
+
+def _bisync(local, remoto, trabalho, resync, lixeira, forcar=False):
     cmd = [rclone_bin(), "bisync", str(local), remoto, "--workdir", str(trabalho),
            "--resilient", "--recover", "--max-lock", "2m",
            "--conflict-resolve", "newer", "--conflict-loser", "num", "--conflict-suffix", "conflito",
@@ -1086,6 +1133,8 @@ def _bisync(local, remoto, trabalho, resync, lixeira):
         # 1ª vez: mescla (o que só existe de um lado vai para o outro; igual dos dois lados
         # fica o mais novo) — nunca apaga nada
         cmd += ["--resync", "--resync-mode", "newer"]
+    if forcar:
+        cmd += ["--force"]        # só depois de _pode_apagar
     return subprocess.Popen(cmd, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
 
 
@@ -1121,8 +1170,14 @@ def sincronizar_pastas(c, silencioso=True):
         if primeira:
             rc("mkdir", remoto, check=False, timeout=60)
         acomp = Acompanhamento(rotulo, p["nome"], local, remoto)
+        inicio = time.time()
         codigo = acomp.acompanhar(_bisync(local, remoto, trabalho, primeira, lixeira))
         saida = acomp.saida
+        if codigo != 0 and not primeira and any("too many deletes" in l.lower() for l in saida) \
+                and _pode_apagar(trabalho, inicio, not silencioso):
+            acomp = Acompanhamento(rotulo, p["nome"], local, remoto)
+            codigo = acomp.acompanhar(_bisync(local, remoto, trabalho, False, lixeira, forcar=True))
+            saida = acomp.saida
         if codigo != 0 and not primeira and any("--resync" in l for l in saida):
             # histórico do bisync perdido/corrompido: mescla de novo (seguro, não apaga nada)
             acomp = Acompanhamento(rotulo, p["nome"], local, remoto)

@@ -17,7 +17,7 @@ pub enum Acao {
     Rede { nome: String, salva: bool, usa: bool, senha: bool }, Conectar(String), Desligar(String), Aparelho(String, bool),
     // notificações e prévias
     Colar(usize), SoCopiar(usize), TirarCopia(usize), LimparCopias, EsvaziarCopias, NaoLimpar,
-    Aviso(u32), FecharAviso(u32),
+    Aviso(u32), FecharAviso(u32), Nuvem(&'static str),
     // área de trabalho
     MenuLinha(bool, usize), Id(&'static str), Hist(usize), TirarHist(usize), LimparHist, Silencio, FecharJanela(Janela), Remover(String),
 }

@@ -13,7 +13,7 @@ mod escolher; mod pedir_atalhos; mod estilos;
 mod escala;
 mod servicos;
 mod sobreposta; mod projetar; mod luz; mod midia; mod lembretes; mod imagens; mod cortina; mod casca; mod encaixe; mod draco; mod gpu; mod roda;
-mod sistema; mod bandeja; mod barra; mod bloqueio; mod colar; mod dados; mod digital; mod compositor; mod iniciar; mod ligacoes; mod paineis; mod tela; mod ui;
+mod sistema; mod bandeja; mod barra; mod bloqueio; mod colar; mod dados; mod digital; mod compositor; mod iniciar; mod ligacoes; mod nuvem; mod paineis; mod tela; mod ui;
 
 use barra::Modelo;
 use colar::Colar;
@@ -43,10 +43,10 @@ use ui::*;
 pub enum Msg {
     Mundo(compositor::Mundo), Bandeja(Vec<bandeja::Icone>), Arquivo(usize, String), Central(serde_json::Value), Guardado(iniciar::Guardado),
     Fora(String, Vec<Achado>), Menu(String, f32, Option<Vec<bandeja::Opcao>>, usize), Pedido(String), Acabou, Nivel(Nivel),
-    Item(&'static str, serde_json::Value),
+    Item(&'static str, serde_json::Value), Nuvem(serde_json::Value),
     Aviso(avisos::Pedido), Rede(String, Result<(), String>), Mini(u64, String, tiny_skia::Pixmap), Imagem((String, u32), Option<tiny_skia::Pixmap>),
 }
-enum Tipo { Iniciar(Box<Iniciar>), Menu(Menu, f32), Ocultos(f32), Central(Box<Central>), Calendario(i32, f32), Colar(Box<Colar>), Sistema(Box<sistema::Sistema>) }
+enum Tipo { Iniciar(Box<Iniciar>), Menu(Menu, f32), Ocultos(f32), Central(Box<Central>), Calendario(i32, f32), Colar(Box<Colar>), Sistema(Box<sistema::Sistema>), Nuvem(Box<nuvem::Nuvem>) }
 /// Aviso rápido no meio da tela: volume, brilho, música.
 #[derive(Clone, Default)]
 pub struct Nivel { icone: String, texto: String, valor: Option<f32>, ms: u64 }
@@ -97,7 +97,7 @@ struct Barra {
     mouse: Option<(wl_surface::WlSurface, (f32, f32))>, aperto: Option<(u32, Acao, (f32, f32))>, roda: f64,
     bus: Option<zbus::blocking::Connection>, reler: bool, sempre: bool, fim: bool,
     tx_busca: mpsc::Sender<String>, tx_central: mpsc::Sender<Vigia>, tx_nivel: mpsc::Sender<(&'static str, i64)>, toque: Option<Instant>,
-    previa: Option<Previa>, avisos: Vec<avisos::Aviso>, sup_avisos: Option<Sup>, contando: bool, bus_avisos: Option<zbus::blocking::Connection>, silencio: bool,
+    previa: Option<Previa>, avisos: Vec<avisos::Aviso>, sup_avisos: Option<Sup>, contando: bool, bus_avisos: Option<zbus::blocking::Connection>, nuvem: serde_json::Value, silencio: bool,
     nivel_osd: Option<(Sup, Nivel, u64)>, niveis: u64,
     historico: Vec<serde_json::Value>, fontes: &'static avisos::Fontes, medida: avisos::Medida,
 }
@@ -193,7 +193,7 @@ fn rodar() -> Result<(), Box<dyn std::error::Error>> {
             miniaturas: compositor::pedir("j/version").contains("simba-compositor"), anima: anima() },
         faixas: vec![], painel: None, dica: None, dica_n: 0, mouse: None, aperto: None, roda: 0.0, bus, reler: false,
         sempre: std::env::var_os("SIMBA_BARRA_SEMPRE").is_some(), fim: false, tx_busca, tx_central, tx_nivel, toque: None,
-        nivel_osd: None, niveis: 0, previa: None, avisos: vec![], sup_avisos: None, contando: false, bus_avisos, silencio: avisos::silencio(), historico: vec![],
+        nivel_osd: None, niveis: 0, previa: None, avisos: vec![], sup_avisos: None, contando: false, bus_avisos, nuvem: serde_json::Value::Null, silencio: avisos::silencio(), historico: vec![],
         fontes: Box::leak(Box::new(avisos::Fontes { pixel: Letras::abrir("Simba Pixel"), texto: Letras::abrir("Adwaita Sans") })), medida: avisos::medida(),
     };
     lh.insert_source(Timer::from_duration(ate_mudar(b.m.segundos())), |_, _, b: &mut Barra| { b.sujar(); TimeoutAction::ToDuration(ate_mudar(b.m.segundos())) })?;
@@ -401,6 +401,7 @@ impl Barra {
                 self.m.central = v; self.sujar() } }
             Msg::Imagem(k, p) => self.m.imagens.guardar(k, p),
             Msg::Guardado(g) => { self.m.guardado = g; self.aquecer(); self.procurar(None); self.sujar() }
+            Msg::Nuvem(v) => if let Some(Painel { tipo: Tipo::Nuvem(n), sup, .. }) = &mut self.painel { n.receber(v); self.nuvem = n.v.clone(); sup.sujo = true },
             Msg::Fora(q, v) => self.procurar(Some((q, v))),
             Msg::Menu(chave, x, l, i) => if let (Some(l), Some(ic)) = (l, self.m.icones.get(i)) {
                 let m = paineis::da_bandeja(i, &ic.titulo, &l);
@@ -428,6 +429,7 @@ impl Barra {
                     "wifi" => self.abrir("central".into(), Tipo::Central(Box::new(Central::nova(Folha::Wifi))), s),
                     "bluetooth" => self.abrir("central".into(), Tipo::Central(Box::new(Central::nova(Folha::Bt))), s),
                     "calendario" => self.abrir("relogio".into(), Tipo::Calendario(0, 0.0), s),
+                    "nuvem" => self.abrir_nuvem(paineis::FIM, s),
                     "silencio" => self.alternar_silencio(),
                     "aviso-fechar" => if let Some(a) = self.avisos.first() { let i = a.id; self.tirar_aviso(i, 2) },
                     "avisos-fechar" => while let Some(a) = self.avisos.first() { let i = a.id; self.tirar_aviso(i, 2) },
@@ -510,6 +512,11 @@ impl Barra {
         let mut tipo = tipo;
         if let Tipo::Iniciar(i) = &mut tipo { self.guardar(); i.vidro = self.pedir_vidro(&o) }
         self.painel = Some(Painel { chave, tela, saida: o, tipo, sup });
+    }
+    fn abrir_nuvem(&mut self, x: f32, saida: Option<wl_output::WlOutput>) {
+        let tx = self.tx.clone();
+        let n = nuvem::Nuvem::nova(self.nuvem.clone(), x, move |v| tx.send(Msg::Nuvem(v)).is_ok());
+        self.abrir("nuvem".into(), Tipo::Nuvem(Box::new(n)), saida);
     }
     /// Material acrílico: fotografa o que está atrás do menu antes de ele aparecer. O menu espera a foto (no máximo 150 ms).
     fn pedir_vidro(&mut self, o: &wl_output::WlOutput) -> Vidro {
@@ -761,6 +768,7 @@ impl Barra {
                 Tipo::Iniciar(i) => { let pref = m.cfg.iniciar.clone(); iniciar::desenhar(ui, i, &mut m.apps, &m.guardado, &pref, tela, lado) }
                 Tipo::Menu(l, x) => { let x = *x; paineis::desenhar_menu(ui, l, |w, h| paineis::lugar(tela, lado, x, w, h)) }
                 Tipo::Colar(e) => colar::desenhar(ui, e, tela),
+                Tipo::Nuvem(e) => nuvem::desenhar(ui, e, tela, lado),
                 Tipo::Sistema(e) => sistema::desenhar(ui, e, &mut m.apps, tela),
                 Tipo::Central(e) => paineis::desenhar_central(ui, e, &m.central, tela, lado),
                 Tipo::Calendario(n, rolo) => { paineis::desenhar_calendario(ui, *n, tela, lado); paineis::desenhar_historico(ui, hist, sil, rolo, &mut m.apps, tela, lado) }
@@ -883,6 +891,8 @@ impl Barra {
             }
             Acao::Icone(i) => {
                 let (Some(ic), Some(bus)) = (self.m.icones.get(i).cloned(), self.bus.clone()) else { return };
+                // o ícone da sincronização é nosso: o painel dele mora aqui na barra
+                if ic.id == nuvem::ICONE && botao == ESQ { return self.abrir_nuvem(x, saida) }
                 let (tx, chave) = (self.tx.clone(), format!("icone:{}:{}", ic.dono, ic.caminho));
                 if self.painel.as_ref().is_some_and(|p| p.chave == chave) { return self.fechar() }
                 // programa travado não pode travar a barra
@@ -897,6 +907,14 @@ impl Barra {
                 self.fechar()
             }
             Acao::Sub(i, tit, l) => if let Some(Painel { tipo: Tipo::Menu(m, _), sup, .. }) = &mut self.painel { *m = paineis::da_bandeja(i, &tit, &l); sup.sujo = true },
+            Acao::Nuvem(q) => {
+                soltar(nuvem::comando(q));
+                // mostra a mudança na hora; a próxima leitura confirma
+                if let Some(Painel { tipo: Tipo::Nuvem(n), sup, .. }) = &mut self.painel {
+                    match q { "sincronizar" => n.v["rodando"] = true.into(), _ => n.v["pausado"] = (q == "pausar").into() }
+                    sup.sujo = true;
+                }
+            }
             Acao::Seta => self.abrir("seta".into(), Tipo::Ocultos(x), saida),
             Acao::Atualizar if dir => soltar(&["configuracoes", "sistema"]),
             Acao::Atualizar => soltar(&["simba-atualizar", "aplicar"]),
@@ -1388,6 +1406,7 @@ impl Barra {
             let na_lista = sup.em(p).is_some_and(|z| !matches!(z.1, Acao::Mes(_))) && p.1 < sup.h as f32 - 374.0;
             match tipo {
                 Tipo::Central(c) if c.folha != Folha::Geral && sup.e(s) => { c.rolo += v as f32 * 48.0; sup.sujo = true; return }
+                Tipo::Nuvem(c) if sup.e(s) => { c.rolo += v as f32 * 44.0; sup.sujo = true; return }
                 Tipo::Colar(c) if sup.e(s) => { c.rolo += v as f32 * 88.0; sup.sujo = true; return }
                 Tipo::Sistema(m) if sup.e(s) => { m.rolo += v as f32 * 53.0; sup.sujo = true; return }
                 Tipo::Calendario(_, r) if sup.e(s) && na_lista => { *r += v as f32 * 60.0; sup.sujo = true; return }

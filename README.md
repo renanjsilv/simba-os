@@ -44,16 +44,16 @@ Distribuição baseada no Arch Linux, com área de trabalho e aplicativos própr
 O Simba OS é um Arch Linux pronto para usar no dia a dia. Por baixo, é o Arch de sempre:
 `pacman`, AUR e atualizações contínuas. Por cima roda uma área de trabalho própria, feita em Rust,
 organizada do jeito que a maioria das pessoas já conhece. Configurações comuns, como tela,
-rede, som, temas e contas, são feitas por aplicativos, sem editar arquivos de texto.
+rede, som, aparência e contas, são feitas por aplicativos, sem editar arquivos de texto.
 
 Programas de Linux e aplicativos de Android abrem lado a lado e se instalam pela mesma Loja.
 Agentes de IA fazem parte do sistema: ajudam a entender, corrigir e configurar o computador.
 Cada parte é um pacote pacman comum, com atualizações assinadas.
 
 > [!NOTE]
-> **Versão 1.0.** A primeira com a área de trabalho própria. A ISO está disponível para
+> **Versão 1.0.** A primeira do Simba OS. A ISO está disponível para
 > [download](https://sourceforge.net/projects/simba-os/files/1.0/), o passo a passo está em
-> [docs/INSTALAR.md](docs/INSTALAR.md) e o que mudou em cada versão, em [docs/CHANGELOG.md](docs/CHANGELOG.md).
+> [docs/INSTALAR.md](docs/INSTALAR.md) e o que vem nela, em [docs/CHANGELOG.md](docs/CHANGELOG.md).
 > Relatos de problemas nas [Issues](https://github.com/renanjsilv/simba-os/issues) ajudam muito.
 
 ## O que vem no sistema
@@ -68,12 +68,14 @@ bloqueio e tema de boot (Plymouth) próprios.
 |---|---|
 | Loja de Apps | Programas de Linux e aplicativos de Android na mesma vitrine |
 | Roda de Arquivos | Shift + botão direito num arquivo: converter, comprimir ou girar sem abrir nenhum programa |
-| Configurações | Tela, som, rede, Bluetooth, contas, temas, papel de parede, barra e janelas |
-| Explorador de Arquivos | Acesso rápido, favoritos, abas, Google Drive e OneDrive |
+| Configurações | Tela, som, rede, Bluetooth, contas, aparência clara ou escura, papel de parede, barra e janelas |
+| Simba Web | Navegador com seus sites na barra lateral e bloqueio de anúncios |
+| Simba Remoto | Controle o computador e abra os arquivos dele pelo celular ou por outro computador |
+| Explorador de Arquivos | Abas, favoritos, Google Drive, OneDrive, servidores SFTP e FTP |
 | Gerenciador de Tarefas | Processos, desempenho, aplicativos de inicialização e serviços |
 | Agentes de IA | Chat para Claude Code, Codex, Gemini e outros, com voz e navegador embutido |
 | Draco | Assistente de voz: segure F10, fale, e ele faz |
-| Transcrever | Converte áudio em texto localmente, com Whisper |
+| Transcrever | Converte áudio em texto localmente |
 | Gerar ISO | Cria uma ISO instalável da máquina: clone pessoal ou versão distribuível, sem dados pessoais |
 | Calculadora e Boas-vindas | Ferramentas do dia a dia e primeiros passos |
 
@@ -179,6 +181,7 @@ simba-apps-usuario        # uma vez por usuário
 | `simba-apps` | Explorador, Gerenciador de Tarefas, Agentes de IA, Transcrever, Loja, Gerar ISO, Boas-vindas e idiomas |
 | `simba-draco` | Assistente de voz Draco. O ambiente Python e as vozes são preparados para cada usuário |
 | `simba-remoto` | Acesso remoto entre computadores e pelo celular |
+| `simba-web` | Navegador Simba Web |
 | `simba-keyring` | Chave pública que assina os pacotes e a seção `[simba-os]` do `pacman.conf` |
 
 ## Desenvolvimento

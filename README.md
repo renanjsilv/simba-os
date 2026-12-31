@@ -7,8 +7,8 @@
 </picture>
 
 <p>
-Distribuição baseada no Arch Linux, com uma área de trabalho própria, feita em Rust:<br>
-barra de tarefas, Menu Iniciar, Configurações e aplicativos próprios, em português.
+<b>Linux, Android e IA num sistema só. Tudo roda aqui.</b><br>
+Distribuição baseada no Arch Linux, com área de trabalho e aplicativos próprios, feita em Rust.
 </p>
 
 <p>
@@ -44,8 +44,9 @@ O Simba OS é um Arch Linux pronto para usar no dia a dia. Por baixo, é o Arch 
 organizada do jeito que a maioria das pessoas já conhece. Configurações comuns, como tela,
 rede, som, temas e contas, são feitas por aplicativos, sem editar arquivos de texto.
 
-Todo o sistema está em português do Brasil, com inglês como segunda opção. Cada parte é
-um pacote pacman comum, com atualizações assinadas.
+Programas de Linux e aplicativos de Android abrem lado a lado e se instalam pela mesma Loja.
+Agentes de IA fazem parte do sistema: ajudam a entender, corrigir e configurar o computador.
+Cada parte é um pacote pacman comum, com atualizações assinadas.
 
 > [!NOTE]
 > **Versão 1.0.** A primeira com a área de trabalho própria. A ISO está disponível para
@@ -63,6 +64,8 @@ bloqueio e tema de boot (Plymouth) próprios.
 
 | Aplicativo | Função |
 |---|---|
+| Loja de Apps | Programas de Linux e aplicativos de Android na mesma vitrine |
+| Roda de Arquivos | Shift + botão direito num arquivo: converter, comprimir ou girar sem abrir nenhum programa |
 | Configurações | Tela, som, rede, Bluetooth, contas, temas, papel de parede, barra e janelas |
 | Explorador de Arquivos | Acesso rápido, favoritos, abas, Google Drive e OneDrive |
 | Gerenciador de Tarefas | Processos, desempenho, aplicativos de inicialização e serviços |
@@ -70,7 +73,7 @@ bloqueio e tema de boot (Plymouth) próprios.
 | Draco | Assistente de voz: segure F10, fale, e ele faz |
 | Transcrever | Converte áudio em texto localmente, com Whisper |
 | Gerar ISO | Cria uma ISO instalável da máquina: clone pessoal ou versão distribuível, sem dados pessoais |
-| Calculadora, Boas-vindas, Loja de Apps | Ferramentas do dia a dia e primeiros passos |
+| Calculadora e Boas-vindas | Ferramentas do dia a dia e primeiros passos |
 
 **Sistema.** O instalador detecta a placa NVIDIA e escolhe o driver certo, além do
 microcódigo Intel ou AMD. O **Atualizar tudo** atualiza Arch, AUR e Simba de uma vez.

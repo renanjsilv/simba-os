@@ -9,7 +9,7 @@ A primeira versão com a área de trabalho própria do Simba, feita do zero em R
 
 **Área de trabalho**
 - Gerenciador de janelas, barra, Menu Iniciar, central de notificações, Configurações, tela de entrada, tela de
-  bloqueio e compartilhamento de tela próprios, leves e em português.
+  bloqueio e compartilhamento de tela próprios e leves.
 - **Atalhos de apps:** programas podem pedir atalhos que valem fora deles (ex.: ligar o microfone). O Simba
   pergunta antes, e dá para trocar em Configurações › Atalhos.
 - Papéis de parede em pixel art, parados e animados, com temas claros e escuros.

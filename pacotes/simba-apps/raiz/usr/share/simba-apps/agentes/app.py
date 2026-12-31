@@ -469,7 +469,9 @@ class MainWindow(PluginsMixin, NuvemMixin, LoginMixin, BoasVindasMixin, IALocalM
         # A conversa ocupa a largura inteira da janela (que abre maximizada);
         # só as margens laterais mudam com a largura (breakpoints mais abaixo).
         # a moldura fica; a caixa dentro dela é a da conversa aberta (paralelo.py)
-        self.moldura_mensagens = Gtk.Box()
+        # (Adw.Bin, não Gtk.Box: a caixa horizontal media a altura da conversa numa largura menor
+        # que a real, e sobrava um vão enorme depois da última resposta)
+        self.moldura_mensagens = Adw.Bin()
         self.moldura_mensagens.set_margin_start(24)
         self.moldura_mensagens.set_margin_end(24)
         self.box_mensagens = nova_caixa()

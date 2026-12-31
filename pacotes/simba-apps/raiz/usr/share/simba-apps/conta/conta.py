@@ -1735,7 +1735,8 @@ def fechar_login():
 # o login e a sincronização param. O segredo de um app de computador não é secreto (vai em
 # todo app instalado); o que protege a conta de cada pessoa é o login dela.
 # Formato: {"client_id": "...apps.googleusercontent.com", "client_secret": "..."}
-CREDENCIAIS = [HOME / ".config/conta/google-oauth.json", Path("/usr/share/simba-apps/conta/google-oauth.json")]
+# A que vem no sistema primeiro: a da pasta da pessoa pode ser antiga e já apagada no Google.
+CREDENCIAIS = [Path("/usr/share/simba-apps/conta/google-oauth.json"), HOME / ".config/conta/google-oauth.json"]
 
 
 def credenciais_google():

@@ -51,11 +51,8 @@ class ParaleloMixin:
 
     def _mostrar_caixa(self):
         """Põe na tela as mensagens da conversa atual."""
-        antiga = self.moldura_mensagens.get_first_child()
-        if antiga is not self.box_mensagens:
-            if antiga is not None:
-                self.moldura_mensagens.remove(antiga)
-            self.moldura_mensagens.append(self.box_mensagens)
+        if self.moldura_mensagens.get_child() is not self.box_mensagens:
+            self.moldura_mensagens.set_child(self.box_mensagens)
 
     def _sair_da_conversa(self):
         """Guarda a conversa da tela se ela ainda responde e deixa uma nova no lugar."""

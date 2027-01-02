@@ -2,7 +2,7 @@
 
 Cada versão é uma ISO de instalação. As atualizações chegam pelo **Atualizar tudo**, sem reinstalar.
 
-## Atualização de 2 de janeiro de 2027
+## Atualização — 2 de janeiro de 2027
 
 Chega pelo **Atualizar tudo**; não é preciso reinstalar.
 

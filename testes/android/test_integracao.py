@@ -1396,6 +1396,25 @@ esac; exit 0''')
         r, _ = self.rodar("tem_google && echo google; tem_microg || echo sem-microg")
         self.assertEqual(r.stdout.split(), ["google", "sem-microg"])
 
+    def test_play_oficial_com_aurora_esta_pronto(self):
+        """A Loja pedia a senha de administrador para "preparar" um Android que já funcionava."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("simba_apk_estado", ROOT.parent / "app.py")
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        base = dict(pacote="sim", sistema="sim", servico="sim", arm="sim")
+        for google, microg, aurora, pronto, migra in (
+                ("sim", "nao", "sim", True, False), ("sim", "nao", "nao", False, True), ("nao", "sim", "sim", True, False),
+                ("nao", "nao", "nao", False, False), ("nao", "nao", "sim", False, False)):
+            est = dict(base, google=google, microg=microg, aurora=aurora)
+            self.assertEqual((m.android_pronto(est), m.precisa_migrar(est)), (pronto, migra), est)
+        self.assertFalse(m.android_pronto(dict(base, google="sim", microg="nao", aurora="sim", servico="nao")))
+
+    def test_estado_informa_a_aurora(self):
+        r, _ = self.rodar("estado")
+        self.assertIn("aurora=nao", r.stdout)
+        r, _ = self.rodar('mkdir -p "$SYS/app/AuroraStore"; touch "$SYS/app/AuroraStore/AuroraStore.apk"; estado')
+        self.assertIn("aurora=sim", r.stdout)
+
     def test_hash_errado_nao_instala(self):
         self.apks["gms"] = (self.apks["gms"][0], "0" * 64)
         r, _ = self.rodar("instalar_microg; echo rc=$?")

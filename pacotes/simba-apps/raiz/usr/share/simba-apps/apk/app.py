@@ -52,15 +52,17 @@ def estado_android():
 
 
 def precisa_migrar(est=None):
-    """Preparado antes do microG, com o Google Play oficial (MindTheGapps): o preparo troca por
-    microG + Aurora Store (android-root migrar_microg). Pede o Android ligado (ver _comecar)."""
+    """Preparado antes do microG, com o Google Play oficial e sem a Aurora Store: o preparo troca por
+    microG + Aurora (android-root migrar_microg). Pede o Android ligado (ver _comecar).
+    Play oficial com a Aurora funciona inteiro: trocar seria pedir a senha à toa."""
     est = est if est is not None else estado_android()
-    return est.get("google") == "sim"
+    return est.get("google") == "sim" and est.get("aurora") != "sim"
 
 
 def android_pronto(est=None):
     est = est if est is not None else estado_android()
-    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico", "microg")) and not precisa_migrar(est)
+    lojas = est.get("microg") == "sim" or est.get("google") == "sim"   # quem serve o Google aos apps
+    return all(est.get(k) == "sim" for k in ("pacote", "sistema", "servico")) and lojas and not precisa_migrar(est)
 
 
 def sessao_ativa():

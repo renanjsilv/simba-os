@@ -8,7 +8,7 @@
 #   android-root microg [--sem-reiniciar]  troca o Google Play (MindTheGapps) por microG + Aurora
 #                             Store em quem já tinha preparado; idempotente (ver migrar_microg)
 #   android-root desinstalar <pacote>  remove um app de dentro do Android (Menu Iniciar)
-#   android-root estado       imprime: pacote, sistema, servico, arm, google, microg (sim/nao) — sem root
+#   android-root estado       imprime: pacote, sistema, servico, arm, google, microg, aurora (sim/nao) — sem root
 #
 # Saída para o simba-apk (uma linha por evento):
 #   ETAPA <id>               começou a etapa
@@ -50,10 +50,11 @@ estado() {
   tem_sistema && s=sim
   systemctl is-active -q waydroid-container.service && v=sim
   tem_arm && a=sim
-  local g=nao m=nao
+  local g=nao m=nao l=nao
   tem_google && g=sim
   tem_microg && m=sim
-  echo "pacote=$p sistema=$s servico=$v arm=$a google=$g microg=$m"
+  [[ -f $SYS/app/AuroraStore/AuroraStore.apk ]] && l=sim
+  echo "pacote=$p sistema=$s servico=$v arm=$a google=$g microg=$m aurora=$l"
 }
 
 prop() {  # prop <chave> <valor>: grava em [properties] do waydroid.cfg

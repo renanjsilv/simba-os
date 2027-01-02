@@ -268,7 +268,50 @@ pub fn carregar(arq: &str, px: u32) -> Option<Pixmap> {
     }
     // o rasterizador já traz decodificadores de PNG/JPEG: embrulha a foto num SVG mínimo
     if let Ok(p) = Pixmap::decode_png(&b) { return ajustar(p, px) }
+    if b.starts_with(&[0, 0, 1, 0]) { return ajustar(ico(&b, px)?, px) }
     embrulhada(b, px, px)
+}
+/// Ícone do Windows (.ico): a menor figura que cobre px, senão a maior; PNG ou mapa de bits de 1 a 32 bits.
+fn ico(b: &[u8], px: u32) -> Option<Pixmap> {
+    let n16 = |i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize);
+    let n32 = |i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize);
+    let mut v: Vec<(u32, usize, &[u8])> = (0..n16(4)?).filter_map(|i| {
+        let e = 6 + i * 16;
+        let l = match *b.get(e)? { 0 => 256, l => l as u32 };
+        let o = n32(e + 12)?;
+        Some((l, n16(e + 6)?, b.get(o..o.checked_add(n32(e + 8)?)?)?))
+    }).collect();
+    // as que cobrem primeiro, da menor para a maior; depois as menores, da maior para a menor; mais cores na frente
+    v.sort_by_key(|x| (x.0 < px, if x.0 < px { u32::MAX - x.0 } else { x.0 }, usize::MAX - x.1));
+    v.into_iter().find_map(|(_, _, d)| if d.starts_with(b"\x89PNG") { Pixmap::decode_png(d).ok() } else { ico_bits(d) })
+}
+fn ico_bits(d: &[u8]) -> Option<Pixmap> {
+    let n32 = |i: usize| Some(u32::from_le_bytes(d.get(i..i + 4)?.try_into().ok()?) as usize);
+    // a altura guardada conta também a máscara
+    let (cab, w, h) = (n32(0)?, n32(4)?, n32(8)? / 2);
+    let bits = u16::from_le_bytes(d.get(14..16)?.try_into().ok()?) as usize;
+    if cab < 40 || n32(16)? != 0 || w == 0 || h == 0 || w > 1024 || h > 1024 || ![1, 4, 8, 24, 32].contains(&bits) { return None }
+    let cores = if bits > 8 { 0 } else { match n32(32)? { 0 => 1 << bits, c => c.min(256) } };
+    let (linha, lm) = ((w * bits).div_ceil(32) * 4, w.div_ceil(32) * 4);
+    let figura = d.get(cab.checked_add(cores * 4)?..)?;
+    let paleta = &d[cab..cab + cores * 4];
+    let mascara = figura.get(linha * h..)?;
+    let figura = &figura[..linha * h];
+    // 32 bits com a transparência toda zerada: vale a máscara
+    let alfa = bits == 32 && figura.chunks_exact(4).any(|c| c[3] != 0);
+    let mut p = Pixmap::new(w as u32, h as u32)?;
+    for (i, q) in p.data_mut().chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i % w, h - 1 - i / w);
+        let l = &figura[y * linha..];
+        let c = if bits >= 24 { &l[x * bits / 8..] } else {
+            let k = (l[x * bits / 8] >> (8 - bits - x * bits % 8)) as usize & ((1 << bits) - 1);
+            paleta.get(k * 4..k * 4 + 4)?
+        };
+        let a = if alfa { c[3] } else if mascara.get(y * lm + x / 8).is_some_and(|m| m >> (7 - x % 8) & 1 == 1) { 0 } else { 255 };
+        for k in 0..3 { q[k] = ((c[2 - k] as u16 * a as u16 + 127) / 255) as u8 }
+        q[3] = a;
+    }
+    Some(p)
 }
 /// Foto cobrindo w×h, com as sobras cortadas.
 pub fn foto(arq: &str, w: u32, h: u32) -> Option<Pixmap> {
@@ -363,6 +406,14 @@ pub struct Tela<'a> {
     pub corte: Option<Ret>,
 }
 
+/// Troca a cor de tudo por `c`, mantendo só o recorte.
+fn pintar(p: &mut Pixmap, c: Cor) {
+    for q in p.data_mut().chunks_exact_mut(4) {
+        let a = q[3] as u16 * c.3 as u16 / 255;
+        let m = |v: u8| (v as u16 * a / 255) as u8;
+        q.copy_from_slice(&[m(c.0), m(c.1), m(c.2), a as u8]);
+    }
+}
 impl Tela<'_> {
     fn tinta(c: Cor) -> Paint<'static> {
         let mut p = Paint::default();
@@ -476,6 +527,20 @@ impl Tela<'_> {
         let (x, y) = ((r.x * self.esc).round() as i32, (r.y * self.esc).round() as i32);
         let Some(p) = self.imagens.pegar(arq, px) else { return };
         colar(&mut self.pm, p, x, y, alfa, self.corte, self.esc);
+    }
+    /// Ícone de uma cor só (`-symbolic`): vale o recorte, pintado com `c`.
+    pub fn imagem_de(&mut self, arq: &str, r: Ret, c: Cor) {
+        let px = (r.w.max(r.h) * self.esc).round() as u32;
+        let (x, y) = ((r.x * self.esc).round() as i32, (r.y * self.esc).round() as i32);
+        let Some(mut p) = self.imagens.pegar(arq, px).cloned() else { return };
+        pintar(&mut p, c);
+        colar(&mut self.pm, &p, x, y, 1.0, self.corte, self.esc);
+    }
+    /// O mesmo que `imagem_de`, para a imagem que o programa manda pronta.
+    pub fn pixels_de(&mut self, p: &Pixmap, r: Ret, c: Cor) {
+        let Some(mut p) = ajustar(p.clone(), (r.w * self.esc).round() as u32) else { return };
+        pintar(&mut p, c);
+        colar(&mut self.pm, &p, (r.x * self.esc).round() as i32, (r.y * self.esc).round() as i32, 1.0, self.corte, self.esc);
     }
     pub fn pixels(&mut self, p: &Pixmap, r: Ret) {
         let Some(p) = ajustar(p.clone(), (r.w * self.esc).round() as u32) else { return };
@@ -616,5 +681,37 @@ fn colar(d: &mut Pixmap, p: &Pixmap, x: i32, y: i32, alfa: f32, corte: Option<Re
         let q = &mut dd[((py * w + px) * 4) as usize..][..4];
         let a = 1.0 - s[3] as f32 / 255.0 * alfa;
         for c in 0..4 { q[c] = (s[c] as f32 * alfa + q[c] as f32 * a).round().min(255.0) as u8 }
+    }
+}
+
+#[cfg(test)]
+mod testes_ico {
+    use super::*;
+    /// 2×2, 24 bits: embaixo vermelho e verde; em cima azul e um ponto transparente pela máscara.
+    fn exemplo() -> Vec<u8> {
+        let mut f = vec![];
+        for n in [40u32, 2, 4] { f.extend(n.to_le_bytes()) }
+        f.extend([1, 0, 24, 0]);
+        f.extend([0; 24]);
+        f.extend([0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 9, 9, 9, 0, 0]);
+        f.extend([0, 0, 0, 0, 0x40, 0, 0, 0]);
+        let mut b = vec![0, 0, 1, 0, 1, 0, 2, 2, 0, 0, 1, 0, 24, 0];
+        b.extend((f.len() as u32).to_le_bytes());
+        b.extend(22u32.to_le_bytes());
+        b.extend(f);
+        b
+    }
+    #[test]
+    fn ico_de_24_bits_com_mascara() {
+        let p = ico(&exemplo(), 2).unwrap();
+        assert_eq!(p.data(), [0, 0, 255, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255]);
+    }
+    #[test]
+    fn ico_cortado_nao_derruba() { let b = exemplo(); for n in 0..b.len() { let _ = ico(&b[..n], 32); } }
+    /// SIMBA_ICO=arquivo SIMBA_ICO_SAIDA=pasta: grava a figura em cada tamanho, para conferir a olho.
+    #[test]
+    fn ico_de_verdade() {
+        let (Ok(a), Ok(s)) = (std::env::var("SIMBA_ICO"), std::env::var("SIMBA_ICO_SAIDA")) else { return };
+        for px in [16, 32, 48, 64, 128, 256] { carregar(&a, px).unwrap().save_png(format!("{s}/{px}.png")).unwrap() }
     }
 }

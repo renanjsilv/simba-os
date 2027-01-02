@@ -27,6 +27,7 @@ Regras (ver janelas.py):
   - nada no `finally` lança; se o processo morrer, a faxina do simba-android-janelas desfaz.
 
     play.py lancar <pacote>       abre o app (usado pelo simba-android-abrir)
+    play.py aquecer [--agora]     liga o Android em segundo plano, se vale a pena
     play.py abrir [pacote]        mostra a Aurora Store
     play.py instalar <pacote>     instala pela Aurora Store (escondido), mostrando o progresso
 """
@@ -101,7 +102,7 @@ def pronto(adb, espera=120):
         if time.time() > fim:
             return False
         descongelar()
-        time.sleep(2)
+        time.sleep(0.4)
 
 
 def abrir_pagina(adb, pkg):
@@ -144,16 +145,59 @@ def atividade(adb, pkg):
     return comp if comp and comp.startswith(pkg + "/") else ""
 
 
-def _sessao():
-    """Liga a sessão do Android se preciso (o mesmo que a Loja faz, apk/app.py garantir_sessao)."""
-    import importlib.util
+def ligar(cancelado=lambda: False, limite=150):
+    """Deixa o Android ligado e respondendo: Adb pronto ou None. Já ligado custa ~50 ms (sem o
+    `waydroid status`/`app list`, ~300 ms cada). Aprende quanto demora, para a barra do cartão."""
+    t0 = time.monotonic()
+    ligou = janelas.ligar_android()
+    if ligou:
+        diz(f"ligando {janelas.tempo_de_ligar():.0f}")
+    adb = Adb()
+    while time.monotonic() - t0 < limite and not cancelado():
+        if not ligou or janelas.sessao_dbus() not in ("STOPPED", None):
+            descongelar()
+            if (adb.sh("getprop", "sys.boot_completed", timeout=5) or "").strip() == "1":
+                if ligou:
+                    try:
+                        janelas.LIGAR.write_text(json.dumps({"s": round(time.monotonic() - t0, 1)}))
+                    except OSError:
+                        pass
+                return adb
+        # os primeiros segundos são sempre do Android subindo: perguntar antes só atrapalha
+        time.sleep(1 if ligou and time.monotonic() - t0 < 8 else 0.3)
+    return None
+
+
+# ---------------------------------------------------------------- cartão "abrindo" (simba-barra abrindo)
+
+def diz(recado):
+    """Conta o andamento ao cartão animado; False se ele não está na tela."""
+    import socket
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     try:
-        spec = importlib.util.spec_from_file_location("simba_apk_sessao", Path(__file__).resolve().parent / "app.py")
-        m = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(m)
-    except Exception:  # noqa: BLE001
-        return True   # sem o módulo, tenta assim mesmo
-    return m.sessao_ativa() or m.garantir_sessao()
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(1)
+            s.connect(f"{run}/simba-abrindo.sock")
+            s.sendall(recado.encode())
+        return True
+    except OSError:
+        return False
+
+
+def cartao(pkg):
+    """Mostra o cartão já, antes de falar com o Android. Sem a barra nova: nada (vale o aviso)."""
+    try:
+        subprocess.Popen(["simba-barra", "abrindo", pkg, str(os.getpid())], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def esperar_desenho(adb, pkg, limite=4.0):
+    """O cartão só sai quando o app já desenhou a primeira tela (sem quadro preto no meio)."""
+    fim = time.monotonic() + limite
+    while time.monotonic() < fim and not janelas.desenhou(adb, pkg):
+        time.sleep(0.12)
 
 
 def _seguro(f, *a, **k):
@@ -335,7 +379,7 @@ def mostrar_janela(espera=6):
                                   f"window = 'address:{j['address']}' }})")
             focar(j["address"])
             return True
-        time.sleep(0.3)
+        time.sleep(0.08)
     return False
 
 
@@ -433,20 +477,25 @@ def lancar(pkg, aviso=None):
     except OSError:
         unico.close()
         return True
-    demorou = threading.Timer(3, lambda: aviso.mostrar(_t("Abrindo %1…", nome)))   # só se demorar
+    aberta = next((c for c in janelas.janelas_android() if c.get("class") == "Waydroid"), None)
+    try:
+        na_frente = bool(aberta) and janelas.FRENTE.read_text().strip() == pkg
+    except OSError:
+        na_frente = False
+    if not na_frente:   # já é o app da janela: só trazer para a frente, sem cartão
+        cartao(pkg)
+    # sem o cartão (barra antiga, fora do Simba), a notificação de sempre, só se demorar
+    demorou = threading.Timer(3, lambda: diz("") or aviso.mostrar(_t("Abrindo %1…", nome)))
     demorou.daemon = True
     demorou.start()
     trava = janelas.Trava(f"abrir {pkg}")
     erro = None
     try:
-        if not _sessao():
-            erro = _t("O Android não iniciou. Tente de novo.")
-            return False
-        descongelar()
-        adb = Adb()
-        if not pronto(adb):
+        adb = ligar()
+        if not adb:
             erro = _t("O Android não respondeu. Tente de novo.")
             return False
+        diz("abrindo")
         comp = atividade(adb, pkg)
         if comp is None:
             erro = _t("O Android não respondeu. Tente de novo.")
@@ -462,6 +511,7 @@ def lancar(pkg, aviso=None):
         _seguro(janelas.preparar_orientacao, pkg)   # deitado/em pé como o app pede, antes da janela
         if not any(j.get("class") == "Waydroid" for j in janelas.janelas_android()):
             janelas.publicar_tamanho()
+            janelas.soltar_resolucao(adb)   # antes da janela: o app já nasce no tamanho certo
         janelas.imersao(adb)
         descongelar()   # fechar janelas (active_apps = none) pode ter deixado o Android dormir
         r = adb.sh("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
@@ -471,10 +521,15 @@ def lancar(pkg, aviso=None):
         if not am_ok(r):
             erro = _t("O Android não conseguiu abrir o app.")
             return False
+        janelas.gravar_frente(pkg)   # a barra já nasce com o nome e o ícone do app
         if not modo("Waydroid") or not mostrar_janela(espera=30):   # Android lento: a janela demora
             erro = _t("O app abriu, mas a janela não apareceu. Tente de novo.")
             return False
-        time.sleep(1.5)   # com a trava: o vigia não fecha a janela enquanto o app desenha
+        # com a trava: o vigia não fecha a janela enquanto o app desenha
+        t = time.monotonic()
+        esperar_desenho(adb, pkg)
+        diz("pronto")
+        time.sleep(max(0, 1.5 - (time.monotonic() - t)))
         return True
     finally:
         demorou.cancel()
@@ -482,10 +537,77 @@ def lancar(pkg, aviso=None):
             demorou.join(6)   # o "Abrindo…" já estava saindo: espera para poder fechá-lo
         trava.soltar()
         unico.close()
-        if erro:
+        if erro and diz(f"erro {erro}"):
+            aviso.fechar()   # o cartão já explica
+        elif erro:
             aviso.mostrar(_t("Não foi possível abrir %1", nome), erro, urgente=True)
         else:
             aviso.fechar()
+
+
+# ---------------------------------------------------------------- Android pronto antes de precisar
+
+PREFERENCIAS = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "simba/android.json"
+
+
+def preferencia_pronto():
+    """"auto" (padrão), "sempre" ou "nunca": deixar o Android ligado em segundo plano."""
+    try:
+        v = json.loads(PREFERENCIAS.read_text()).get("pronto")
+    except (OSError, ValueError, AttributeError):
+        v = None
+    return v if v in ("sempre", "nunca") else "auto"
+
+
+def gravar_preferencia_pronto(v):
+    try:
+        d = json.loads(PREFERENCIAS.read_text())
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    PREFERENCIAS.parent.mkdir(parents=True, exist_ok=True)
+    PREFERENCIAS.write_text(json.dumps({**d, "pronto": v}))
+
+
+def memoria_livre():
+    """GB que dá para usar agora."""
+    try:
+        mem = dict(l.split(":", 1) for l in Path("/proc/meminfo").read_text().splitlines())
+        return int(mem["MemAvailable"].split()[0]) / 1024 / 1024
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
+def vale_aquecer():
+    """No automático: só para quem abriu um app Android nos últimos 7 dias, com memória sobrando
+    (o Android ocupa ~1,5 GB; dormindo não gasta processador) e sem a bateria no fim."""
+    p = preferencia_pronto()
+    if p != "auto":
+        return p == "sempre"
+    try:
+        if time.time() - janelas.FRENTE.stat().st_mtime > 7 * 86400:
+            return False
+    except OSError:
+        return False
+    if memoria_livre() < 6:
+        return False
+    for b in Path("/sys/class/power_supply").glob("BAT*/status"):
+        try:
+            if b.read_text().strip() == "Discharging" and int(b.with_name("capacity").read_text()) < 30:
+                return False
+        except (OSError, ValueError):
+            pass
+    return True
+
+
+def aquecer(forcar=False):
+    """Liga o Android sem mostrar nada, para o primeiro app do dia já abrir depressa."""
+    # forcar: a pessoa está na página de um app Android na Loja
+    if not (forcar and preferencia_pronto() != "nunca" and memoria_livre() > 3) and not vale_aquecer():
+        return True
+    if janelas.sessao_dbus() != "STOPPED":
+        return True   # já ligado, ou sem o serviço do Waydroid
+    return bool(ligar())
 
 
 # ---------------------------------------------------------------- Aurora visível
@@ -494,12 +616,21 @@ def abrir(pkg=None, termo=None, url=None):
     """Mostra a Aurora Store (página de um app, uma busca ou a inicial) numa janela de celular,
     no modo tela única. Liga o Android se preciso. Levanta ErroPlay("android") se o Android não
     responder e ErroPlay("sem-aurora") se a Aurora não está no Android (preparo antigo)."""
-    if not _sessao():
+    cartao(AURORA)
+    try:
+        ok = _abrir(pkg, termo, url)
+        diz("pronto")
+        return ok
+    except BaseException:
+        diz("fim")   # quem chamou (a Loja) explica o erro
+        raise
+
+
+def _abrir(pkg, termo, url):
+    adb = ligar()
+    if not adb:
         raise ErroPlay("android")
-    descongelar()
-    adb = Adb()
-    if not pronto(adb):
-        raise ErroPlay("android")
+    diz("abrindo")
     if not instalado(adb, AURORA):
         raise ErroPlay("sem-aurora")
     _seguro(janelas.garantir_lojas, adb)
@@ -529,9 +660,10 @@ def abrir(pkg=None, termo=None, url=None):
                        "-c", "android.intent.category.LAUNCHER", "-p", AURORA)
         if not am_ok(r):
             raise ErroPlay("android")
+        janelas.gravar_frente(AURORA)
         if not modo("Waydroid") or not mostrar_janela(espera=30):   # Android lento: a janela demora
             raise ErroPlay("android")
-        time.sleep(1.5)
+        esperar_desenho(adb, AURORA, limite=3)
         return True
     finally:
         trava.soltar()
@@ -679,7 +811,7 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
                     tocou, ultimo_toque, reconhecido = True, time.monotonic(), time.monotonic()
                     toques += 1
                     progresso(None, "Baixando pela Aurora Store…")
-                    time.sleep(2)
+                    time.sleep(1)
                     continue
                 if not tocou and any(PRECO.match(_rotulo(e)) for e in elems if e["clicavel"]):
                     raise ErroPlay("pago")
@@ -726,7 +858,7 @@ def instalar(pkg, progresso=lambda f, t: None, cancelado=lambda: False, limite=1
                 reconhecido = time.monotonic()   # página do app: terminando de instalar
             if time.monotonic() - reconhecido > SEM_RECONHECER:
                 return mostrar_aurora()
-            time.sleep(1.5)
+            time.sleep(0.7)
         return False, "tempo esgotado"
     finally:
         # estado local primeiro, depois o Android (nada lança), por fim a trava
@@ -773,6 +905,8 @@ def main(argv):
     try:
         if argv[:1] == ["lancar"] and len(argv) > 1:
             return 0 if lancar(argv[1]) else 1
+        if argv[:1] == ["aquecer"]:
+            return 0 if aquecer("--agora" in argv) else 1
         if argv[:1] == ["abrir"]:
             return 0 if abrir(argv[1] if len(argv) > 1 else None) else 1
         if argv[:1] == ["instalar"] and len(argv) > 1:

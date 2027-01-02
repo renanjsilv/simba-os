@@ -12,7 +12,7 @@ mod marcar;
 mod escolher; mod pedir_atalhos; mod estilos;
 mod escala;
 mod servicos;
-mod sobreposta; mod projetar; mod luz; mod midia; mod lembretes; mod imagens; mod cortina; mod casca; mod encaixe; mod draco; mod gpu; mod roda;
+mod sobreposta; mod projetar; mod luz; mod midia; mod lembretes; mod imagens; mod cortina; mod casca; mod encaixe; mod draco; mod abrindo; mod gpu; mod roda;
 mod sistema; mod bandeja; mod barra; mod bloqueio; mod colar; mod dados; mod digital; mod compositor; mod iniciar; mod ligacoes; mod nuvem; mod paineis; mod tela; mod ui;
 
 use barra::Modelo;
@@ -141,6 +141,7 @@ fn main() {
             "cortina" => std::process::exit(cortina::rodar(&std::env::args().skip(2).collect::<Vec<_>>().join(" "))),
             "shell" => std::process::exit(casca::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
             "draco" => std::process::exit(draco::rodar()),
+            "abrindo" => std::process::exit(abrindo::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
             "layouts" => std::process::exit(encaixe::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
             "roda" => std::process::exit(roda::rodar(&std::env::args().skip(2).collect::<Vec<_>>())),
             "roda-escolher" => std::process::exit(roda::escolher_arquivos()),
@@ -190,7 +191,7 @@ fn rodar() -> Result<(), Box<dyn std::error::Error>> {
         m: Modelo { cfg, apps: apps::Apps::ler(dados::idioma()), letras: Box::leak(Box::new(Letras::abrir("monospace"))),   // a fonte escolhida em Configurações
             imagens: Imagens::default(), mundo: compositor::Mundo::ler(),
             icones: vec![], central: serde_json::json!({}), atualizacoes: atualizacoes(), guardado: Default::default(), ordem: vec![], arrasto: None, extras: Default::default(), cor_vidro: None, livre: 0.0, revela: false, zona_revela: Ret::default(),
-            miniaturas: compositor::pedir("j/version").contains("simba-compositor"), anima: anima() },
+            miniaturas: compositor::pedir("j/version").contains("simba-compositor"), anima: anima(), abrindo: vec![] },
         faixas: vec![], painel: None, dica: None, dica_n: 0, mouse: None, aperto: None, roda: 0.0, bus, reler: false,
         sempre: std::env::var_os("SIMBA_BARRA_SEMPRE").is_some(), fim: false, tx_busca, tx_central, tx_nivel, toque: None,
         nivel_osd: None, niveis: 0, previa: None, avisos: vec![], sup_avisos: None, contando: false, bus_avisos, nuvem: serde_json::Value::Null, silencio: avisos::silencio(), historico: vec![],
@@ -756,9 +757,11 @@ impl Barra {
         let lado = self.m.cfg.lado;
         let (mouse, apertado) = (self.mouse.clone(), self.aperto.is_some());
         let em = |s: &Sup| mouse.as_ref().filter(|m| s.e(&m.0)).map(|m| m.1);
+        if !self.m.abrindo.is_empty() && self.m.abriram() { for f in &mut self.faixas { f.sup.sujo = true } }
         for f in &mut self.faixas {
             let (nome, (w, h), p) = (f.nome.clone(), f.sup.tam(), em(&f.sup));
             quadro(&mut f.sup, &mut self.m, &self.shm, &self.qh, &c, p, apertado, |ui, m| barra::desenhar(ui, m, w, h, &nome));
+            if !self.m.abrindo.is_empty() { f.sup.sujo = true }
         }
         let (hist, sil) = (&self.historico, self.silencio);
         if let Some(Painel { tipo, sup, .. }) = &mut self.painel {
@@ -823,7 +826,9 @@ impl Barra {
         i.achados = iniciar::procurar(&i.texto, &self.m.apps, &self.m.guardado, &i.fora);
         sup.sujo = true;
     }
-    fn abrir_app(&self, id: &str) {
+    fn abrir_app(&mut self, id: &str) {
+        self.m.comecou(id);
+        self.sujar();
         soltar(&["simba-app", "--", "gtk-launch", &format!("{id}.desktop")]);
         soltar(&["/usr/share/simba-apps/configuracoes/iniciar", "usar", id]);
     }
@@ -871,7 +876,8 @@ impl Barra {
                 let atalho = !g.id.starts_with("classe:");
                 if botao == MEIO { self.fechar(); if atalho { self.abrir_app(&g.id) } return }
                 match &g.janelas[..] {
-                    [] => { self.fechar(); self.abrir_app(&g.id) }
+                    // já abrindo: o segundo clique impaciente não abre duas vezes
+                    [] => { self.fechar(); if self.m.abrindo_ha(&g.id).is_none_or(|t| t > 4.0) { self.abrir_app(&g.id) } }
                     [j] => {
                         self.fechar();
                         if j.endereco == self.m.mundo.ativa && !j.minimizada() { if self.m.opcoes("tarefas")["cliqueMinimiza"] != false { compositor::minimizar(j) } } else { self.focar(j, &tela) }

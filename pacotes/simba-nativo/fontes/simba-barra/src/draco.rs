@@ -1,6 +1,6 @@
-//! O orbe do Draco (assistente de voz): cresce no meio da tela enquanto ouve e pensa, vira uma linha de voz
-//! com legenda embaixo quando age ou responde. Obedece ao mesmo arquivo de comandos (`$XDG_RUNTIME_DIR/draco/orb.cmd`)
-//! e usa na GPU os mesmos efeitos (`dados/draco/*.frag`), curvas e medidas do desenho original, a 60 quadros. O processo só existe enquanto aparece.
+//! O Draco (assistente de voz) na tela: o orbe cresce no meio enquanto ouve e pensa; na hora de responder ele voa até um cartão
+//! no pé da tela, onde as palavras acendem conforme são ditas. Obedece ao arquivo `$XDG_RUNTIME_DIR/draco/orb.cmd`; os efeitos
+//! são desenhados na GPU (`dados/draco/*.frag`). O processo só existe enquanto aparece.
 
 use crate::{gpu::{Efeito, Gpu}, dados::{soltar, t}, sobreposta::{self, *}, tela::*, ui::*};
 use std::{f32::consts::TAU, io::{BufRead, Read, Seek}, path::PathBuf, process::{Child, Command, Stdio}, sync::{atomic::{AtomicU32, Ordering::Relaxed}, Arc, Mutex}, time::{Duration, Instant}};
@@ -11,11 +11,6 @@ const NIVEL: &str = "/usr/share/draco/level.py";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Fase { Fora, Ouvindo, Entendendo, Pensando, Agindo, Falando, Pronto, Erro }
-impl Fase {
-    fn linha(self) -> bool { matches!(self, Fase::Agindo | Fase::Falando | Fase::Pronto) }
-    fn grande(self) -> bool { self != Fase::Fora && !self.linha() }
-}
-
 /// Comandos do arquivo mais novos que `visto` (a sequência é o relógio em nanossegundos, comparada como número).
 pub fn novos(texto: &str, visto: &mut u128) -> Vec<(String, Vec<String>)> {
     let mut r = vec![];
@@ -68,7 +63,7 @@ impl Mola {
     }
 }
 /// O que se abre uma vez só: letras nos três pesos usados e os efeitos na placa de vídeo (sem ela, as contas em CPU do fim do arquivo).
-struct Placa { gpu: Gpu, orbe: Efeito, borda: Efeito, fios: Efeito, veu: Efeito }
+struct Placa { gpu: Gpu, orbe: Efeito, borda: Efeito, veu: Efeito }
 struct Pecas { letras: Letras, media: Moldada, forte: Moldada, comum: Moldada, gpu: Option<Placa> }
 impl Pecas {
     /// A placa, quando o quadro está sendo montado direto nela.
@@ -90,18 +85,20 @@ fn efeitos() -> Option<Placa> {
     let g = Gpu::abrir()?;
     let o = g.efeito(include_str!("../dados/draco/orb.frag"), &["qt_Opacity", "time", "level", "think", "spin"])?;
     let b = g.efeito(include_str!("../dados/draco/edge.frag"), &["qt_Opacity", "time", "level", "aspect"])?;
-    let f = g.efeito(include_str!("../dados/draco/wave.frag"), &["qt_Opacity", "time", "level", "spread"])?;
     let v = g.efeito(include_str!("../dados/draco/veu.frag"), &["r", "g", "b", "a0", "a1", "a2", "meio"])?;
-    Some(Placa { gpu: g, orbe: o, borda: b, fios: f, veu: v })
+    Some(Placa { gpu: g, orbe: o, borda: b, veu: v })
 }
 
 struct Draco {
     fase: Fase, ouvido: String, acao: String, palavras: Vec<String>, pag: Vec<(usize, usize)>, recado: String,
     visto: u128, tam_cmd: u64, marco: Arc<Mutex<(u128, u64)>>, some: Option<Instant>, saiu: Option<Instant>, ultimo: Option<Instant>, tempo: f32, giro: f32, nivel: f32, alvo: Arc<AtomicU32>, mic: Option<Child>,
-    voz: Option<(std::fs::File, String)>, fala_ini: Option<Instant>, fala_ms: f32, marcas: Vec<f32>, ditas: usize,
-    grande: Anda, orbe: Anda, linha: Anda, borda: Anda, pensa: Anda, abre: Anda, y: Anda, lado: Mola,
-    op_ouvido: Anda, op_rotulo: Anda, rotulo: String, op_legenda: Anda, larg: Anda, alt: Anda, pagina: usize, vira: Anda, buf: Vec<u8>,
-    legenda: Option<Ret>, p: &'static Pecas, fim: Option<i32>,
+    voz: Option<(std::fs::File, String)>, agindo: bool, fala_ini: Option<Instant>, fala_ms: f32, marcas: Vec<f32>, ditas: usize,
+    /// Respondendo no cartão (ou no meio da tela); `voo` leva o orbe de um ao outro.
+    no_cartao: bool, voo: Anda, grande: Anda, linha: Anda, borda: Anda, lado: Mola, op_ouvido: Anda, op_rotulo: Anda, rotulo: String,
+    vis: Anda, pensa: Anda, alt: Anda, texto: Anda, corpo: String, titulo: String, pagina: usize, buf: Vec<u8>, cartao: Option<Ret>,
+    /// pergunta com resposta de um toque ("Trocar de IA" / "Agora não"): (texto, comando do `draco`), e o fim da resposta já mostrado
+    botoes: Vec<(String, String)>,
+    p: &'static Pecas, fim: Option<i32>,
 }
 impl Drop for Draco { fn drop(&mut self) { self.calar() } }
 impl Draco {
@@ -124,25 +121,34 @@ impl Draco {
     fn fazer(&mut self, c: &str, a: &[String]) {
         let g = a.first().cloned().unwrap_or_default();
         match c {
-            "listening" => { for s in [&mut self.ouvido, &mut self.acao, &mut self.recado] { s.clear() } self.palavras.clear(); self.ditas = 0; self.ir(Fase::Ouvindo) }
+            "botoes" => self.botoes = a.chunks_exact(2).take(BOTOES.len()).map(|p| (p[0].clone(), p[1].clone())).collect(),
+            "listening" => { self.botoes.clear(); for s in [&mut self.ouvido, &mut self.acao, &mut self.recado] { s.clear() } self.palavras.clear(); self.ditas = 0; self.ir(Fase::Ouvindo) }
             "transcribe" => self.ir(Fase::Entendendo),
-            "think" => { self.ouvido = g; self.ir(Fase::Pensando) }
-            "action" => self.acao = g,
+            "think" => { self.botoes.clear(); self.ouvido = g; self.ir(Fase::Pensando) }
+            "action" => (self.acao, self.agindo) = (g, true),
             "acted" => self.ir(Fase::Agindo),
             "speak" => {
                 self.palavras = g.split_whitespace().map(String::from).collect();
                 self.pag = paginas(&self.palavras);
-                (self.ditas, self.fala_ini) = (0, None);
+                (self.ditas, self.fala_ini, self.agindo) = (0, None, false);
                 self.marcas.clear();
                 self.ir(Fase::Falando);
                 self.voz = a.get(1).filter(|p| !p.is_empty()).and_then(|p| std::fs::File::open(p).ok()).map(|f| (f, String::new()));
             }
-            "done" => { (self.fala_ini, self.ditas) = (None, self.palavras.len()); self.ir(Fase::Pronto); self.sumir(2500 + self.palavras.len() as u64 * 90) }
+            // a IA ainda está escrevendo: mais um pedaço da mesma fala
+            "mais" if !self.palavras.is_empty() => {
+                self.palavras.extend(g.split_whitespace().map(String::from));
+                self.pag = paginas(&self.palavras);
+                self.agindo = false;
+            }
+            "done" => { (self.fala_ini, self.ditas) = (None, self.palavras.len()); self.ir(Fase::Pronto); self.sumir(if self.botoes.is_empty() { 2500 + self.palavras.len() as u64 * 90 } else { 15000 }) }
             "fail" => { self.recado = g; self.ir(Fase::Erro); self.sumir(3200) }
             "hide" => if self.fase != Fase::Fora { self.ir(Fase::Fora) },
             _ => {}
         }
     }
+    /// Altura do pé do cartão, onde ficam os botões.
+    fn pe(&self) -> f32 { if self.botoes.is_empty() || !self.no_cartao { 0.0 } else { 50.0 } }
     fn sumir(&mut self, ms: u64) { self.some = Some(Instant::now() + Duration::from_millis(ms)) }
     fn ler(&mut self) {
         let p = pasta().join("orb.cmd");
@@ -164,11 +170,11 @@ impl Draco {
             else { self.alvo.store(l.trim().parse::<f32>().unwrap_or(0.0).to_bits(), Relaxed) }
         }
     }
-    fn alvo_lado(&self, h: f32) -> f32 { match self.fase { Fase::Ouvindo => (h * 0.62).min(460.0), Fase::Entendendo | Fase::Pensando => (h * 0.5).min(380.0), Fase::Erro => (h * 0.4).min(300.0), Fase::Fora => (h * 0.3).min(220.0), _ => 70.0 } }
+    fn alvo_lado(&self, h: f32) -> f32 { match self.fase { Fase::Ouvindo => (h * 0.62).min(460.0), Fase::Erro => (h * 0.4).min(300.0), Fase::Fora => (h * 0.3).min(220.0), _ => (h * 0.5).min(380.0) } }
     fn andar(&mut self, h: f32) {
+        if self.lado.v == 0.0 { self.lado.v = (h * 0.3).min(220.0) }
         let dt = self.ultimo.map_or(0.0, |u| u.elapsed().as_secs_f32()).min(0.1);
         self.ultimo = Some(Instant::now());
-        if self.lado.v == 0.0 { self.lado.v = (h * 0.3).min(220.0); self.y = Anda::em(h * 0.45 - self.lado.v / 2.0) }
         self.tempo += dt;
         self.giro += dt * (1.0 + 0.5 * self.pensa.v + 0.5 * self.nivel);
         let s = |v: f32| (self.tempo * v).sin();
@@ -181,24 +187,39 @@ impl Draco {
             let n = self.palavras.len();
             self.ditas = if self.marcas.is_empty() { (n as f32 * ms.max(0.0) / self.fala_ms).ceil() as usize } else { self.marcas.iter().take_while(|m| **m <= ms).count() }.min(n);
         }
-        for a in [&mut self.grande, &mut self.orbe, &mut self.linha, &mut self.borda, &mut self.pensa, &mut self.abre, &mut self.y, &mut self.op_ouvido, &mut self.op_rotulo, &mut self.op_legenda, &mut self.larg, &mut self.alt, &mut self.vira] { a.passo(dt) }
+        for a in [&mut self.vis, &mut self.pensa, &mut self.alt, &mut self.texto, &mut self.voo, &mut self.grande, &mut self.linha, &mut self.borda, &mut self.op_ouvido, &mut self.op_rotulo] { a.passo(dt) }
         let (f, sim) = (self.fase, |b: bool| b as u8 as f32);
-        let (g, l) = (f.grande(), f.linha());
+        self.vis.ir(sim(f != Fase::Fora), if f == Fase::Fora { 0.24 } else { 0.30 }, if f == Fase::Fora { Curva::Entra } else { Curva::Sai });
+        self.pensa.ir(sim(matches!(f, Fase::Entendendo | Fase::Pensando) || f == Fase::Agindo || self.trabalhando()), 0.5, Curva::Seno);
+        // já começou a responder: daí em diante tudo acontece no cartão
+        if f != Fase::Fora { self.no_cartao = matches!(f, Fase::Falando | Fase::Pronto) || matches!(f, Fase::Agindo | Fase::Erro) && !self.palavras.is_empty() }
+        let (fora, cartao) = (f == Fase::Fora, self.no_cartao);
+        if self.grande.v <= 0.01 && self.linha.v <= 0.01 { self.voo = Anda::em(sim(cartao)) }
+        self.voo.ir(sim(cartao), 0.55, Curva::Cubica);
+        let (g, l) = (!fora && !cartao, !fora && cartao);
         self.grande.ir(sim(g), if g { 0.22 } else { 0.48 }, Curva::Sai);
-        self.orbe.ir(sim(g), if g { 0.22 } else { 0.52 }, Curva::Entra);
-        self.linha.ir(sim(l), if l { 0.38 } else { 0.7 }, Curva::Sai);
+        self.linha.ir(sim(l), if l { 0.38 } else { 0.24 }, if l { Curva::Sai } else { Curva::Entra });
         self.borda.ir(sim(f == Fase::Ouvindo), 0.45, Curva::Sai);
-        self.pensa.ir(sim(matches!(f, Fase::Entendendo | Fase::Pensando)), 0.6, Curva::Seno);
-        self.abre.ir(if f == Fase::Pronto { 0.35 } else { sim(l) }, 0.7, Curva::Sai);
-        self.op_ouvido.ir(sim(f == Fase::Pensando && !self.ouvido.is_empty()), 0.38, Curva::Sai);
-        // o tamanho vai de mola; a altura só desliza depois que ele assenta
+        self.op_ouvido.ir(sim(g && matches!(f, Fase::Pensando | Fase::Agindo) && !self.ouvido.is_empty()), 0.38, Curva::Sai);
         self.lado.passo(self.alvo_lado(h), dt);
-        self.y.ir(if l { h - 46.0 } else { h * 0.45 } - self.lado.v / 2.0, 0.52, Curva::Cubica);
-        let r = match f { Fase::Ouvindo => t("Ouvindo"), Fase::Entendendo => t("Entendendo"), Fase::Pensando if !self.acao.is_empty() => self.acao.clone(), Fase::Pensando => t("Pensando"), Fase::Erro => self.recado.clone(), _ => String::new() };
+        let r = match f { _ if !g => String::new(), Fase::Ouvindo => t("Ouvindo"), Fase::Entendendo => t("Entendendo"), Fase::Erro => self.recado.clone(), _ if !self.acao.is_empty() => self.acao.clone(), _ => t("Pensando") };
         self.op_rotulo.ir(sim(!r.is_empty()), 0.26, Curva::Reta);
         if !r.is_empty() { self.rotulo = r }
-        self.op_legenda.ir(sim(!self.palavras.is_empty() || !self.acao.is_empty()), 0.3, Curva::Reta);
-        if f == Fase::Fora && self.grande.v <= 0.01 && self.orbe.v <= 0.01 && self.linha.v <= 0.01 { self.fim = Some(0) }
+        if fora && self.vis.v <= 0.01 && self.grande.v <= 0.01 && self.linha.v <= 0.01 { self.fim = Some(0) }
+    }
+    /// Já disse tudo o que tinha e voltou a trabalhar.
+    fn trabalhando(&self) -> bool { self.agindo && self.fase == Fase::Falando && self.ditas >= self.palavras.len() }
+    /// A linha de cima: o que ele está fazendo, em duas ou três palavras.
+    fn etapa(&self) -> String {
+        match self.fase {
+            _ if !self.no_cartao => self.titulo.clone(),
+            Fase::Agindo => if self.acao.is_empty() { t("Pensando") } else { self.acao.clone() },
+            Fase::Falando if self.trabalhando() => self.acao.clone(),
+            Fase::Falando => t("Respondendo"),
+            Fase::Pronto => t("Pronto"),
+            Fase::Erro => t("Não deu certo"),
+            _ => self.titulo.clone(),
+        }
     }
     /// O que fica atrás do orbe: a frase ouvida, a etapa e a dica do Esc.
     fn palco(&mut self, ui: &mut Ui, w: f32, h: f32) {
@@ -244,62 +265,106 @@ impl Draco {
         areas.push(ret(k.x, k.y, wa + wb + 12.0, 22.0));
         p.levar(ui, &areas);
     }
-    /// A legenda: o que está fazendo; depois a resposta, com as palavras acendendo conforme são ditas.
-    fn legenda(&mut self, ui: &mut Ui, w: f32, h: f32) {
-        let (c, p, m) = (ui.c, self.p, self.linha.v);
-        let esc = c.escuro();
-        let fundo = if esc { Cor(18, 18, 28, 255) } else { Cor(255, 255, 255, 255) };
+    /// O cartão inteiro, menos o orbe (que vai por cima do fundo, na placa de vídeo): devolve o lugar do orbe.
+    fn fundo(&mut self, ui: &mut Ui, w: f32, h: f32) -> (Ret, Ret, Vec<String>, Option<usize>, bool) {
+        let (p, l) = (self.p, &self.p.letras);
+        let lw = (w - 32.0).min(LARGURA);
         let n = self.pag.iter().position(|p| self.ditas < p.1).unwrap_or(self.pag.len().saturating_sub(1));
-        // até que ponto do texto já foi dito
-        let (s, dito) = if self.palavras.is_empty() { (format!("{}…", self.acao), None) } else {
-            let (a, b) = self.pag[n];
-            (self.palavras[a..b].join(" "), Some(self.palavras[a..self.ditas.clamp(a, b)].iter().map(|p| p.len() + 1).sum::<usize>()))
-        };
-        if n != self.pagina { self.pagina = n; self.vira = Anda::em(0.25); self.vira.ir(1.0, 0.22, Curva::Sai) }
-        let (l, max) = (&p.letras, (w - 48.0).min(620.0));
-        let v = p.media.quebrar(l, &s, 15.0, max - 40.0, 3);
-        let (a, varias) = (p.media.altura(15.0).0, self.pag.len() > 1 && !self.palavras.is_empty());
-        let (lw, lh) = ((p.media.largura(l, &s, 15.0, 0.0) + 40.0).min(max), a * v.len() as f32 + 24.0 + if varias { 10.0 } else { 0.0 });
-        if self.larg.v == 0.0 { (self.larg, self.alt) = (Anda::em(lw), Anda::em(lh)) }
-        self.larg.ir(lw, 0.26, Curva::Sai);
-        self.alt.ir(lh, 0.26, Curva::Sai);
-        let r = ret((w - self.larg.v) / 2.0, h - 46.0 - 28.0 - self.alt.v - 2.0, self.larg.v, self.alt.v);
-        let o = m * self.op_legenda.v;
-        if o > 0.01 {
-            ui.t.caixa(r, 20.0, fundo.alfa(if esc { 0.82 } else { 0.9 } * o));
-            ui.t.borda(r, 20.0, c.texto.alfa(if esc { 0.10 } else { 0.08 } * o));
-            let (mut y, mut ini, o) = (r.y + 12.0, 0, o * self.vira.v);
-            let (dita, falta, acao) = (c.texto.alfa(0.95 * o), c.texto.mistura(fundo, 0.62).alfa(o), c.texto.mistura(fundo, 0.35).alfa(o));
-            for s in &v {
-                let x = (w - p.media.largura(l, s, 15.0, 0.0)) / 2.0;
-                ui.t.moldada(&p.media, s, 15.0, 0.0, x, y, |k| match dito { None => acao, Some(d) if ini + k < d => dita, _ => falta });
-                (y, ini) = (y + a, ini + s.len() + 1);
-            }
-            if varias {
-                let k = self.pag.len() as f32;
-                for i in 0..self.pag.len() { ui.t.caixa(ret((w - k * 10.0 + 5.0) / 2.0 + i as f32 * 10.0, r.baixo() - 12.0, 5.0, 5.0), 2.5, c.texto.alfa(if i == n { 0.8 } else { 0.22 } * o)) }
+        // até que ponto da resposta já foi dito
+        let (s, dito) = if self.fase == Fase::Fora || !self.no_cartao { (self.corpo.clone(), None) }
+            else if self.fase == Fase::Erro { (self.recado.clone(), None) }
+            else {
+                let (a, b) = self.pag[n];
+                (self.palavras[a..b].join(" "), Some(self.palavras[a..self.ditas.clamp(a, b)].iter().map(|p| p.len() + 1).sum::<usize>()))
+            };
+        let titulo = self.etapa();
+        // trocou de assunto (não só cresceu): o texto novo surge de leve
+        if !s.starts_with(&self.corpo) || self.corpo.is_empty() || n != self.pagina { self.texto = Anda::em(0.0); self.texto.ir(1.0, 0.22, Curva::Sai) }
+        (self.corpo, self.titulo, self.pagina) = (s, titulo, n);
+        let v = if self.corpo.is_empty() { vec![] } else { p.media.quebrar(l, &self.corpo, CORPO, lw - ESQ - 52.0, 5) };
+        let varias = self.pag.len() > 1 && dito.is_some();
+        let alvo = (34.0 + p.forte.altura(ETAPA).0 + if v.is_empty() { 0.0 } else { 4.0 + p.media.altura(CORPO).0 * v.len() as f32 } + if varias { 12.0 } else { 0.0 }).max(84.0) + self.pe();
+        if self.alt.v == 0.0 { self.alt = Anda::em(alvo) }
+        self.alt.ir(alvo, 0.24, Curva::Sai);
+        let (c, o) = (ui.c, self.linha.v);
+        let r = ret(((w - lw) / 2.0).round(), h - 52.0 - self.alt.v + (1.0 - o) * 18.0, lw, self.alt.v);
+        let esc = c.escuro();
+        for i in 1..=5 { let k = i as f32 * 2.5; ui.t.caixa(ret(r.x - k, r.y - k + 4.0, r.w + 2.0 * k, r.h + 2.0 * k), 22.0 + k, Cor(0, 0, 0, 255).alfa(if esc { 0.07 } else { 0.022 } * o)) }
+        ui.t.caixa(r, 22.0, cartao(c).alfa(0.97 * o));
+        ui.t.borda(r, 22.0, c.texto.alfa(if esc { 0.12 } else { 0.08 } * o));
+        p.levar(ui, &[ret(r.x - 16.0, r.y - 14.0, r.w + 32.0, r.h + 34.0)]);
+        (r, ret(r.x + 4.0, r.y + ((r.h - self.pe()).clamp(0.0, 96.0) - 88.0) / 2.0, 88.0, 88.0), v, dito, varias)
+    }
+    fn escrever(&mut self, ui: &mut Ui, r: Ret, v: &[String], dito: Option<usize>, varias: bool) {
+        let (c, p, o) = (ui.c, self.p, self.linha.v);
+        let (l, erro, x) = (&p.letras, self.fase == Fase::Erro, r.x + ESQ);
+        let (fundo, a) = (cartao(c), p.media.altura(CORPO).0);
+        let vermelho = if c.escuro() { Cor(255, 150, 165, 255) } else { Cor(179, 38, 30, 255) };
+        let espera = self.no_cartao && (self.fase == Fase::Agindo || self.trabalhando());
+        let max = r.w - ESQ - 52.0;
+        let s = p.forte.quebrar(l, &self.titulo, ETAPA, max - 14.0, 1).pop().unwrap_or_default();
+        let altura = p.forte.altura(ETAPA).0 + if v.is_empty() { 0.0 } else { 4.0 + a * v.len() as f32 } + if varias { 12.0 } else { 0.0 };
+        let pe = self.pe();
+        let mut y = r.y + ((r.h - pe - altura) / 2.0).max(12.0);
+        let cor = if erro { vermelho } else { c.texto.mistura(fundo, 0.38) };
+        ui.t.moldada(&p.forte, &s, ETAPA, 0.1, x, y, |_| cor.alfa(o));
+        if espera {   // três pontos que respiram, um depois do outro
+            let px = x + p.forte.largura(l, &s, ETAPA, 0.1) + 6.0;
+            for i in 0..3 { let k = 0.25 + 0.75 * (0.5 + 0.5 * (self.tempo * 5.0 - i as f32 * 0.9).sin()); ui.t.caixa(ret(px + i as f32 * 6.0, y + p.forte.altura(ETAPA).0 * 0.56, 3.5, 3.5), 1.75, cor.alfa(k * o)) }
+        }
+        y += p.forte.altura(ETAPA).0 + 4.0;
+        let (dita, falta) = (c.texto.alfa(0.96 * o * self.texto.v), c.texto.mistura(fundo, 0.58).alfa(o * self.texto.v));
+        let leve = c.texto.mistura(fundo, 0.25).alfa(o * self.texto.v);
+        let mut ini = 0;
+        for s in v {
+            // cabe na altura de agora (o cartão ainda pode estar crescendo)
+            if y + a <= r.baixo() - 6.0 - pe { ui.t.moldada(&p.media, s, CORPO, 0.0, x, y, |k| match dito { None => leve, Some(d) if ini + k < d => dita, _ => falta }) }
+            (y, ini) = (y + a, ini + s.len() + 1);
+        }
+        if varias && self.alt.v >= self.alt.para - 1.0 {
+            for i in 0..self.pag.len() { ui.t.caixa(ret(x + i as f32 * 10.0, y + 6.0, 5.0, 5.0), 2.5, c.texto.alfa(if i == self.pagina { 0.8 } else { 0.22 } * o)) }
+        }
+        if pe > 0.0 && self.alt.v >= self.alt.para - 1.0 {
+            let mut bx = x;
+            for (i, (s, _)) in self.botoes.iter().enumerate() {
+                let lb = p.forte.largura(l, s, 13.5, 0.0) + 32.0;
+                let b = ret(bx, r.baixo() - pe - 2.0, lb, 36.0);
+                let em = ui.zona(b, Acao::Id(BOTOES[i]));
+                let (fundo_b, letra) = if i == 0 { (c.texto.alfa(if em { 1.0 } else { 0.9 } * o), fundo.alfa(o)) } else { (c.texto.alfa(if em { 0.16 } else { 0.08 } * o), c.texto.alfa(0.9 * o)) };
+                ui.t.caixa(b, 18.0, fundo_b);
+                ui.t.moldada(&p.forte, s, 13.5, 0.0, b.x + 16.0, b.y + (36.0 - p.forte.altura(13.5).0) / 2.0, |_| letra);
+                bx += lb + 8.0;
             }
         }
-        // o texto pode passar da caixa enquanto ela ainda está crescendo
-        p.levar(ui, &[ret((w - max.max(r.w)) / 2.0, r.y, max.max(r.w), lh.max(r.h))]);
-        ui.zona(r, Acao::Id("parar"));
-        self.legenda = self.fase.linha().then_some(r);
+        let k = ret(r.dir() - 42.0, r.y + 10.0, 32.0, 32.0);
+        let em = ui.zona(k, Acao::Id("parar"));
+        if em { ui.t.caixa(k, 16.0, c.texto.alfa(0.10 * o)) }
+        ui.t.simbolo('\u{F0156}', 15.0, c.texto.alfa(if em { 0.9 } else { 0.5 } * o), k);
+        p.levar(ui, &[r]);
+        self.cartao = (self.fase != Fase::Fora && self.no_cartao).then_some(r);
     }
 }
+/// Medidas do cartão: largura, começo do texto depois do orbe, e as duas letras.
+const LARGURA: f32 = 540.0;
+const ESQ: f32 = 96.0;
+const BOTOES: [&str; 2] = ["botao0", "botao1"];
+const ETAPA: f32 = 13.5;
+const CORPO: f32 = 16.0;
+fn cartao(c: &crate::dados::Tema) -> Cor { if c.escuro() { Cor(26, 26, 30, 255) } else { Cor(255, 255, 255, 255) } }
 /// O escurecido atrás de tudo, puxado para o fundo do tema.
 fn veu(c: &crate::dados::Tema, a: f32) -> Cor { if c.escuro() { Cor(5, 5, 13, 255).alfa(a) } else { Cor(247, 247, 250, 255).alfa(a * 0.92) } }
-/// O véu da linha `y0` ao pé da tela: opacidade a0 no alto, a1 em `meio` do caminho, a2 no pé.
-fn sombra(ui: &mut Ui, p: &Pecas, y0: usize, [a0, a1, a2]: [f32; 3], meio: f32) {
+/// O véu na tela toda: opacidade a0 no alto, a1 em `meio` do caminho, a2 no pé.
+fn sombra(ui: &mut Ui, p: &Pecas, [a0, a1, a2]: [f32; 3], meio: f32) {
     let c = veu(ui.c, 1.0);
     let forca = c.3 as f32 / 255.0;
     let (pw, ph) = (ui.t.pm.width() as i32, ui.t.pm.height() as i32);
     if let Some(d) = p.direto() {
         let n = |v: u8| v as f32 / 255.0;
-        return d.gpu.pintar(&d.veu, &[n(c.0), n(c.1), n(c.2), a0 * forca, a1 * forca, a2 * forca, meio], [1.0, 1.0, 0.0, 0.0], [0, y0 as i32, pw, ph - y0 as i32]);
+        return d.gpu.pintar(&d.veu, &[n(c.0), n(c.1), n(c.2), a0 * forca, a1 * forca, a2 * forca, meio], [1.0, 1.0, 0.0, 0.0], [0, 0, pw, ph]);
     }
-    let f = |y: f32| { let k = (y - y0 as f32) / (ph as f32 - y0 as f32); if k < meio { a0 + (a1 - a0) * k / meio } else { a1 + (a2 - a1) * (k - meio) / (1.0 - meio) } };
+    let f = |y: f32| { let k = y / ph as f32; if k < meio { a0 + (a1 - a0) * k / meio } else { a1 + (a2 - a1) * (k - meio) / (1.0 - meio) } };
     let lw = ui.t.pm.width() as usize * 4;
-    for (y, l) in ui.t.pm.data_mut().chunks_exact_mut(lw).enumerate().skip(y0) {
+    for (y, l) in ui.t.pm.data_mut().chunks_exact_mut(lw).enumerate() {
         let a = f(y as f32 + 0.5) * forca;
         if a <= 0.002 { continue }
         let (q, r) = ([c.0 as f32 * a, c.1 as f32 * a, c.2 as f32 * a, 255.0 * a].map(|v| (v + 0.5) as u32), 255 - (255.0 * a + 0.5) as u32);
@@ -308,10 +373,12 @@ fn sombra(ui: &mut Ui, p: &Pecas, y0: usize, [a0, a1, a2]: [f32; 3], meio: f32) 
 }
 impl Cena for Draco {
     fn fim(&self) -> Option<i32> { self.fim }
-    fn tocavel(&self) -> Option<Ret> { self.legenda }
+    fn tocavel(&self) -> Option<Ret> { self.cartao }
     fn mao(&self) -> bool { true }
     fn gpu(&self) -> Option<&'static Gpu> { self.p.gpu.as_ref().map(|p| &p.gpu) }
-    fn clique(&mut self, a: Option<Acao>) { if a == Some(Acao::Id("parar")) { soltar(&["draco", "cancel"]); self.ir(Fase::Fora) } }
+    fn clique(&mut self, a: Option<Acao>) { if a == Some(Acao::Id("parar")) { soltar(&["draco", "cancel"]); self.ir(Fase::Fora) }
+        else if let Some(Acao::Id(b)) = a { if let Some((_, cmd)) = BOTOES.iter().position(|x| *x == b).and_then(|i| self.botoes.get(i)) { soltar(&["draco", cmd]); self.ir(Fase::Fora) } }
+    }
     fn passo(&mut self) -> Option<Duration> {
         self.ler();
         self.ler_voz();
@@ -325,54 +392,48 @@ impl Cena for Draco {
         ui.t.letras = &p.letras;
         let (w, h, e) = (o.w, o.h, ui.t.esc);
         self.andar(h);
-        let (g, m, mut buf) = (self.grande.v, self.linha.v, std::mem::take(&mut self.buf));
-        let (pw, ph) = (ui.t.pm.width(), ui.t.pm.height());
+        let (g, m) = (self.grande.v, self.linha.v);
         if g > 0.01 {
-            sombra(ui, p, 0, [0.34 * g, 0.46 * g, 0.64 * g], 0.55);
+            sombra(ui, p, [0.34 * g, 0.46 * g, 0.64 * g], 0.55);
             let b = self.borda.v * g;
             if b > 0.01 {
+                let (pw, ph) = (ui.t.pm.width(), ui.t.pm.height());
                 match &p.gpu {
                     Some(d) => {
                         let (v, tudo) = ([b, self.tempo, self.nivel, w / h], [1.0, 1.0, 0.0, 0.0]);
                         if d.gpu.direto() { d.gpu.pintar(&d.borda, &v, tudo, [0, 0, pw as i32, ph as i32]) }
-                        else if d.gpu.desenhar(&d.borda, &v, tudo, pw, ph, &mut buf) { ui.t.sobrepor(&buf, pw as i32, 0, 0) }
+                        else if d.gpu.desenhar(&d.borda, &v, tudo, pw, ph, &mut self.buf) { ui.t.sobrepor(&self.buf, pw as i32, 0, 0) }
                     }
                     None => beirada(&mut ui.t.pm, e, self.tempo, self.nivel, b),
                 }
             }
             self.palco(ui, w, h);
         }
-        // efeito numa área em pontos quebrados: a caixa em pixels cobre a área e as coordenadas compensam a sobra
-        let mut efeito = |ui: &mut Ui, qual: usize, v: &[f32], r: Ret, cpu: &dyn Fn() -> Option<Pixmap>| {
-            let (x, y, lw, lh) = (r.x * e, r.y * e, r.w * e, r.h * e);
-            let (ix, iy) = (x.floor(), y.floor());
-            let (bw, bh) = ((x + lw).ceil() - ix, (y + lh).ceil() - iy);
-            if let Some(d) = &p.gpu {
-                let (qual, onde) = ([&d.orbe, &d.fios][qual], [bw / lw, bh / lh, (ix - x) / lw, (iy - y) / lh]);
-                if d.gpu.direto() { d.gpu.pintar(qual, v, onde, [ix as i32, iy as i32, bw as i32, bh as i32]) }
-                else if d.gpu.desenhar(qual, v, onde, bw as u32, bh as u32, &mut buf) { ui.t.sobrepor(&buf, bw as i32, ix as i32, iy as i32) }
-            } else if let Some(d) = cpu() {
-                let k = lw / d.width() as f32;
-                ui.t.pm.draw_pixmap(0, 0, d.as_ref(), &PixmapPaint { opacity: v[0].clamp(0.0, 1.0), quality: FilterQuality::Bilinear, ..Default::default() }, Transform::from_scale(k, k).post_translate(x, y), None)
-            }
-        };
-        let (tp, lv) = (self.tempo, self.nivel);
-        if self.orbe.v > 0.01 {
-            let (l, pensa, giro) = (self.lado.v.max(1.0), self.pensa.v, self.giro);
-            efeito(ui, 0, &[self.orbe.v, tp, lv, pensa, giro], ret((w - l) / 2.0, self.y.v, l, l), &|| orbe(((l / 2.5) as u32).clamp(20, 176), tp, lv, pensa, giro));
+        self.cartao = None;
+        let cartao = (m > 0.01).then(|| self.fundo(ui, w, h));
+        // o orbe: no meio da tela, no cartão, ou no caminho entre os dois
+        let (k, lado) = (self.voo.v, self.lado.v.max(1.0));
+        let meio = (w / 2.0, h * 0.45, lado);
+        let (cx, cy, lo) = match &cartao { Some((_, q, ..)) => { let i = |a: f32, b: f32| a + (b - a) * k; (i(meio.0, q.x + q.w / 2.0), i(meio.1, q.y + q.h / 2.0), i(meio.2, q.w)) } None => meio };
+        let lugar = ret(cx - lo / 2.0, cy - lo / 2.0, lo, lo);
+        // área em pontos quebrados: a caixa em pixels cobre a área e as coordenadas compensam a sobra
+        let vals = [self.vis.v, self.tempo, self.nivel, self.pensa.v, self.giro];
+        let (x, y, l) = (lugar.x * e, lugar.y * e, lugar.w * e);
+        let (ix, iy) = (x.floor(), y.floor());
+        let (bw, bh) = ((x + l).ceil() - ix, (y + l).ceil() - iy);
+        if let Some(d) = &p.gpu {
+            let onde = [bw / l, bh / l, (ix - x) / l, (iy - y) / l];
+            if d.gpu.direto() { d.gpu.pintar(&d.orbe, &vals, onde, [ix as i32, iy as i32, bw as i32, bh as i32]) }
+            else if d.gpu.desenhar(&d.orbe, &vals, onde, bw as u32, bh as u32, &mut self.buf) { ui.t.sobrepor(&self.buf, bw as i32, ix as i32, iy as i32) }
+        } else if let Some(d) = orbe(((l / if l > 176.0 { 2.5 } else { 1.0 }) as u32).clamp(20, 176), self.tempo, self.nivel, self.pensa.v, self.giro) {
+            let k = l / d.width() as f32;
+            ui.t.pm.draw_pixmap(0, 0, d.as_ref(), &PixmapPaint { opacity: self.vis.v.clamp(0.0, 1.0), quality: FilterQuality::Bilinear, ..Default::default() }, Transform::from_scale(k, k).post_translate(x, y), None)
         }
-        self.legenda = None;
-        if m > 0.01 {
-            sombra(ui, p, (ph as f32 - 150.0 * e).max(0.0) as usize, [0.0, 0.2 * m, 0.4 * m], 0.5);
-            let (lw, abre) = ((w * 0.42).min(460.0), self.abre.v);
-            efeito(ui, 1, &[m, tp, lv, abre], ret((w - lw) / 2.0, h - 46.0 - 28.0, lw, 56.0), &|| onda(lw as u32, 56, tp, lv, abre));
-            self.legenda(ui, w, h);
-        }
-        self.buf = buf;
+        if let Some((r, _, v, dito, varias)) = cartao { self.escrever(ui, r, &v, dito, varias) }
     }
 }
 
-// ── sem placa de vídeo: os mesmos cálculos de orb.frag, edge.frag e wave.frag, mais grossos ─────────
+// ── sem placa de vídeo: os mesmos cálculos de orb.frag e edge.frag, mais grossos ─────────
 fn ruido(x: f32, y: f32) -> f32 {
     let (ix, iy) = (x.floor(), y.floor());
     let (fx, fy) = (x - ix, y - iy);
@@ -438,30 +499,7 @@ fn orbe(n: u32, t: f32, lv: f32, pensa: f32, giro: f32) -> Option<Pixmap> {
     }
     Some(p)
 }
-fn onda(w: u32, h: u32, t: f32, lv: f32, abre: f32) -> Option<Pixmap> {
-    let mut p = Pixmap::new(w.max(1), h)?;
-    let (alcance, amp) = (abre.max(0.001) * 0.5, 0.05 + lv * 0.36);
-    let fios = [(1.0, 14.0, 3.1, 0.0, [0.2, 0.8, 1.0]), (0.8, 19.0, -2.4, 1.7, [0.65, 0.35, 1.0]), (0.6, 11.0, 4.2, 3.9, [1.0, 0.35, 0.65])];
-    let d = p.data_mut();
-    for x in 0..w {
-        let ux = (x as f32 + 0.5) / w as f32;
-        let z = ux - 0.5;
-        if z.abs() > alcance { continue }
-        let env = (z / alcance * TAU / 4.0).cos().max(0.0).powf(1.6);
-        let ys = fios.map(|(k, f, v, a, _)| 0.5 + amp * k * env * (ux * f + t * v + a).sin());
-        for y in 0..h {
-            let uy = (y as f32 + 0.5) / h as f32;
-            let mut c = [0.0f32; 3];
-            for (yy, f) in ys.iter().zip(&fios) { let d = (uy - yy).abs(); let v = (exp(-d * d / 0.00045) + exp(-d * 9.0) * 0.35) * env; for k in 0..3 { c[k] += f.4[k] * v } }
-            // some antes da borda da faixa
-            let some = (uy.min(1.0 - uy) * 6.0).min(1.0);
-            let q = &mut d[((y * w + x) * 4) as usize..][..4];
-            for k in 0..3 { q[k] = (c[k].min(1.0) * some * 255.0) as u8 }
-            q[3] = (c[0].max(c[1]).max(c[2]).min(1.0) * some * 255.0) as u8;
-        }
-    }
-    Some(p)
-}
+
 /// Luz correndo pelas beiradas da tela: a cor muda ao longo da volta, o brilho cai para dentro.
 fn beirada(pm: &mut Pixmap, esc: f32, t: f32, lv: f32, forca: f32) {
     let (w, h) = (pm.width() as usize, pm.height() as usize);
@@ -519,9 +557,8 @@ pub fn rodar() -> i32 {
         let fim = Instant::now() + Duration::from_secs(15);
         while std::fs::metadata(p.join("orb.cmd")).map_or(0, |m| m.len()) == tam { if Instant::now() > fim { let _ = std::fs::remove_file(p.join("orb.pid")); return 0 } std::thread::sleep(Duration::from_millis(8)) }
         let z = || Anda::em(0.0);
-        let mut d = Draco { fase: Fase::Fora, ouvido: String::new(), acao: String::new(), palavras: vec![], pag: vec![], recado: String::new(), visto, tam_cmd: tam, marco: marco.clone(), some: None, saiu: None, ultimo: None, tempo: 0.0, giro: 0.0, nivel: 0.0,
-            alvo: Default::default(), mic: None, voz: None, fala_ini: None, fala_ms: 300.0, marcas: vec![], ditas: 0, grande: z(), orbe: z(), linha: z(), borda: z(), pensa: z(), abre: z(), y: z(), lado: Mola { v: 0.0, vel: 0.0, sobra: 0.0 },
-            op_ouvido: z(), op_rotulo: z(), rotulo: String::new(), op_legenda: z(), larg: z(), alt: z(), pagina: 0, vira: Anda::em(1.0), buf: vec![], legenda: None, p: pecas, fim: None };
+        let mut d = Draco { fase: Fase::Fora, ouvido: String::new(), acao: String::new(), palavras: vec![], pag: vec![], recado: String::new(), botoes: vec![], visto, tam_cmd: tam, marco: marco.clone(), some: None, saiu: None, ultimo: None, tempo: 0.0, giro: 0.0, nivel: 0.0,
+            alvo: Default::default(), mic: None, voz: None, agindo: false, fala_ini: None, fala_ms: 300.0, marcas: vec![], ditas: 0, no_cartao: false, voo: z(), grande: z(), linha: z(), borda: z(), lado: Mola { v: 0.0, vel: 0.0, sobra: 0.0 }, op_ouvido: z(), op_rotulo: z(), rotulo: String::new(), vis: z(), pensa: z(), alt: z(), texto: Anda::em(1.0), corpo: String::new(), titulo: String::new(), pagina: 0, buf: vec![], cartao: None, p: pecas, fim: None };
         let antes = (visto, 0);
         d.ler();
         (visto, tam) = (d.visto, d.tam_cmd);

@@ -1,14 +1,14 @@
-//! A janela do Draco, o assistente de voz: boas-vindas, qual IA responde, a voz, as permissões, o
-//! reconhecimento de fala e a memória. Janela própria (`configuracoes draco`), sem a barra lateral.
-//! Tudo passa pelo `config.py` do Draco; aqui só se mostra e se escolhe. As chaves vão pela entrada padrão
-//! do comando (nunca na linha de comando) e não voltam para a tela.
+//! A tela do Draco, o assistente de voz, em tela cheia: na primeira vez um passo a passo (conhecer, escolher a IA,
+//! escolher a voz, experimentar); depois, um menu ao lado com cada assunto. Janela própria (`configuracoes draco [parte]`).
+//! As IAs são as do app "Agentes de IA". Tudo passa pelo `config.py` do Draco; aqui só se mostra e se escolhe. As chaves
+//! vão pela entrada padrão do comando (nunca na linha de comando) e não voltam para a tela.
 use super::*;
 use serde_json::Value;
 use smithay_client_toolkit::seat::keyboard::Keysym;
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 fn config_py() -> String { std::env::var("DRACO_CONFIG_PY").unwrap_or_else(|_| "/usr/share/draco/lib/config.py".into()) }
-/// Por que a janela abriu (F10 sem nenhuma IA pronta): o Draco deixa o texto aqui.
+/// Por que a janela abriu (sem IA pronta, ou o limite acabou): o Draco deixa o texto aqui.
 fn motivo() -> String {
     let p = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or("/tmp".into())).join("draco/motivo");
     let s = std::fs::read_to_string(&p).unwrap_or_default();
@@ -25,25 +25,30 @@ fn config(args: &[&str], entrada: Option<String>) -> Tarefa<String> {
         f.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
     })
 }
+fn com_fala<'a>(a: &[&'a str], fala: bool) -> Vec<&'a str> { a.iter().copied().chain(fala.then_some("--fala")).collect() }
 /// Texto do config.py no idioma da pessoa, com a primeira letra maiúscula.
-fn dizer(s: &str) -> String { let s = t(s); let mut c = s.chars(); c.next().map(|p| p.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+fn dizer(s: &str) -> String { let s = t(s); if s.contains('@') { return s } let mut c = s.chars(); c.next().map(|p| p.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
 fn st<'a>(v: &'a Value, ch: &str) -> &'a str { v[ch].as_str().unwrap_or("") }
 fn sim(v: &Value, ch: &str) -> bool { v[ch].as_bool().unwrap_or(false) }
 
 pub const GLIFO: char = MICROPHONE;
 const ICONE: &str = "/usr/share/icons/hicolor/scalable/apps/com.simba.Draco.svg";
-const AVISO_GRATIS: &str = "No modo grátis o provedor pode usar suas conversas para melhorar os modelos. Para privacidade, conecte sua conta.";
+const AVISO_GRATIS: &str = "No modo grátis o provedor pode usar suas conversas para melhorar os modelos. Para privacidade, use a sua conta ou a IA local.";
 const PONTOS: f32 = 23.0;
 
-enum Depois { Nada, Testar(String), Resultado(String), Falar, Comecar(String), Comecou }
+enum Depois { Nada, Testar(String), TestarFala(String), Resultado(String), Falar }
 #[derive(Clone)]
 enum Estado { Ocupado(String), Certo(String), Errado(String) }
-#[derive(Clone, PartialEq)]
-enum Comeco { Nao, Ocupado, Erro(String) }
 #[derive(Clone, Copy, PartialEq)]
 enum Tom { Ocupado, Certo, Errado, Aviso, Info }
 #[derive(Clone, Copy, PartialEq)]
 enum Etiqueta { Realce, Bom, Neutra }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Aba { Inicio, Ia, Voz, Microfone, Permissoes, Atalhos }
+const ABAS: [(Aba, &str, char); 6] = [(Aba::Inicio, "Início", HOME), (Aba::Ia, "Inteligência", CREATION), (Aba::Voz, "Voz", VOLUME_HIGH), (Aba::Microfone, "Microfone", MICROPHONE),
+    (Aba::Permissoes, "Permissões e memória", SHIELD), (Aba::Atalhos, "Como usar", KEYBOARD_OUTLINE)];
+/// Coisas para pedir, mostradas como exemplo: tocar faz de verdade.
+const PEDIDOS: [(&str, char); 6] = [("Que horas são?", CLOCK_OUTLINE), ("Abaixa o volume", VOLUME_LOW), ("Me avisa em 20 minutos", BELL), ("Vai chover hoje?", WEATHER_SUNNY), ("Toca uma música calma", MUSIC), ("Abre o navegador", WEB)];
 
 // ── peças desta janela ──────────────────────────────────────────────────────
 fn bom(c: &Tema) -> Cor { if c.sucesso == c.realce { if c.escuro { Cor(0x6e, 0xe7, 0xa8, 255) } else { Cor(0x1f, 0x8a, 0x4c, 255) } } else { c.sucesso } }
@@ -119,7 +124,6 @@ impl Kit<'_, '_> {
         self.m.alturas.insert(id, n);
         if v < 1.0 { self.y = y + n * v }
     }
-    fn risco(&mut self) { let r = self.reservar(1.0); if self.visivel(r) { let c = self.c.linha; self.t.caixa(r, 0.0, c) } }
     /// Botão encostado à direita de `dir`, no meio de (y, h); `px` 12 = o pequeno. Devolve (tocado, onde começa).
     #[allow(clippy::too_many_arguments)]
     fn botao_dir(&mut self, dir: f32, y: f32, h: f32, s: &str, g: char, px: f32, tipo: Tipo, hab: bool, ocupado: bool) -> (bool, f32) {
@@ -137,24 +141,71 @@ impl Kit<'_, '_> {
     }
 }
 
+impl Kit<'_, '_> {
+    /// Título grande da parte e a frase embaixo.
+    fn titulo_grande(&mut self, s: &str, sub: &str) {
+        let c = self.c;
+        let (x, w) = (self.x, self.w);
+        self.y += self.bloco(s, T_TITULAO, true, c.texto, x, self.y, w, Al::Esq) + 4.0;
+        if !sub.is_empty() { self.y += self.bloco(sub, T_SUBTITULO, false, c.texto2, x, self.y, w, Al::Esq) }
+        self.espaco(20.0);
+    }
+    /// A logo da IA num quadrado.
+    fn logo(&mut self, a: &Value, r: Ret) {
+        let c = self.c;
+        if !self.visivel(r) { return }
+        self.t.caixa(r, c.raio_pequeno + 4.0, c.superficie_max);
+        let (arq, d) = (st(a, "icone"), ret_meio(r, r.w * 0.58, r.w * 0.58));
+        if arq.is_empty() { self.glifo(if st(a, "base") == "nuvem" { CLOUD } else { CREATION }, r.w * 0.5, c.texto, r) }
+        else if arq.ends_with("-symbolic.svg") { self.t.imagem_de(arq, d, c.texto) } else { self.t.imagem(arq, d, 1.0) }
+    }
+    /// Tecla desenhada; devolve a largura.
+    fn tecla(&mut self, x: f32, y: f32, s: &str, h: f32) -> f32 {
+        let c = self.c;
+        let px = if h > 40.0 { 20.0 } else { 12.0 };
+        let q = ret(x, y, (self.largura(s, px, true) + h * 0.62).max(h + 2.0), h);
+        let raio = if h > 40.0 { c.raio_pequeno + 4.0 } else { (c.raio_pequeno - 1.0).max(0.0) };
+        if self.visivel(q) { self.t.caixa(ret(q.x, q.y + 2.0, q.w, q.h), raio, c.linha_forte); self.t.caixa(q, raio, c.superficie_alta); self.t.borda(q, raio, c.linha_forte) }
+        self.texto(s, px, true, c.texto, q, Al::Meio);
+        q.w
+    }
+    /// Cartão que se toca: fundo, borda e o brilho do mouse.
+    fn cartao_vivo(&mut self, r: Ret, marcado: bool, toca: bool) {
+        let c = self.c;
+        if !self.visivel(r) { return }
+        let em = if toca { self.acender(r) } else { 0.0 };
+        self.t.caixa(r, c.raio_grande, if marcado { c.superficie.mistura(c.realce, 0.06) } else { entre(c.superficie, c.superficie_alta, em) });
+        self.t.borda(r, c.raio_grande, if marcado { c.realce.alfa(0.8) } else { entre(c.linha, c.linha_forte, em) });
+    }
+    /// `n` colunas iguais em linhas de altura `h`; `f` recebe cada área.
+    fn grade(&mut self, total: usize, min: f32, h: f32, mut f: impl FnMut(&mut Self, usize, Ret)) {
+        if total == 0 { return }
+        let n = (((self.w + 12.0) / (min + 12.0)).floor() as usize).clamp(1, 4).min(total.max(2));
+        let w = (self.w - 12.0 * (n as f32 - 1.0)) / n as f32;
+        let (x, y) = (self.x, self.y);
+        for i in 0..total { f(self, i, ret(x + (i % n) as f32 * (w + 12.0), y + (i / n) as f32 * (h + 12.0), w, h)) }
+        self.y = y + total.div_ceil(n) as f32 * (h + 12.0);
+    }
+}
+
 pub fn nova() -> Box<dyn Pagina> {
-    Box::new(Draco { s: Value::Null, lendo: config(&["status"], None), acoes: vec![], res: HashMap::new(), chave: HashMap::new(),
-        lista: false, avancado: false, pular: false, comeco: Comeco::Nao, festa: false, estava: true, ir_para: String::new(),
-        modelos: HashMap::new(), escolhendo: String::new(), filtro: String::new(), memoria: None, motivo: motivo(), falhou: false })
+    Box::new(Draco { s: Value::Null, lendo: config(&["status"], None), acoes: vec![], res: HashMap::new(), chave: HashMap::new(), aba: Aba::Inicio, trocou: false,
+        passo: 0, direto: false, rever: false, esperando: None, conferir: Instant::now(), avancado: false, modelos: HashMap::new(), escolhendo: String::new(), filtro: String::new(),
+        memoria: None, motivo: motivo(), falhou: false })
 }
 struct Draco {
     s: Value, lendo: Tarefa<String>, acoes: Vec<(Depois, Tarefa<String>)>,
-    /// resultado do último teste de cada serviço
+    /// resultado do último teste de cada IA ou serviço
     res: HashMap<String, Estado>,
     /// o que se digita no campo da chave de cada serviço
     chave: HashMap<String, String>,
-    /// lista de IAs aberta, parte avançada aberta, boas-vindas dispensadas
-    lista: bool, avancado: bool, pular: bool,
-    comeco: Comeco,
-    /// acabou de ficar pronto (mostra "Tudo pronto!") e se já estava antes
-    festa: bool, estava: bool,
-    /// parte que pediram para mostrar ao abrir
-    ir_para: String,
+    /// parte aberta; acabou de trocar (volta ao alto)
+    aba: Aba, trocou: bool,
+    /// passo da primeira vez; pediram uma parte direto (pula as boas-vindas)
+    passo: usize, direto: bool, rever: bool,
+    /// IA que a pessoa está conectando ou instalando noutra janela, desde quando
+    esperando: Option<(String, Instant)>, conferir: Instant,
+    avancado: bool,
     /// modelos de cada serviço, qual lista está aberta e o que se busca nela
     modelos: HashMap<String, Tarefa<String>>, escolhendo: String, filtro: String,
     memoria: Option<f32>, motivo: String, falhou: bool,
@@ -166,68 +217,87 @@ impl Draco {
         self.res.insert(id.into(), Estado::Ocupado(t("Testando…")));
         self.agir(&["testar", id], None, Depois::Resultado(id.into()));
     }
+    fn testar_fala(&mut self, id: &str) {
+        self.res.insert(id.into(), Estado::Ocupado(t("Testando…")));
+        self.agir(&["testar", id, "--fala"], None, Depois::Resultado(id.into()));
+    }
     fn ouvir(&mut self, id: &str) {
         self.res.insert(id.into(), Estado::Ocupado(t("Fale no microfone por 4 segundos…")));
         self.agir(&["ouvir", "4", id], None, Depois::Resultado(id.into()));
     }
     fn ocupado(&self, id: &str) -> bool { matches!(self.res.get(id), Some(Estado::Ocupado(_))) }
-    fn ouvindo(&self) -> bool { self.res.values().any(|e| matches!(e, Estado::Ocupado(m) if *m == t("Fale no microfone por 4 segundos…"))) }
-    fn escolher(&mut self, p: &Value, chave: &str) {
+    fn escolher_fala(&mut self, p: &Value) {
         let id = st(p, "id").to_string();
-        // só testa já quando há o que testar
-        let testa = (!sim(p, "precisa_chave") || sim(p, "tem_chave")) && !sim(p, "login");
-        self.agir(&["set", chave, &id], None, if testa { Depois::Testar(id.clone()) } else { Depois::Nada });
-        let campo = if chave == "CEREBRO" { "cerebro" } else { "transcricao" };
-        self.s[campo] = serde_json::json!({"id": id, "ok": false, "msg": ""});
+        let testa = !sim(p, "precisa_chave") || sim(p, "tem_chave");
+        self.agir(&["set", "TRANSCRICAO", &id], None, if testa { Depois::TestarFala(id.clone()) } else { Depois::Nada });
+        self.s["transcricao"] = serde_json::json!({"id": id, "ok": false, "msg": ""});
     }
-    fn entrar(&mut self, id: &str) {
-        self.res.insert(id.into(), Estado::Ocupado(t("Termine o login no navegador…")));
-        self.agir(&["login"], None, Depois::Testar(id.into()));
+    /// A IA passa a ser esta, e já responde um teste curto.
+    fn usar(&mut self, id: &str) {
+        self.motivo.clear();
+        self.escolhendo.clear();
+        self.s["cerebro"] = Value::String(id.into());
+        self.res.insert(id.into(), Estado::Ocupado(t("Testando…")));
+        self.agir(&["usar", id], None, Depois::Testar(id.into()));
     }
-    fn gratis(&self) -> Option<Value> { self.s["cerebros"].as_array()?.iter().find(|p| sim(p, "semConta")).cloned() }
-    fn comecar(&mut self) {
-        if self.comeco == Comeco::Ocupado { return }
-        let Some(p) = self.gratis() else { return };
-        let id = st(&p, "id").to_string();
-        self.comeco = Comeco::Ocupado;
-        self.agir(&["set", "CEREBRO", &id], None, Depois::Comecar(id.clone()));
+    fn ia(&self) -> Option<Value> { let id = st(&self.s, "cerebro"); self.s["agentes"].as_array()?.iter().find(|a| st(a, "id") == id).cloned() }
+    /// Abre noutra janela o que falta (entrar, instalar, baixar) e fica de olho: quando der certo, passa a usar.
+    fn resolver(&mut self, a: &Value) {
+        let id = st(a, "id").to_string();
+        match st(a, "estado") {
+            "entrar" => soltar(&["agentes", "entrar", &id]),
+            "instalar" => soltar(&["agentes", "instalar", &id]),
+            "baixar" => soltar(&["simba-agentes", "--central", "ia"]),
+            _ => soltar(&["simba-agentes", "--central", "nuvem"]),
+        }
+        (self.esperando, self.conferir) = (Some((id, Instant::now())), Instant::now());
     }
-    fn dispensar(&mut self) { self.comeco = Comeco::Nao; self.pular = true; self.lista = true }
-    /// As boas-vindas aparecem só enquanto nenhuma IA foi escolhida.
-    fn boas_vindas(&self) -> bool { self.s.is_object() && (self.comeco != Comeco::Nao || (!self.pular && !sim(&self.s["cerebro"], "ok") && st(&self.s["cerebro"], "id").is_empty())) }
-    fn receber(&mut self) {
+    fn primeira_vez(&self) -> bool { self.s.is_object() && (self.rever || !self.direto && !sim(&self.s, "apresentado")) }
+    fn ir(&mut self, a: Aba) { if self.aba != a { (self.aba, self.trocou) = (a, true); self.escolhendo.clear() } }
+    fn escolher_voz(&mut self, v: &Value) {
+        let id = st(v, "id").to_string();
+        self.s["voz"] = Value::String(id.clone());
+        if !sim(v, "pronta") && self.s["vozBaixando"].is_null() { soltar(&["python3", &config_py(), "voz-baixar"]); self.s["vozBaixando"] = serde_json::json!(0.0) }
+        self.agir(&["set", "VOZ", &id], None, if sim(v, "pronta") { Depois::Falar } else { Depois::Nada });
+    }
+    fn receber(&mut self, k: &mut Kit) {
         if let Some(o) = self.lendo.pronta() {
             match serde_json::from_str::<Value>(o.trim()) {
-                Ok(v) if v.is_object() => {
-                    let pronto = sim(&v, "pronto");
-                    if self.s.is_object() && !self.estava && pronto && self.comeco == Comeco::Nao { self.festa = true }
-                    self.estava = pronto;
-                    self.s = v;
-                    self.falhou = false;
-                }
-                _ => self.falhou = true,
+                Ok(v) if v.is_object() => { self.s = v; self.falhou = false }
+                _ => self.falhou = !self.s.is_object(),
             }
             self.lendo = Tarefa::vazia();
+            // o que se esperava noutra janela ficou pronto
+            if let Some((id, _)) = self.esperando.clone() {
+                let ok = self.s["agentes"].as_array().into_iter().flatten().any(|a| st(a, "id") == id && st(a, "estado") == "pronto");
+                if ok { self.esperando = None; self.usar(&id); k.confirmar(&t("Pronto! O Draco já usa essa IA."), CHECK_CIRCLE) }
+            }
         }
         let mut prontas = vec![];
         self.acoes.retain_mut(|(d, a)| match a.pronta() { Some(o) => { prontas.push((std::mem::replace(d, Depois::Nada), std::mem::take(o))); false } None => true });
-        if prontas.is_empty() { return }
+        let chegou = !prontas.is_empty();
         for (d, o) in prontas {
             let v: Value = serde_json::from_str(o.trim()).unwrap_or(Value::Null);
             match d {
                 Depois::Nada => {}
                 Depois::Testar(id) => self.testar(&id),
+                Depois::TestarFala(id) => self.testar_fala(&id),
                 Depois::Resultado(id) => {
                     let m = dizer(v["msg"].as_str().unwrap_or("não respondeu"));
                     self.res.insert(id, if sim(&v, "ok") { Estado::Certo(m) } else { Estado::Errado(m) });
                 }
                 Depois::Falar => soltar(&["draco", "say", &t("Oi! Essa é a minha voz agora.")]),
-                // na primeira vez o teste instala o que falta, então pode levar um minuto
-                Depois::Comecar(id) => self.agir(&["testar", &id], None, Depois::Comecou),
-                Depois::Comecou => if sim(&v, "ok") { (self.comeco, self.pular, self.festa) = (Comeco::Nao, true, true) } else { self.comeco = Comeco::Erro(v["msg"].as_str().unwrap_or("não respondeu").into()) },
             }
         }
-        self.lendo = config(&["status"], None);
+        // alguém mexe noutra janela, ou a voz está baixando: confere de tempos em tempos
+        if self.esperando.as_ref().is_some_and(|e| e.1.elapsed().as_secs() > 1200) { self.esperando = None }
+        let baixando = !self.s["vozBaixando"].is_null() && self.s.is_object();
+        let cada = if baixando { 1500 } else { 4000 };
+        if self.esperando.is_some() || baixando {
+            k.atualizar_em(cada);
+            if self.conferir.elapsed().as_millis() as u64 >= cada && !self.lendo.rodando() { self.conferir = Instant::now(); self.lendo = config(&["status"], None) }
+        }
+        if chegou { self.lendo = config(&["status"], None) }
     }
     /// O que dizer de um serviço: o último teste ou o que o Draco já sabe dele.
     fn situacao(&self, id: &str, sabido: Option<&Value>) -> (Tom, String) {
@@ -240,13 +310,244 @@ impl Draco {
         }
     }
 
+
+    // ── inteligência ────────────────────────────────────────────────────────
+    /// O estado de uma IA em poucas palavras.
+    fn estado_ia(&self, a: &Value) -> (Tom, String) {
+        let id = st(a, "id");
+        if let Some(e) = self.res.get(id) { return match e { Estado::Ocupado(m) => (Tom::Ocupado, m.clone()), Estado::Certo(m) => (Tom::Certo, m.clone()), Estado::Errado(m) => (Tom::Errado, m.clone()) } }
+        if sim(a, "instalando") { return (Tom::Ocupado, t("Instalando…")) }
+        if self.esperando.as_ref().is_some_and(|e| e.0 == id) { return (Tom::Ocupado, t("Esperando você terminar na outra janela…")) }
+        if !sim(a, "serve") { return (Tom::Aviso, t("Não funciona no modo só assistente de voz")) }
+        (match st(a, "estado") { "pronto" => Tom::Certo, "esgotado" => Tom::Aviso, _ => Tom::Info }, dizer(st(a, "msg")))
+    }
+    fn cartao_ia(&mut self, k: &mut Kit, a: &Value, r: Ret) {
+        if !k.visivel(r) { return }
+        let c = k.c;
+        let (id, estado) = (st(a, "id").to_string(), st(a, "estado"));
+        let usando = id == st(&self.s, "cerebro");
+        let pronta = matches!(estado, "pronto" | "esgotado") && sim(a, "serve");
+        k.cartao_vivo(r, usando, pronta && !usando);
+        k.logo(a, ret(r.x + 18.0, r.y + 18.0, 44.0, 44.0));
+        let nome = t(st(a, "nome"));
+        let x = r.x + 76.0;
+        k.texto(&nome, T_TITULO, true, c.texto, ret(x, r.y + 18.0, r.dir() - x - 12.0, 22.0), Al::Esq);
+        let mut ex = x;
+        if usando { ex = k.etiqueta(ex, r.y + 42.0, &t("em uso"), Etiqueta::Realce) }
+        if sim(a, "gratis") { ex = k.etiqueta(ex, r.y + 42.0, &t("grátis"), Etiqueta::Bom) }
+        if sim(a, "local") { ex = k.etiqueta(ex, r.y + 42.0, &t("sem internet"), Etiqueta::Neutra) }
+        if ex == x || (usando && r.dir() - ex > 120.0) { let m = k.t.letras.cortar(&t(st(a, "modelo")), 12.0, false, r.dir() - ex - 16.0); k.texto(&m, 12.0, false, c.texto3, ret(ex, r.y + 42.0, r.dir() - ex - 12.0, 20.0), Al::Esq); }
+        k.bloco(&t(st(a, "sobre")), 12.0, false, c.texto2, r.x + 18.0, r.y + 74.0, r.w - 36.0, Al::Esq);
+        // embaixo: como está, e o que fazer
+        let (tom, m) = self.estado_ia(a);
+        let ocupado = tom == Tom::Ocupado;
+        let (rot, tipo) = match estado { _ if usando => (t("Testar"), Tipo::Normal), "pronto" => (t("Usar"), Tipo::Primario), "esgotado" => (t("Usar mesmo assim"), Tipo::Normal), "entrar" => (t("Entrar na conta"), Tipo::Normal), "instalar" => (t("Instalar"), Tipo::Normal), "baixar" => (t("Baixar um modelo"), Tipo::Normal), _ => (t("Configurar"), Tipo::Normal) };
+        let (foi, esq) = k.botao_dir(r.dir() - 14.0, r.baixo() - 48.0, 34.0, &rot, '\0', T_CORPO, tipo, sim(a, "serve") || !pronta && estado != "pronto" && estado != "esgotado", ocupado && (usando || sim(a, "instalando")));
+        let (corte, lx) = (k.t.corte, r.x + 18.0);
+        let linhas = k.quebrar(&m, 12.0, esq - lx - 36.0).len().min(2) as f32;
+        k.t.corte = Some(ret(lx, r.y + 104.0, esq - lx - 8.0, r.h - 106.0).cruza(&k.vista));
+        k.estado_em(lx, r.baixo() - 31.0 - 8.0 * linhas, esq - lx - 12.0, tom, &m);
+        k.t.corte = corte;
+        let inteiro = pronta && !usando && k.clicou(ret(r.x, r.y, r.w, r.h - 50.0));
+        if foi || inteiro { if usando { self.testar(&id) } else if pronta { self.usar(&id) } else { self.resolver(a) } }
+    }
+    fn lista_ias(&mut self, k: &mut Kit, sem_atual: bool) {
+        let todas = self.s["agentes"].as_array().cloned().unwrap_or_default();
+        let atual = st(&self.s, "cerebro").to_string();
+        let (prontas, falta): (Vec<Value>, Vec<Value>) = todas.into_iter().filter(|a| !sem_atual || st(a, "id") != atual).partition(|a| matches!(st(a, "estado"), "pronto" | "esgotado"));
+        for (titulo, l) in [(t("Prontas para usar"), prontas), (t("Falta só um passo"), falta)] {
+            if l.is_empty() { continue }
+            k.rotulo(&titulo);
+            k.grade(l.len(), 330.0, 158.0, |k, i, r| self.cartao_ia(k, &l[i], r));
+        }
+    }
+    fn inteligencia(&mut self, k: &mut Kit) {
+        let c = k.c;
+        k.titulo_grande(&t("Inteligência"), &t("Quem entende e responde os seus pedidos. São as mesmas IAs do app Agentes de IA: o que você conecta lá aparece aqui."));
+        self.aviso_motivo(k);
+        if let Some(a) = self.ia() {
+            let id = st(&a, "id").to_string();
+            k.rotulo(&t("Em uso agora"));
+            let r = k.reservar(158.0);
+            self.cartao_ia(k, &a, r);
+            k.espaco(12.0);
+            if st(&a, "estado") == "pronto" { k.bloco_cartao("draco-modelo", |k| {
+                self.modelo(k, &t("Modelo"), &id, st(&a, "escolhido"), false, 3);
+                if sim(&a, "gratis") { k.espaco(14.0); k.y += k.estado_em(k.x, k.y, k.w, Tom::Info, &t(AVISO_GRATIS)) }
+            }) }
+        }
+        self.lista_ias(k, true);
+        k.espaco(4.0);
+        let r = k.reservar(16.0);
+        let s = format!("{} ↗", t("Abrir a Central de Agentes"));
+        if ligacao(k, r.x + 4.0, r.y, &s, c.realce) { soltar(&["simba-agentes", "--central", "geral"]) }
+        k.espaco(20.0);
+    }
+    fn aviso_motivo(&mut self, k: &mut Kit) {
+        if self.motivo.is_empty() { return }
+        let (ac, m) = (alerta(&k.c), t(&self.motivo));
+        k.moldura("draco-motivo", (18.0, 16.0), k.c.raio_grande, |_, _| (ac.alfa(0.08), ac.alfa(0.35)), |k| k.y += k.estado_em(k.x, k.y, k.w, Tom::Aviso, &m));
+        k.espaco(12.0);
+    }
+
+    // ── voz ─────────────────────────────────────────────────────────────────
+    fn vozes(&mut self, k: &mut Kit, tudo: bool) {
+        let c = k.c;
+        let vozes = self.s["vozes"].as_array().cloned().unwrap_or_default();
+        let atual = st(&self.s, "voz").to_string();
+        let baixando = self.s["vozBaixando"].as_f64();
+        for (tipo, titulo, dica) in [("natural", t("Naturais, neste computador"), t("Soam como gente, começam a falar na hora e funcionam sem internet.")), ("internet", t("Naturais, pela internet"), t("Também soam como gente, mas demoram cerca de 1 segundo para começar.")), ("simples", t("Simples"), t("Leves e sem internet, porém mais robóticas."))] {
+            let l: Vec<Value> = vozes.iter().filter(|v| st(v, "tipo") == tipo).cloned().collect();
+            if l.is_empty() || (!tudo && tipo == "simples") { continue }
+            k.rotulo(&titulo);
+            k.espaco(-6.0);
+            k.y += k.bloco(&dica, 12.0, false, c.texto3, k.x + 4.0, k.y, k.w - 8.0, Al::Esq) + 12.0;
+            if let Some(f) = baixando.filter(|_| tipo == "natural") {
+                let r = k.reservar(40.0);
+                k.texto(&t("Baixando as vozes naturais… %1%").replace("%1", &format!("{:.0}", f * 100.0)), 12.0, false, c.texto2, ret(r.x + 4.0, r.y, r.w, 18.0), Al::Esq);
+                k.t.caixa(ret(r.x + 4.0, r.y + 24.0, r.w - 8.0, 4.0), 2.0, c.superficie_max);
+                k.t.caixa(ret(r.x + 4.0, r.y + 24.0, (r.w - 8.0) * f as f32, 4.0), 2.0, c.realce);
+            }
+            k.grade(l.len(), 200.0, 72.0, |k, i, r| {
+                let v = &l[i];
+                let marcada = st(v, "id") == atual;
+                k.cartao_vivo(r, marcada, !marcada);
+                let q = ret(r.x + 14.0, r.y + 16.0, 40.0, 40.0);
+                let em = k.acender(r);
+                if k.visivel(q) { k.t.caixa(q, if c.raio > 0.0 { 20.0 } else { 3.0 }, if marcada { c.realce } else { entre(c.superficie_max, c.superficie_max.mistura(c.realce, 0.25), em) }) }
+                k.glifo(if sim(v, "pronta") { PLAY } else { DOWNLOAD }, 18.0, if marcada { c.sobre_realce } else { c.texto }, q);
+                let desc = k.t.letras.cortar(&dizer(st(v, "desc")), T_LEGENDA, false, r.w - 76.0);
+                k.texto(st(v, "nome"), T_SUBTITULO, true, c.texto, ret(r.x + 66.0, r.y + if desc.is_empty() { 26.0 } else { 17.0 }, r.w - 76.0, 20.0), Al::Esq);
+                k.texto(&desc, T_LEGENDA, false, c.texto3, ret(r.x + 66.0, r.y + 39.0, r.w - 72.0, 16.0), Al::Esq);
+                if k.clicou(r) { if marcada && sim(v, "pronta") { soltar(&["draco", "say", &t("Oi! Tô aqui, é só chamar.")]) } else { self.escolher_voz(v) } }
+            });
+        }
+    }
+
+    // ── início ──────────────────────────────────────────────────────────────
+    /// Exemplos que se pode tocar: o Draco faz na hora.
+    fn exemplos(&mut self, k: &mut Kit, pronto: bool) {
+        let c = k.c;
+        k.grade(PEDIDOS.len(), 250.0, 56.0, |k, i, r| {
+            let (s, g) = (t(PEDIDOS[i].0), PEDIDOS[i].1);
+            k.cartao_vivo(r, false, pronto);
+            k.glifo(g, 18.0, c.texto3, ret(r.x + 16.0, r.y, 20.0, r.h));
+            let s2 = k.t.letras.cortar(&format!("“{s}”"), T_CORPO, false, r.w - 60.0);
+            k.texto(&s2, T_CORPO, false, if pronto { c.texto } else { c.texto3 }, ret(r.x + 48.0, r.y, r.w - 56.0, r.h), Al::Esq);
+            if pronto && k.clicou(r) { soltar(&["draco", "perguntar", &s]) }
+        });
+    }
+    fn inicio(&mut self, k: &mut Kit) {
+        let c = k.c;
+        let pronto = sim(&self.s, "pronto");
+        self.aviso_motivo(k);
+        // o convite
+        let r = k.reservar(196.0);
+        if k.visivel(r) { k.t.caixa(r, c.raio_grande, c.superficie); k.t.borda(r, c.raio_grande, c.linha) }
+        k.t.imagem(ICONE, ret(r.x + 36.0, r.y + 44.0, 108.0, 108.0), 1.0);
+        let x = r.x + 176.0;
+        let bola = ret(x, r.y + 45.0, 8.0, 8.0);
+        if pronto { k.vivo(bola, Mexe::Pulso(bom(&c))) } else { k.t.caixa(bola, 4.0, alerta(&c)) }
+        k.texto(&if pronto { t("Pronto para ouvir") } else { t("A IA ainda não está pronta") }, 12.0, true, c.texto2, ret(x + 16.0, r.y + 40.0, 400.0, 18.0), Al::Esq);
+        k.texto(&if pronto { t("Segure, fale e solte") } else { t("Falta escolher quem responde") }, 24.0, true, c.texto, ret(x, r.y + 64.0, r.dir() - x - 20.0, 32.0), Al::Esq);
+        if pronto {
+            let w = k.tecla(x, r.y + 110.0, "F10", 46.0);
+            k.bloco(&t("De qualquer tela, com qualquer app aberto. Para desistir, aperte Esc."), T_CORPO, false, c.texto2, x + w + 18.0, r.y + 124.0, r.dir() - x - w - 40.0, Al::Esq);
+        } else {
+            let b = t("Escolher a IA");
+            let w = larg_botao(k, &b, CREATION, T_CORPO) + 12.0;
+            if k.botao_px(ret(x, r.y + 112.0, w, 40.0), &b, CREATION, T_CORPO, Tipo::Primario, true, false) { self.ir(Aba::Ia) }
+        }
+        k.espaco(12.0);
+        // o que está em uso: cada um leva à sua parte
+        let ia = self.ia();
+        let voz = self.s["vozes"].as_array().into_iter().flatten().find(|v| v["id"] == self.s["voz"]).map_or(String::new(), |v| st(v, "nome").to_string());
+        let fala = self.s["transcricoes"].as_array().into_iter().flatten().find(|p| p["id"] == self.s["transcricao"]["id"]).map_or(String::new(), |p| t(st(p, "nome")));
+        let (tom, _) = ia.as_ref().map_or((Tom::Aviso, String::new()), |a| self.estado_ia(a));
+        let itens = [(Aba::Ia, t("Quem responde"), ia.as_ref().map_or(t("Escolher"), |a| t(st(a, "nome"))), CREATION, matches!(tom, Tom::Aviso | Tom::Errado)), (Aba::Voz, t("Voz"), voz, VOLUME_HIGH, false), (Aba::Microfone, t("Quem escuta"), fala, MICROPHONE, !sim(&self.s["transcricao"], "ok"))];
+        k.grade(3, 220.0, 84.0, |k, i, r| {
+            let (aba, titulo, valor, g, atencao) = &itens[i];
+            k.cartao_vivo(r, false, true);
+            let q = ret(r.x + 18.0, r.y + 20.0, 44.0, 44.0);
+            match (&ia, i) { (Some(a), 0) => k.logo(a, q), _ => { if k.visivel(q) { k.t.caixa(q, c.raio_pequeno + 4.0, c.superficie_max) } k.glifo(*g, 20.0, c.texto, q) } }
+            k.texto(titulo, 12.0, false, c.texto3, ret(r.x + 76.0, r.y + 21.0, r.w - 100.0, 18.0), Al::Esq);
+            let v = k.t.letras.cortar(valor, T_TITULO, true, r.w - 112.0);
+            k.texto(&v, T_TITULO, true, c.texto, ret(r.x + 76.0, r.y + 41.0, r.w - 100.0, 22.0), Al::Esq);
+            if *atencao { k.glifo(ALERT, 16.0, alerta(&c), ret(r.dir() - 36.0, r.y, 20.0, r.h)) } else { k.glifo(CHEVRON_RIGHT, 18.0, c.texto3, ret(r.dir() - 36.0, r.y, 20.0, r.h)) }
+            if k.clicou(r) { self.ir(*aba) }
+        });
+        k.rotulo(&t("Experimente pedir"));
+        self.exemplos(k, pronto);
+    }
+
+    // ── microfone, permissões, atalhos ──────────────────────────────────────
+    fn microfone(&mut self, k: &mut Kit) {
+        k.titulo_grande(&t("Microfone"), &t("Quem transforma a sua fala em texto. Fale e confira se ele entendeu."));
+        let s = self.s.clone();
+        for p in s["transcricoes"].as_array().into_iter().flatten() { self.servico(k, p, &s["transcricao"]) }
+        k.espaco(4.0);
+        let r = k.reservar(16.0);
+        let rot = if self.avancado { t("Esconder a escolha do modelo") } else { t("Escolher o modelo (avançado)") };
+        let cor = k.c.texto3;
+        if ligacao(k, r.x + 4.0, r.y, &rot, cor) { self.avancado = !self.avancado }
+        k.espaco(20.0);
+    }
+    fn permissoes(&mut self, k: &mut Kit) {
+        let c = k.c;
+        k.titulo_grande(&t("Permissões e memória"), &t("Até onde o Draco pode ir, e por quanto tempo ele se lembra da conversa."));
+        let total = st(&self.s, "permissao") != "voz";
+        let itens = [("total", DESKTOP_TOWER_MONITOR, t("Ajudar em tudo"), t("Abre apps, mexe em arquivos, manda mensagens e controla o computador.")), ("voz", MICROPHONE, t("Só conversar e tocar"), t("Responde, pesquisa, toca músicas e abre programas. Arquivos e terminal ficam bloqueados."))];
+        k.grade(2, 300.0, 132.0, |k, i, r| {
+            let (id, g, titulo, desc) = &itens[i];
+            let marcado = (*id == "total") == total;
+            k.cartao_vivo(r, marcado, !marcado);
+            k.glifo(*g, 24.0, if marcado { c.realce } else { c.texto2 }, ret(r.x + 20.0, r.y + 20.0, 26.0, 26.0));
+            k.texto(titulo, T_TITULO, true, c.texto, ret(r.x + 60.0, r.y + 22.0, r.w - 110.0, 22.0), Al::Esq);
+            k.glifo(if marcado { CHECK_CIRCLE } else { RADIOBOX_BLANK }, 20.0, if marcado { c.realce } else { c.texto3 }, ret(r.dir() - 42.0, r.y + 22.0, 22.0, 22.0));
+            k.bloco(desc, T_CORPO, false, c.texto2, r.x + 20.0, r.y + 58.0, r.w - 40.0, Al::Esq);
+            if k.clicou(r) && !marcado { self.s["permissao"] = Value::String((*id).into()); self.agir(&["set", "PERMISSAO", id], None, Depois::Nada) }
+        });
+        k.espaco(8.0);
+        k.bloco_cartao("draco-memoria", |k| {
+            let v = self.memoria.unwrap_or(self.s["memoria"].as_f64().unwrap_or(10.0) as f32);
+            let (dir, rot) = (k.x + k.w, if v < 1.0 { t("desligada") } else { format!("{} min", v.round()) });
+            let (y, _) = k.par(&t("Memória da conversa"), &t("Dentro desse tempo ele lembra do pedido anterior (“e agora aumenta o volume”)."), 90.0);
+            k.texto(&rot, T_CORPO, true, c.realce, ret(dir - 90.0, y, 90.0, 18.0), Al::Dir);
+            k.espaco(8.0);
+            match regua(k, "draco-memoria", v, 60.0) {
+                Resposta::Moveu(v) => self.memoria = Some(v),
+                Resposta::Soltou(v) => { self.memoria = Some(v); self.agir(&["set", "MEMORIA", &format!("{v}")], None, Depois::Nada) }
+                _ => {}
+            }
+        });
+    }
+    fn atalhos(&mut self, k: &mut Kit) {
+        let c = k.c;
+        k.titulo_grande(&t("Como usar"), &t("Fale do jeito que você falaria com uma pessoa."));
+        k.bloco_cartao("draco-teclas", |k| for (i, (teclas, faz)) in [(vec!["F10".to_string()], t("Segure enquanto fala e solte para enviar")), (vec![t("Esc")], t("Cancela o que ele estiver fazendo")), (vec!["Super".into(), "F10".into()], t("Abre esta tela"))].into_iter().enumerate() {
+            if i > 0 { k.espaco(16.0) }
+            let r = k.reservar(30.0);
+            let mut x = r.x;
+            for s in &teclas { x += k.tecla(x, r.y, s, 28.0) + 6.0 }
+            k.texto(&faz, T_CORPO, false, c.texto2, ret(r.x + 150.0, r.y, r.w - 150.0, 28.0), Al::Esq);
+        });
+        k.bloco_cartao("draco-trocar", |k| {
+            k.par(&t("Trocar de IA falando"), &t("Diga “usa o Claude” ou “troca para a IA local”. Quando o limite de uma IA acabar, o Draco avisa e pergunta se você quer trocar."), 0.0);
+        });
+        let pronto = sim(&self.s, "pronto");
+        k.rotulo(&t("Experimente pedir"));
+        self.exemplos(k, pronto);
+        k.espaco(8.0);
+        let r = k.reservar(16.0);
+        if ligacao(k, r.x + 4.0, r.y, &t("Ver as boas-vindas de novo"), c.texto3) { (self.rever, self.passo, self.trocou) = (true, 0, true) }
+        k.espaco(20.0);
+    }
     /// Um serviço da lista: tocar escolhe; o escolhido mostra o que precisa (chave, entrar na conta).
-    fn servico(&mut self, k: &mut Kit, p: &Value, chave: &str, sabido: &Value, com_modelo: bool) {
+    fn servico(&mut self, k: &mut Kit, p: &Value, sabido: &Value) {
         let id = st(p, "id").to_string();
         let marcado = id == st(sabido, "id");
-        let voz = chave == "TRANSCRICAO";
         let c = k.c;
-        let r = k.moldura(&format!("serv/{chave}/{id}"), (16.0, 14.0), c.raio_pequeno + 2.0, |k, r| {
+        let r = k.moldura(&format!("serv/{id}"), (16.0, 14.0), c.raio_pequeno + 2.0, |k, r| {
             if marcado { return (c.fundo, c.realce.alfa(0.7)) }
             let em = k.acender(r);
             (entre(c.texto.alfa(0.0), c.texto.alfa(0.04), em), entre(c.linha, c.linha_forte, em))
@@ -276,10 +577,10 @@ impl Draco {
                 let vale = !txt.trim().is_empty();
                 if (foi || enter) && vale {
                     self.res.insert(id.clone(), Estado::Ocupado(t("Testando…")));
-                    self.agir(&["chave", &id], Some(txt.trim().to_string()), Depois::Testar(id.clone()));
+                    self.agir(&["chave", &id], Some(txt.trim().to_string()), Depois::TestarFala(id.clone()));
                     self.modelos.remove(&id);
                 } else {
-                    if foi { if voz { self.ouvir(&id) } else { self.testar(&id) } }
+                    if foi { self.ouvir(&id) }
                     self.chave.insert(id.clone(), txt);
                 }
                 k.espaco(10.0);
@@ -295,16 +596,7 @@ impl Draco {
                 }
                 if tem && ligacao(k, lx, r.y, &t("Remover"), c.texto3) { self.res.remove(&id); self.agir(&["chave", &id], Some(String::new()), Depois::Nada) }
             }
-            if sim(p, "login") {
-                k.espaco(10.0);
-                let r = k.reservar(36.0);
-                let ok = sim(sabido, "ok");
-                let (a, b) = (if ok { t("Entrar com outra conta") } else { t("Entrar na conta") }, t("Verificar"));
-                let (wa, wb) = (larg_botao(k, &a, ACCOUNT_CIRCLE, T_CORPO), larg_botao(k, &b, '\0', T_CORPO));
-                if k.botao_px(ret(r.x, r.y, wa, 36.0), &a, ACCOUNT_CIRCLE, T_CORPO, if ok { Tipo::Normal } else { Tipo::Primario }, true, ocupado) { self.entrar(&id) }
-                if k.botao_px(ret(r.x + wa + 8.0, r.y, wb, 36.0), &b, '\0', T_CORPO, Tipo::Fantasma, !ocupado, false) { self.testar(&id) }
-            }
-            if voz && !sim(p, "precisa_chave") && !sim(p, "login") {
+            if !sim(p, "precisa_chave") {
                 k.espaco(10.0);
                 let r = k.reservar(36.0);
                 let a = t("Falar e testar");
@@ -313,20 +605,20 @@ impl Draco {
             }
             let (tom, m) = self.situacao(&id, Some(sabido));
             if !m.is_empty() { k.espaco(10.0); k.y += k.estado_em(k.x, k.y, k.w, tom, &m) }
-            if com_modelo && sim(p, "tem_modelos") { k.espaco(14.0); self.modelo(k, &t("Modelo"), p, 10 + voz as i32) }
+            if self.avancado { k.espaco(14.0); self.modelo(k, &t("Modelo"), &id, st(p, "modelo"), true, 10) }
             (k.x, k.w) = (x, w);
         });
         k.espaco(8.0);
-        if !marcado && k.clicou(r) { self.escolher(p, chave) }
+        if !marcado && k.clicou(r) { self.escolher_fala(p) }
     }
 
     /// A escolha do modelo de um serviço: lista com busca (vem do próprio serviço, guardada por 6 h).
-    fn modelo(&mut self, k: &mut Kit, titulo: &str, p: &Value, n: i32) {
-        let id = st(p, "id").to_string();
+    fn modelo(&mut self, k: &mut Kit, titulo: &str, id: &str, agora: &str, fala: bool, n: i32) {
+        let id = id.to_string();
         let c = k.c;
         let aberta = self.escolhendo == id;
         let v: Value = self.modelos.get_mut(&id).and_then(|m| m.pronta()).and_then(|o| serde_json::from_str(o.trim()).ok()).unwrap_or(Value::Null);
-        let atual = Some(st(p, "modelo")).filter(|m| !m.is_empty()).unwrap_or(st(&v, "atual")).to_string();
+        let atual = Some(agora).filter(|m| !m.is_empty()).unwrap_or(st(&v, "atual")).to_string();
         let vazio = vec![];
         let todos = v["modelos"].as_array().unwrap_or(&vazio);
         let nome = todos.iter().find(|m| st(m, "id") == atual).map_or(if atual.is_empty() { t("Automático") } else { atual.clone() }, |m| t(st(m, "nome")));
@@ -339,13 +631,13 @@ impl Draco {
             self.escolhendo = if aberta { String::new() } else { id.clone() };
             self.filtro.clear();
             k.m.interna = None;
-            if !aberta { self.modelos.entry(id.clone()).or_insert_with(|| config(&["modelos", &id], None)); }
+            if !aberta { self.modelos.entry(id.clone()).or_insert_with(|| config(&com_fala(&["modelos", &id], fala), None)); }
         }
         k.dobra(n, aberta, |k| {
             k.espaco(8.0);
             let lendo = self.modelos.get(&id).is_some_and(|m| m.rodando());
             let r = k.reservar(36.0);
-            if k.botao_px(ret(r.dir() - 36.0, r.y, 36.0, 36.0), "", '\u{f0450}', T_CORPO, Tipo::Normal, true, lendo) { self.modelos.insert(id.clone(), config(&["modelos", &id, "--atualizar"], None)); }
+            if k.botao_px(ret(r.dir() - 36.0, r.y, 36.0, 36.0), "", '\u{f0450}', T_CORPO, Tipo::Normal, true, lendo) { self.modelos.insert(id.clone(), config(&com_fala(&["modelos", &id, "--atualizar"], fala), None)); }
             k.campo(&format!("draco-modelo/{id}"), ret(r.x, r.y, r.w - 44.0, 36.0), &mut self.filtro, &t("Buscar modelo…"), false);
             k.espaco(8.0);
             let erro = st(&v, "erro");
@@ -391,9 +683,9 @@ impl Draco {
             (k.t.corte, k.vista) = (corte, vista);
             if max > 0.0 { let a = (d.h * d.h / total).max(24.0); k.t.caixa(ret(d.dir() - 4.0, d.y + (d.h - a) * rolo / max, 3.0, a), 1.5, c.texto3.alfa(0.5)) }
             if let Some(m) = escolhido {
-                let campo = if self.s["cerebros"].as_array().is_some_and(|l| l.iter().any(|x| st(x, "id") == id)) { "cerebros" } else { "transcricoes" };
-                if let Some(x) = self.s[campo].as_array_mut().and_then(|l| l.iter_mut().find(|x| x["id"].as_str() == Some(id.as_str()))) { x["modelo"] = Value::String(m.clone()) }
-                self.agir(&["modelo", &id, &m], None, Depois::Testar(id.clone()));
+                let (campo, chave) = if fala { ("transcricoes", "modelo") } else { ("agentes", "escolhido") };
+                if let Some(x) = self.s[campo].as_array_mut().and_then(|l| l.iter_mut().find(|x| x["id"].as_str() == Some(id.as_str()))) { x[chave] = Value::String(m.clone()) }
+                self.agir(&com_fala(&["modelo", &id, &m], fala), None, if fala { Depois::TestarFala(id.clone()) } else { Depois::Testar(id.clone()) });
                 self.escolhendo.clear();
                 self.filtro.clear();
                 k.m.interna = None;
@@ -401,246 +693,62 @@ impl Draco {
         });
     }
 
-    /// Primeira vez: um toque para começar grátis, ou escolher a própria IA.
-    fn receber_pessoa(&mut self, k: &mut Kit) {
-        let c = k.c;
-        let w = k.w.min(520.0);
-        let x = (k.vista.x + (k.vista.w - w) / 2.0).round();
-        let alto = k.m.alturas.get("draco-oi").copied().unwrap_or(560.0);
-        k.y += ((k.vista.h - alto) / 2.0 - 16.0).max(24.0).round();
-        (k.x, k.w) = (x, w);
-        let y0 = k.y;
-        let r = k.reservar(72.0);
-        if k.visivel(r) { k.t.imagem(ICONE, ret_meio(r, 72.0, 72.0), 1.0) }
-        k.espaco(24.0);
-        k.y += k.bloco(&t("Oi! Eu sou o Draco."), 26.0, true, c.texto, x, k.y, w, Al::Meio);
-        k.espaco(8.0);
-        k.y += k.bloco(&t("Seu assistente de voz. Segure F10 e peça: abrir um app, mudar o volume, tirar uma dúvida."), 14.0, false, c.texto2, x, k.y, w, Al::Meio);
-        let gratis = self.gratis();
-        if let Some(p) = &gratis {
-            k.espaco(40.0);
-            let ocupado = self.comeco == Comeco::Ocupado;
-            let r = k.reservar(80.0);
-            let em = if ocupado { 0.0 } else { k.acender(r) };
-            if k.visivel(r) {
-                k.t.caixa(r, c.raio_grande, c.realce.mistura(c.fundo, if !ocupado && k.apertando(r) { 0.2 } else { 0.1 * em }));
-                let q = ret(r.x + 20.0, r.y + 18.0, 44.0, 44.0);
-                k.t.caixa(q, if c.raio > 0.0 { 22.0 } else { c.raio_pequeno }, c.sobre_realce.alfa(0.14));
-                k.glifo('\u{f14de}', 22.0, c.sobre_realce, q);
-                let (a, b) = if ocupado { (t("Preparando o Draco…"), t("Na primeira vez pode levar um minuto.")) } else { (t("Começar grátis"), t("Pronto em 1 clique, sem conta nem chave.")) };
-                k.texto(&a, 17.0, true, c.sobre_realce, ret(r.x + 80.0, r.y + 18.0, r.w - 130.0, 23.0), Al::Esq);
-                k.texto(&b, 12.0, false, c.sobre_realce.alfa(0.75), ret(r.x + 80.0, r.y + 45.0, r.w - 130.0, 16.0), Al::Esq);
-                if ocupado { k.vivo(ret(r.dir() - 44.0, r.y + 38.0, PONTOS, 5.0), Mexe::Pontos(c.sobre_realce)) } else { k.glifo('\u{f0054}', 20.0, c.sobre_realce, ret(r.dir() - 44.0 + 3.0 * em, r.y, 24.0, r.h)) }
-            }
-            if k.clicou(r) || k.teclas_livres().iter().any(|t| matches!(t.sym, Keysym::Return | Keysym::KP_Enter)) { self.comecar() }
-            if let Comeco::Erro(m) = self.comeco.clone() {
-                k.espaco(12.0);
-                let pc = c.perigo;
-                k.moldura("draco-oi-erro", (14.0, 12.0), c.raio_pequeno + 2.0, |_, _| (pc.alfa(0.08), pc.alfa(0.35)), |k| {
-                    k.y += k.estado_em(k.x, k.y, k.w, Tom::Errado, &t("Não deu certo: %1").replace("%1", &t(&m)));
-                    k.espaco(10.0);
-                    let r = k.reservar(30.0);
-                    let (a, b) = (t("Tentar de novo"), t("Escolher outra IA"));
-                    let (wa, wb) = (larg_botao(k, &a, '\u{f0450}', 12.0), larg_botao(k, &b, '\0', 12.0));
-                    if k.botao_px(ret(r.x + 24.0, r.y, wa, 30.0), &a, '\u{f0450}', 12.0, Tipo::Normal, true, false) { self.comecar() }
-                    if k.botao_px(ret(r.x + 32.0 + wa, r.y, wb, 30.0), &b, '\0', 12.0, Tipo::Fantasma, true, false) { self.dispensar() }
-                });
-            }
-            k.espaco(12.0);
-            k.glifo(SHIELD, 14.0, c.texto3, ret(x + 4.0, k.y, 16.0, 16.0));
-            k.y += k.bloco(&t(p["aviso"].as_str().unwrap_or(AVISO_GRATIS)), 12.0, false, c.texto3, x + 28.0, k.y, w - 32.0, Al::Esq);
-            k.espaco(24.0);
-            let r = k.reservar(16.0);
-            let ou = t("ou");
-            let l = (r.w - k.largura(&ou, 12.0, false) - 24.0) / 2.0;
-            if k.visivel(r) { k.t.caixa(ret(r.x, r.y + 8.0, l, 1.0), 0.0, c.linha); k.t.caixa(ret(r.dir() - l, r.y + 8.0, l, 1.0), 0.0, c.linha) }
-            k.texto(&ou, 12.0, false, c.texto3, r, Al::Meio);
-        }
-        // sem a IA grátis, este é o caminho principal
-        let principal = gratis.is_none();
-        k.espaco(if principal { 40.0 } else { 24.0 });
-        let r = k.reservar(if principal { 80.0 } else { 64.0 });
-        let em = k.acender(r);
-        let tinta = if principal { c.sobre_realce } else { c.texto };
-        if k.visivel(r) {
-            if principal { k.t.caixa(r, c.raio_grande, c.realce.mistura(c.fundo, 0.1 * em)) } else { k.t.caixa(r, c.raio_grande, entre(c.superficie, c.superficie_alta, em)); k.t.borda(r, c.raio_grande, entre(c.linha, c.linha_forte, em)) }
-        }
-        k.glifo('\u{f0306}', 20.0, if principal { tinta } else { c.texto2 }, ret(r.x + 20.0, r.y, 44.0, r.h));
-        let (px, a) = if principal { (17.0, t("Escolher a IA")) } else { (14.0, t("Usar minha conta ou chave")) };
-        let outras: Vec<String> = self.s["cerebros"].as_array().into_iter().flatten().filter(|p| !sim(p, "semConta")).map(|p| t(st(p, "nome"))).collect();
-        let b = format!("{}{}", outras.iter().take(3).cloned().collect::<Vec<_>>().join(", "), if outras.len() > 3 { format!(" {}", t("e outras")) } else { String::new() });
-        let my = r.y + r.h / 2.0;
-        k.texto(&a, px, true, tinta, ret(r.x + 80.0, my - 2.0 - linha_de(px), r.w - 130.0, linha_de(px)), Al::Esq);
-        let b = k.t.letras.cortar(&b, 12.0, false, r.w - 130.0);
-        k.texto(&b, 12.0, false, if principal { tinta.alfa(0.75) } else { c.texto3 }, ret(r.x + 80.0, my + 1.0, r.w - 130.0, 16.0), Al::Esq);
-        k.glifo('\u{f0142}', 18.0, if principal { tinta } else { c.texto3 }, ret(r.dir() - 44.0, r.y, 24.0, r.h));
-        if k.clicou(r) && self.comeco != Comeco::Ocupado { self.dispensar() }
-        k.espaco(32.0);
-        k.y += k.bloco(&t("Dá para mudar tudo depois em Super + F10."), T_LEGENDA, false, c.texto3, x, k.y, w, Al::Meio);
-        let h = k.y - y0;
-        if (h - alto).abs() > 0.5 { k.m.alturas.insert("draco-oi".into(), h); k.de_novo = true }
-    }
 
-    /// Se pediram para abrir nesta parte, rola até aqui.
-    fn parada(&mut self, k: &mut Kit, nome: &str) { if self.ir_para == nome { self.ir_para.clear(); k.m.rolar = Some((k.y - k.vista.y + k.rolo.unwrap_or(0.0) - 32.0).max(0.0)); k.anima = true } }
-
-    fn inteligencia(&mut self, k: &mut Kit) {
+    // ── primeira vez ────────────────────────────────────────────────────────
+    fn boas_vindas(&mut self, k: &mut Kit) {
         let c = k.c;
-        let s = self.s.clone();
-        let vazio = vec![];
-        let ias = s["cerebros"].as_array().unwrap_or(&vazio);
-        let ia = &s["cerebro"];
-        let id = st(ia, "id").to_string();
-        let p = ias.iter().find(|p| st(p, "id") == id);
-        self.parada(k, "ia");
-        k.rotulo(&t("Inteligência"));
-        k.bloco_cartao("draco-ia", |k| {
-            let ocupado = self.ocupado(&id);
-            let (tom, m) = if p.is_none() { (Tom::Aviso, t("Escolha quem vai entender e responder seus pedidos.")) } else { self.situacao(&id, Some(ia)) };
-            let r = k.reservar(44.0);
-            let q = ret(r.x, r.y, 44.0, 44.0);
-            if k.visivel(q) { k.t.caixa(q, if c.raio > 0.0 { 22.0 } else { c.raio_pequeno }, c.realce.alfa(0.12)) }
-            k.glifo('\u{f09d1}', 22.0, c.realce, q);
-            let rot = if self.lista { t("Fechar") } else if p.is_some() { t("Trocar") } else { t("Escolher") };
-            let (foi, mut esq) = k.botao_dir(r.dir(), r.y, r.h, &rot, if self.lista { '\u{f0143}' } else { '\u{f0140}' }, T_CORPO, if p.is_some() { Tipo::Fantasma } else { Tipo::Primario }, true, false);
-            if foi { self.lista = !self.lista }
-            if p.is_some() { let (foi, e) = k.botao_dir(esq - 16.0, r.y, r.h, &t("Testar"), '\0', T_CORPO, Tipo::Normal, true, ocupado); esq = e; if foi { self.testar(&id) } }
-            let nome = p.map_or(t("Nenhuma IA escolhida"), |p| t(st(p, "nome")));
-            k.texto(&nome, 16.0, true, c.texto, ret(r.x + 60.0, r.y, esq - r.x - 76.0, 22.0), Al::Esq);
-            if p.is_some_and(|p| sim(p, "gratis")) { k.etiqueta(r.x + 68.0 + k.largura(&nome, 16.0, true), r.y + 1.0, &t("grátis"), Etiqueta::Bom); }
-            let h = k.estado_em(r.x + 60.0, r.y + 26.0, esq - r.x - 76.0, tom, &m);
-            k.y += (h - 18.0).max(0.0);
-            // não está funcionando: um conserto claro
-            if let Some(p) = p.filter(|_| !ocupado && !self.lista && matches!(tom, Tom::Aviso | Tom::Errado)) {
-                k.espaco(16.0);
-                let r = k.reservar(52.0);
-                let ac = alerta(&c);
-                if k.visivel(r) { k.t.caixa(r, c.raio_pequeno + 2.0, ac.alfa(0.08)); k.t.borda(r, c.raio_pequeno + 2.0, ac.alfa(0.3)) }
-                let (a, b) = if sim(p, "login") { (t("Entre na sua conta para o Draco poder responder."), t("Entrar na conta")) } else if sim(p, "precisa_chave") { (t("Falta a chave desse serviço."), t("Colar a chave")) } else { (t("A IA ainda não respondeu. Teste de novo."), t("Testar de novo")) };
-                let (foi, esq) = k.botao_dir(r.dir() - 8.0, r.y, r.h, &b, '\0', 12.0, Tipo::Primario, true, false);
-                k.texto(&a, 12.0, false, c.texto2, ret(r.x + 14.0, r.y, esq - r.x - 26.0, r.h), Al::Esq);
-                if foi { if sim(p, "login") { self.entrar(&id) } else if sim(p, "precisa_chave") { self.lista = true; k.m.foco = Some(format!("draco-chave/{id}")) } else { self.testar(&id) } }
-            }
-            // modo grátis: o que acontece com as conversas, e como melhorar
-            if let Some(p) = p.filter(|p| sim(p, "semConta") && !self.lista) {
-                k.espaco(16.0);
-                k.moldura("draco-privacidade", (14.0, 12.0), c.raio_pequeno + 2.0, |_, _| (c.texto.alfa(0.03), c.linha), |k| {
-                    let (b, g) = (t("Melhorar"), '\u{f0ae2}');
-                    let lb = larg_botao(k, &b, g, 12.0);
-                    let (x, y) = (k.x, k.y);
-                    k.glifo(SHIELD, 16.0, c.texto3, ret(x, y, 20.0, 20.0));
-                    let h = k.bloco(&t(p["aviso"].as_str().unwrap_or(AVISO_GRATIS)), 12.0, false, c.texto2, x + 24.0, y, k.w - lb - 30.0, Al::Esq).max(30.0);
-                    if k.botao_dir(x + k.w + 6.0, y, h, &b, g, 12.0, Tipo::Normal, true, false).0 { self.lista = true }
-                    k.y += h;
-                });
-            }
-            k.dobra(1, self.lista, |k| {
-                k.espaco(16.0);
-                k.risco();
-                k.espaco(4.0);
-                let grupos: [(String, String, Vec<&Value>); 3] = [
-                    (t("Sem conta nem chave"), String::new(), ias.iter().filter(|p| sim(p, "semConta")).collect()),
-                    (t("Com a sua conta"), String::new(), ias.iter().filter(|p| sim(p, "login") && !sim(p, "semConta")).collect()),
-                    (t("Com uma chave do serviço"), t("Você cria a chave no site do serviço e cola aqui. Ela fica só neste computador."), ias.iter().filter(|p| !sim(p, "login") && !sim(p, "semConta")).collect()),
-                ];
-                for (titulo, dica, itens) in grupos {
-                    if itens.is_empty() { continue }
+        let (x0, w0) = (k.x, k.w);
+        match self.passo {
+            0 | 3 => {
+                let w = k.w.min(640.0);
+                (k.x, k.w) = ((k.vista.x + (k.vista.w - w) / 2.0).round(), w);
+                let id = if self.passo == 0 { "draco-oi" } else { "draco-fim" };
+                let alto = k.m.alturas.get(id).copied().unwrap_or(420.0);
+                k.y += ((k.vista.h - alto) / 2.0 - 10.0).max(12.0).round();
+                let y0 = k.y;
+                if self.passo == 0 {
+                    let r = k.reservar(120.0);
+                    k.t.imagem(ICONE, ret_meio(r, 120.0, 120.0), 1.0);
+                    k.espaco(28.0);
+                    k.y += k.bloco(&t("Oi! Eu sou o Draco."), 34.0, true, c.texto, k.x, k.y, w, Al::Meio);
                     k.espaco(12.0);
-                    k.y += k.bloco(&titulo, 12.0, true, c.texto2, k.x, k.y, k.w, Al::Esq) + 8.0;
-                    if !dica.is_empty() { k.y += k.bloco(&dica, T_LEGENDA, false, c.texto3, k.x, k.y, k.w, Al::Esq) + 8.0 }
-                    for p in itens { self.servico(k, p, "CEREBRO", ia, false) }
+                    k.y += k.bloco(&t("Seu assistente de voz. Você segura uma tecla, fala, e eu faço: abro um app, mudo o volume, mando uma mensagem, tiro uma dúvida."), T_TITULO, false, c.texto2, k.x, k.y, w, Al::Meio);
+                    k.espaco(28.0);
+                    k.y += k.bloco(&t("Em um minuto a gente deixa tudo pronto."), T_CORPO, false, c.texto3, k.x, k.y, w, Al::Meio);
+                } else {
+                    let r = k.reservar(72.0);
+                    let wt = k.largura("F10", 20.0, true) + 46.0 * 0.62;
+                    k.tecla((r.x + (r.w - wt) / 2.0).round(), r.y + 12.0, "F10", 46.0);
+                    k.espaco(16.0);
+                    k.y += k.bloco(&t("Segure, fale e solte"), 30.0, true, c.texto, k.x, k.y, w, Al::Meio);
+                    k.espaco(10.0);
+                    k.y += k.bloco(&t("Tente agora com a tecla F10, ou toque num destes pedidos:"), T_TITULO, false, c.texto2, k.x, k.y, w, Al::Meio);
+                    k.espaco(28.0);
+                    let pronto = sim(&self.s, "pronto");
+                    self.exemplos(k, pronto);
                 }
-                k.espaco(-8.0);
-            });
-        });
-    }
-
-    fn voz(&mut self, k: &mut Kit) {
-        let c = k.c;
-        self.parada(k, "voz");
-        k.rotulo(&t("Voz"));
-        let vozes = self.s["vozes"].as_array().cloned().unwrap_or_default();
-        let atual = st(&self.s, "voz").to_string();
-        k.bloco_cartao("draco-voz", |k| {
-            let (b, g) = (t("Ouvir"), '\u{f040a}');
-            let dir = k.x + k.w;
-            let (y, h) = k.par(&t("Voz do Draco"), &t("Toque numa voz para ouvir como ela soa."), larg_botao(k, &b, g, 12.0));
-            if k.botao_dir(dir, y, h, &b, g, 12.0, Tipo::Normal, true, false).0 { soltar(&["draco", "say", &t("Oi! Tô aqui, é só chamar.")]) }
-            for (tipo, titulo, dica) in [("natural", t("Naturais"), t("Soam como gente. Grátis, pela internet; começam a falar ~1 s depois. Sem internet, a voz do computador assume.")), ("local", t("No computador"), t("Instantâneas e sem internet, mas mais robóticas."))] {
-                let l: Vec<&Value> = vozes.iter().filter(|v| st(v, "tipo") == tipo).collect();
-                if l.is_empty() { continue }
-                k.espaco(16.0);
-                let r = k.reservar(16.0);
-                let w = k.largura(&titulo, 12.0, true);
-                k.texto(&titulo, 12.0, true, c.texto2, ret(r.x, r.y, w + 4.0, 16.0), Al::Esq);
-                let dica = k.t.letras.cortar(&dica, T_LEGENDA, false, r.w - w - 8.0);
-                k.texto(&dica, T_LEGENDA, false, c.texto3, ret(r.x + w + 8.0, r.y, r.w - w - 6.0, 16.0), Al::Esq);
-                k.espaco(8.0);
-                let (mut x, mut faixa) = (0.0, k.reservar(48.0));
-                for v in l {
-                    let (nome, desc) = (st(v, "nome").to_string(), t(st(v, "desc")));
-                    let marcada = st(v, "id") == atual;
-                    let w = (k.largura(&nome, T_CORPO, true).max(k.largura(&desc, T_LEGENDA, false)) + 54.0).min(k.w);
-                    if x > 0.0 && x + w > k.w { x = 0.0; k.espaco(8.0); faixa = k.reservar(48.0) }
-                    let r = ret(faixa.x + x, faixa.y, w, 48.0);
-                    let em = k.acender(r);
-                    if k.visivel(r) {
-                        k.t.caixa(r, c.raio_pequeno + 2.0, if marcada { c.fundo.mistura(c.realce, 0.10) } else { entre(c.fundo, c.superficie_alta, em) });
-                        k.t.borda(r, c.raio_pequeno + 2.0, if marcada { c.realce } else { entre(c.linha, c.linha_forte, em) });
-                    }
-                    k.glifo(if marcada { CHECK_CIRCLE } else { VOLUME_HIGH }, 16.0, if marcada { c.realce } else { c.texto3 }, ret(r.x + 13.0, r.y, 18.0, 48.0));
-                    let ny = r.y + if desc.is_empty() { 15.0 } else { 7.0 };
-                    k.texto(&nome, T_CORPO, true, c.texto, ret(r.x + 40.0, ny, w - 50.0, 18.0), Al::Esq);
-                    k.texto(&desc, T_LEGENDA, false, c.texto3, ret(r.x + 40.0, r.y + 26.0, w - 46.0, 15.0), Al::Esq);
-                    if k.clicou(r) { let id = st(v, "id").to_string(); self.agir(&["set", "VOZ", &id], None, Depois::Falar); self.s["voz"] = Value::String(id) }
-                    x += w + 8.0;
-                }
+                let h = k.y - y0;
+                if (h - alto).abs() > 0.5 { k.m.alturas.insert(id.into(), h); k.de_novo = true }
             }
-        });
+            1 => {
+                k.titulo_grande(&t("Quem vai responder?"), &t("Escolha uma IA. A grátis já funciona; se você tem conta em alguma, use a sua. Dá para trocar quando quiser."));
+                self.aviso_motivo(k);
+                self.lista_ias(k, false);
+                k.espaco(12.0);
+            }
+            _ => {
+                k.titulo_grande(&t("Como eu devo soar?"), &t("Toque numa voz para ouvir. A última que você tocar é a que fica."));
+                self.vozes(k, false);
+                k.espaco(12.0);
+            }
+        }
+        (k.x, k.w) = (x0, w0);
     }
-
-    fn avancados(&mut self, k: &mut Kit) {
-        let c = k.c;
-        self.parada(k, "avancado");
-        k.espaco(8.0);
-        let r = k.reservar(52.0);
-        let em = k.acender(r);
-        if k.visivel(r) { k.t.caixa(r, c.raio_grande, c.texto.alfa(0.04 * em)); k.t.borda(r, c.raio_grande, c.linha) }
-        k.glifo('\u{f062e}', 18.0, c.texto2, ret(r.x + 16.0, r.y, 20.0, r.h));
-        k.texto(&t("Avançado"), T_SUBTITULO, true, c.texto, ret(r.x + 48.0, r.y + if self.avancado { 17.0 } else { 9.0 }, r.w - 100.0, 18.0), Al::Esq);
-        if !self.avancado { k.texto(&t("Modelo, reconhecimento de voz, tempos e sensibilidade"), T_LEGENDA, false, c.texto3, ret(r.x + 48.0, r.y + 29.0, r.w - 100.0, 15.0), Al::Esq); }
-        k.glifo(if self.avancado { '\u{f0143}' } else { '\u{f0140}' }, 18.0, c.texto3, ret(r.dir() - 36.0, r.y, 20.0, r.h));
-        if !sim(&self.s["transcricao"], "ok") { let s = t("precisa de atenção"); let w = k.largura(&s, T_LEGENDA, false) + 14.0; k.etiqueta(r.dir() - 48.0 - w, r.y + 16.0, &s, Etiqueta::Neutra); }
-        if k.clicou(r) { self.avancado = !self.avancado; if self.avancado { self.ir_para = "avancado".into() } }
-        k.dobra(2, self.avancado, |k| {
-            k.espaco(12.0);
-            let s = self.s.clone();
-            let vazio = vec![];
-            if let Some(p) = s["cerebros"].as_array().unwrap_or(&vazio).iter().find(|p| p["id"] == s["cerebro"]["id"] && sim(p, "tem_modelos")) { k.bloco_cartao("draco-modelo", |k| self.modelo(k, &t("Modelo da IA"), p, 3)) }
-            self.parada(k, "fala");
-            k.bloco_cartao("draco-fala", |k| {
-                let ouvindo = self.ouvindo();
-                let b = if ouvindo { t("Ouvindo…") } else { t("Testar microfone") };
-                let dir = k.x + k.w;
-                let (y, h) = k.par(&t("Reconhecimento de voz"), &t("Transforma a sua fala em texto."), larg_botao(k, &b, MICROPHONE, 12.0));
-                if k.botao_dir(dir, y, h, &b, MICROPHONE, 12.0, Tipo::Normal, true, ouvindo).0 { let id = st(&s["transcricao"], "id").to_string(); self.ouvir(&id) }
-                k.espaco(16.0);
-                for p in s["transcricoes"].as_array().unwrap_or(&vazio) { self.servico(k, p, "TRANSCRICAO", &s["transcricao"], true) }
-                k.espaco(-8.0);
-            });
-            k.bloco_cartao("draco-memoria", |k| {
-                let v = self.memoria.unwrap_or(s["memoria"].as_f64().unwrap_or(10.0) as f32);
-                let (dir, rot) = (k.x + k.w, format!("{} min", v.round()));
-                let (y, _) = k.par(&t("Memória da conversa"), &t("Dentro desse tempo ele lembra do pedido anterior (“e agora aumenta o volume”). 0 = esquece sempre."), 0.0);
-                k.texto(&rot, T_CORPO, true, c.realce, ret(dir - 80.0, y, 80.0, 18.0), Al::Dir);
-                k.espaco(6.0);
-                match regua(k, "draco-memoria", v, 60.0) {
-                    Resposta::Moveu(v) => self.memoria = Some(v),
-                    Resposta::Soltou(v) => { self.memoria = Some(v); self.agir(&["set", "MEMORIA", &format!("{v}")], None, Depois::Nada) }
-                    _ => {}
-                }
-            });
-        });
+    fn concluir(&mut self) {
+        self.s["apresentado"] = Value::Bool(true);
+        self.rever = false;
+        self.agir(&["set", "APRESENTADO", "1"], None, Depois::Nada);
+        (self.aba, self.trocou) = (Aba::Inicio, true);
     }
 }
 /// Texto que funciona como ligação; o sublinhado aparece com o mouse em cima.
@@ -679,92 +787,98 @@ impl Pagina for Draco {
         let m = motivo();
         if !m.is_empty() { self.motivo = m }
         if !self.lendo.rodando() { self.lendo = config(&["status"], None) }
-        match onde {
-            "ia" | "dracoIa" => { (self.pular, self.lista) = (true, true); self.ir_para = "ia".into() }
-            "dracoVoz" => { self.pular = true; self.ir_para = "voz".into() }
-            "dracoPermissao" => { self.pular = true; self.ir_para = "permissao".into() }
-            "dracoFala" => { (self.pular, self.avancado) = (true, true); self.ir_para = "fala".into() }
-            "geral" | "avancado" => { (self.pular, self.avancado) = (true, true); self.ir_para = "avancado".into() }
-            _ => {}
-        }
+        if let Some(n) = onde.strip_prefix("boas-vindas") { (self.rever, self.passo, self.trocou) = (true, n.parse().unwrap_or(0).min(3), true); return }
+        let a = match onde { "ia" | "dracoIa" | "trocar" => Aba::Ia, "voz" | "dracoVoz" => Aba::Voz, "fala" | "microfone" | "dracoFala" | "geral" | "avancado" => Aba::Microfone, "permissao" | "dracoPermissao" => Aba::Permissoes, "atalhos" => Aba::Atalhos, "inicio" => Aba::Inicio, _ => return };
+        (self.direto, self.rever, self.trocou) = (true, false, true);
+        self.aba = a;
     }
-    fn molduras(&self) -> (f32, f32) { if !self.s.is_object() || self.boas_vindas() { (0.0, 0.0) } else { (80.0, 64.0) } }
-    fn cabecalho(&mut self, k: &mut Kit, r: Ret, x: f32, _: f32) {
+    fn lateral(&self, lw: f32) -> f32 { if !self.s.is_object() || self.primeira_vez() { 0.0 } else if lw < 880.0 { 68.0 } else { 280.0 } }
+    fn menu(&mut self, k: &mut Kit, r: Ret) {
         let c = k.c;
-        k.t.imagem(ICONE, ret(x, r.y + 18.0, 44.0, 44.0), 1.0);
-        k.texto(&t("Draco"), 20.0, true, c.texto, ret(x + 60.0, r.y + 18.0, 300.0, 26.0), Al::Esq);
-        let pronto = sim(&self.s, "pronto");
-        let bola = ret(x + 60.0, r.y + 51.0, 8.0, 8.0);
-        if pronto { k.vivo(bola, Mexe::Pulso(bom(&c))) } else { k.t.caixa(bola, 4.0, alerta(&c)) }
-        let s = if pronto { t("Pronto para ouvir") } else if !st(&self.s["cerebro"], "id").is_empty() { t("A IA ainda não está pronta") } else { t("Falta escolher a IA") };
-        k.texto(&s, 12.0, false, c.texto2, ret(x + 76.0, r.y + 47.0, 400.0, 16.0), Al::Esq);
+        let curto = r.w < 100.0;
+        let q = if curto { ret(r.x + 14.0, 18.0, 40.0, 40.0) } else { ret(r.x + 18.0, 20.0, 48.0, 48.0) };
+        k.t.imagem(ICONE, q, 1.0);
+        if !curto {
+            k.texto("Draco", 18.0, true, c.texto, ret(r.x + 80.0, 22.0, r.w - 90.0, 24.0), Al::Esq);
+            k.texto(&t("Assistente de voz"), 12.0, false, c.texto3, ret(r.x + 80.0, 47.0, r.w - 90.0, 16.0), Al::Esq);
+        }
+        for (i, (a, nome, g)) in ABAS.iter().enumerate() {
+            let b = ret(r.x + 12.0, 96.0 + i as f32 * 44.0, r.w - 24.0, 40.0);
+            let sel = *a == self.aba;
+            let em = k.acender(b);
+            if sel { k.t.caixa(b, c.raio, c.superficie_max); k.t.caixa(ret(b.x, b.y + 11.0, 3.0, 18.0), 1.5, c.realce) } else if em > 0.0 { k.t.caixa(b, c.raio, entre(Cor(0, 0, 0, 0), c.hover, em)) }
+            let cor = if sel { c.texto } else { c.texto2 };
+            if curto { k.glifo(*g, 18.0, cor, b) } else {
+                k.glifo(*g, 18.0, cor, ret(b.x + 14.0, b.y, 22.0, b.h));
+                k.texto(&t(nome), T_SUBTITULO, sel, cor, ret(b.x + 48.0, b.y, b.w - 54.0, b.h), Al::Esq);
+            }
+            if k.clicou(b) { self.ir(*a) }
+        }
+        // no pé: a ponte com os Agentes
+        let b = ret(r.x + 12.0, r.baixo() - 56.0, r.w - 24.0, 40.0);
+        let em = k.acender(b);
+        if em > 0.0 { k.t.caixa(b, c.raio, entre(Cor(0, 0, 0, 0), c.hover, em)) }
+        if curto { k.glifo(OPEN_IN_NEW, 16.0, c.texto3, b) } else {
+            k.glifo(OPEN_IN_NEW, 16.0, c.texto3, ret(b.x + 14.0, b.y, 22.0, b.h));
+            k.texto(&t("Central de Agentes"), T_CORPO, false, c.texto2, ret(b.x + 48.0, b.y, b.w - 54.0, b.h), Al::Esq);
+        }
+        if k.clicou(b) { soltar(&["simba-agentes", "--central", "geral"]) }
+    }
+    fn molduras(&self) -> (f32, f32) { if self.primeira_vez() { (72.0, 84.0) } else { (48.0, 0.0) } }
+    fn cabecalho(&mut self, k: &mut Kit, r: Ret, _: f32, _: f32) {
+        // em que passo está
+        let c = k.c;
+        let n = 4.0;
+        let w = n * 40.0 + (n - 1.0) * 8.0;
+        for i in 0..4 { k.t.caixa(ret(r.x + (r.w - w) / 2.0 + i as f32 * 48.0, r.y + 36.0, 40.0, 4.0), 2.0, if i <= self.passo { c.realce } else { c.superficie_max }) }
     }
     fn rodape(&mut self, k: &mut Kit, r: Ret, x: f32, w: f32) {
         let c = k.c;
         k.t.caixa(ret(r.x, r.y, r.w, 1.0), 0.0, c.linha);
-        let (foi, esq) = k.botao_dir(x + w, r.y, r.h, &t("Concluído"), '\0', T_CORPO, if sim(&self.s, "pronto") { Tipo::Primario } else { Tipo::Normal }, true, false);
-        if foi { k.m.fechar = true }
-        k.glifo(LOCK, 13.0, c.texto3, ret(x - 2.0, r.y, 14.0, r.h));
-        let s = k.t.letras.cortar(&t("Suas chaves ficam só neste computador."), T_LEGENDA, false, esq - x - 26.0);
-        k.texto(&s, T_LEGENDA, false, c.texto3, ret(x + 17.0, r.y, esq - x - 22.0, r.h), Al::Esq);
+        let pronto = sim(&self.s, "pronto") && self.ia().is_some_and(|a| !matches!(self.res.get(st(&a, "id")), Some(Estado::Errado(_))));
+        let rot = match self.passo { 0 => t("Começar"), 3 => t("Concluir"), _ => t("Continuar") };
+        let hab = self.passo != 1 || pronto;
+        let wb = larg_botao(k, &rot, ARROW_RIGHT, T_SUBTITULO).max(150.0);
+        let b = ret(x + w - wb, r.y + 20.0, wb, 44.0);
+        let enter = hab && k.teclas_livres().iter().any(|t| matches!(t.sym, Keysym::Return | Keysym::KP_Enter));
+        if k.botao_px(b, &rot, if self.passo == 3 { CHECK } else { ARROW_RIGHT }, T_SUBTITULO, Tipo::Primario, hab, false) || enter {
+            if self.passo == 3 { self.concluir() } else { self.passo += 1; self.trocou = true }
+        }
+        if self.passo > 0 {
+            let s = t("Voltar");
+            let wv = larg_botao(k, &s, ARROW_LEFT, T_SUBTITULO);
+            if k.botao_px(ret(x, r.y + 20.0, wv, 44.0), &s, ARROW_LEFT, T_SUBTITULO, Tipo::Fantasma, true, false) { self.passo -= 1; self.trocou = true }
+        } else {
+            let s = t("Pular");
+            let wv = larg_botao(k, &s, '\0', T_SUBTITULO);
+            if k.botao_px(ret(x, r.y + 20.0, wv, 44.0), &s, '\0', T_SUBTITULO, Tipo::Fantasma, true, false) { self.concluir() }
+        }
+        if self.passo == 1 {
+            let s = match self.ia() { Some(a) if pronto => t("Escolhida: %1").replace("%1", &t(st(&a, "nome"))), _ => t("Escolha uma IA para continuar") };
+            k.texto(&s, T_CORPO, false, c.texto2, ret(x + 130.0, r.y + 20.0, w - wb - 150.0, 44.0), Al::Dir);
+        }
     }
     fn desenhar(&mut self, k: &mut Kit) {
         if k.teclas_livres().iter().any(|t| t.sym == Keysym::Escape) { k.m.fechar = true }
-        self.receber();
+        self.receber(k);
         let c = k.c;
+        if std::mem::take(&mut self.trocou) { k.m.topo = true }
         if !self.s.is_object() {
             let v = k.vista;
-            let m = ret(v.x, v.y + v.h / 2.0 - 46.0, v.w, 56.0);
-            k.t.imagem(ICONE, ret_meio(m, 56.0, 56.0), 0.85);
+            let m = ret(v.x, v.y + v.h / 2.0 - 46.0, v.w, 72.0);
+            k.t.imagem(ICONE, ret_meio(m, 72.0, 72.0), 0.85);
             if self.falhou { k.texto(&t("O Draco não está instalado neste computador."), T_CORPO, false, c.texto2, ret(v.x, m.baixo() + 16.0, v.w, 20.0), Al::Meio); }
             else { k.vivo(ret((v.x + v.w / 2.0 - 11.5).round(), m.baixo() + 20.0, PONTOS, 5.0), Mexe::Pontos(c.texto3)) }
             return;
         }
-        if self.boas_vindas() { return self.receber_pessoa(k) }
-        let pronto = sim(&self.s, "pronto");
-        if self.festa && pronto {
-            let r = k.reservar(56.0);
-            if k.visivel(r) { k.t.caixa(r, c.raio_grande, bom(&c).alfa(0.10)); k.t.borda(r, c.raio_grande, bom(&c).alfa(0.35)) }
-            k.glifo(CHECK_CIRCLE, 20.0, bom(&c), ret(r.x + 16.0, r.y, 22.0, r.h));
-            k.texto(&t("Tudo pronto! Segure F10 e fale."), T_CORPO, true, c.texto, ret(r.x + 50.0, r.y, r.w - 100.0, r.h), Al::Esq);
-            if k.botao_dir(r.dir() - 8.0, r.y, r.h, "", CLOSE, 12.0, Tipo::Fantasma, true, false).0 { self.festa = false }
-            k.espaco(12.0);
+        if self.primeira_vez() { return self.boas_vindas(k) }
+        match self.aba {
+            Aba::Inicio => self.inicio(k),
+            Aba::Ia => self.inteligencia(k),
+            Aba::Voz => { k.titulo_grande(&t("Voz"), &t("Toque numa voz para ouvir e passar a usar.")); self.vozes(k, true) }
+            Aba::Microfone => self.microfone(k),
+            Aba::Permissoes => self.permissoes(k),
+            Aba::Atalhos => self.atalhos(k),
         }
-        if !self.motivo.is_empty() && !pronto {
-            let (ac, m) = (alerta(&c), t(&self.motivo));
-            k.moldura("draco-motivo", (16.0, 12.0), c.raio_grande, |_, _| (ac.alfa(0.08), ac.alfa(0.35)), |k| k.y += k.estado_em(k.x, k.y, k.w, Tom::Aviso, &m));
-            k.espaco(12.0);
-        }
-        self.inteligencia(k);
-        self.parada(k, "permissao");
-        k.rotulo(&t("Permissões no computador"));
-        k.bloco_cartao("draco-perm", |k| {
-            let total = st(&self.s, "permissao") != "voz";
-            let desc = if total { t("Modo completo: o Draco pode ler e editar arquivos, executar comandos e controlar o computador.") }
-                else { t("Modo só assistente de voz: arquivos e terminal estão bloqueados. O Draco apenas responde, busca na web, toca músicas e abre programas.") };
-            let dir = k.x + k.w;
-            let (y, h) = k.par(&t("Pode mexer nos arquivos e no sistema"), &desc, 46.0);
-            if let Some(v) = k.interruptor(ret(dir - 46.0, (y + (h - 26.0) / 2.0).round(), 46.0, 26.0), total) {
-                let v = if v { "total" } else { "voz" };
-                self.s["permissao"] = Value::String(v.into());
-                self.agir(&["set", "PERMISSAO", v], None, Depois::Nada);
-            }
-        });
-        self.voz(k);
-        k.rotulo(&t("Como chamar"));
-        k.bloco_cartao("draco-teclas", |k| for (i, (teclas, faz)) in [(vec!["F10".to_string()], t("Segure enquanto fala e solte para enviar")), (vec![t("Esc")], t("Cancela o que ele estiver fazendo")), (vec!["Super".into(), "F10".into()], t("Abre estas configurações"))].into_iter().enumerate() {
-            if i > 0 { k.espaco(12.0) }
-            let r = k.reservar(26.0);
-            let mut x = r.x;
-            for s in &teclas {
-                let q = ret(x, r.y, (k.largura(s, 12.0, true) + 16.0).max(28.0), 26.0);
-                let raio = (c.raio_pequeno - 1.0).max(0.0);
-                if k.visivel(q) { k.t.caixa(q, raio, c.fundo); k.t.borda(q, raio, c.linha_forte); k.t.caixa(ret(q.x, q.baixo() - 2.0, q.w, 2.0), 0.0, c.linha) }
-                k.texto(s, 12.0, true, c.texto, q, Al::Meio);
-                x += q.w + 4.0;
-            }
-            k.texto(&faz, 12.0, false, c.texto2, ret(r.x + 132.0, r.y, r.w - 132.0, 26.0), Al::Esq);
-        });
-        self.avancados(k);
     }
 }

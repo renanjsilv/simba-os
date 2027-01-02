@@ -6,7 +6,8 @@
 #   draco reset  -> forget the current conversation
 #   draco say "texto" -> just speak a text
 #   draco perguntar "texto" -> a typed request (Start menu): same as voice, minus the mic
-#   draco config -> settings window: AI provider, transcription, voice, timings (Super+F10)
+#   draco config [ia|voz|...] -> Draco's screen: AI, voice, permissions... (Super+F10)
+#   draco trocar / nao-trocar -> the buttons of "the limit is over, change the AI?"
 
 DATA="$HOME/.local/share/draco"          # dados: venv, vozes, Whisper, logs, workdir
 CODIGO="${DRACO_CODIGO:-/usr/share/draco}" # código (pacote simba-draco)
@@ -21,12 +22,20 @@ mkdir -p "$RUN" "$DATA/workdir"
 notify() { notify-send -a Draco -t "${2:-4000}" "Draco" "$1"; }
 
 # DRACO_PRONTO, DRACO_STT_URL/KEY/MODELO, DRACO_CLAUDE_ENV, DRACO_MEMORIA (see config.py env)
-load_config() { eval "$(python3 "$CONFIG" env)"; }
+# Kept in $RUN between F10 down and up (config.py takes ~0.2 s): `load_config guardada`.
+load_config() {
+  local f="$RUN/config.sh"
+  if [[ ${1:-} != guardada || ! -s $f || $HOME/.config/draco/config.env -nt $f ]]; then
+    (umask 077; python3 "$CONFIG" env >"$f.$$" && mv -f "$f.$$" "$f") || { rm -f "$f.$$" "$f"; return 1; }
+  fi
+  source "$f"
+}
 
-# Janela de ajustes (Configurações › Draco); $1: por que abriu, escrito no alto dela.
+# A tela do Draco; $1: por que abriu, escrito no alto dela; $2: em que parte (ia, voz…).
 settings() {
   [[ -n ${1:-} ]] && printf '%s' "$1" >"$RUN/motivo"
-  configuracoes draco
+  # shellcheck disable=SC2086
+  [[ -n $DRACO_SECO ]] || setsid -f configuracoes draco ${2:-} >/dev/null 2>&1 4>&-
 }
 
 # Nothing to answer with yet (fresh install): open the settings instead.
@@ -34,7 +43,7 @@ need_config() {
   [[ -n $DRACO_PRONTO ]] && return 1
   log "sem IA configurada: abrindo as configurações"
   ui hide
-  settings "$(simba-t "Escolha qual IA o Draco vai usar para começar.")"
+  settings "$(simba-t "Escolha qual IA o Draco vai usar para começar.")" ia
   return 0
 }
 log() { echo "$(date '+%F %T') $*" >>"$LOG"; }
@@ -60,7 +69,7 @@ orb_running() {
   read -r n 2>/dev/null <"/proc/$pid/comm" && [[ $n == simba-barra ]]
 }
 # O processo só existe enquanto o orbe aparece; sem comando em 15 s, sai sozinho.
-open_ui() { orb_running || setsid -f simba-barra draco >/dev/null 2>&1; }
+open_ui() { orb_running || setsid -f simba-barra draco >/dev/null 2>&1 4>&-; }
 ensure_ui() {
   orb_running && return
   open_ui
@@ -108,6 +117,13 @@ prompt_text() {
     "$(simba-t "Nas configurações, a pessoa escolheu que você seja só um assistente de voz: você NÃO pode mexer em arquivos nem no sistema (nada de ler ou editar arquivos, terminal, teclas, WhatsApp). Pode responder, pesquisar na web, tocar e controlar mídia, criar lembretes, abrir apps e sites, mudar volume e brilho e ler a tela. Se pedirem algo fora disso, diga em uma frase que nesse modo você não mexe no computador e que dá para liberar em Super + F10, Permissões.")"
 }
 
+# The instructions file of the OpenCode server; only rewritten when it changes.
+opencode_prompt() {
+  local novo
+  novo=$(prompt_text)
+  [[ $novo == "$(cat "$RUN/prompt-opencode.md" 2>/dev/null)" ]] || printf '%s\n' "$novo" >"$RUN/prompt-opencode.md"
+}
+
 # Claude Code, as Draco runs it. Speed: low effort, no MCP connectors, only the tools
 # Draco uses (smaller prompt, ~40% fewer input tokens); the model and provider come
 # from the settings (DRACO_CLAUDE_ENV: Sonnet by default, measured ~2 s faster than
@@ -115,12 +131,18 @@ prompt_text() {
 brain() {
   local cenv=()
   cd "$DATA/workdir" || return
-  # Free brain (config "gratis"): OpenCode's free models, no account; lib/opencode_brain.py
+  # OpenCode (free models, or the services the person connected); lib/opencode_brain.py
   # speaks the same stream-json as Claude Code, so the rest of Draco doesn't change.
   if [[ $DRACO_MOTOR == opencode ]]; then
-    prompt_text >"$RUN/prompt-opencode.md"
+    opencode_prompt
     exec env DRACO_PROMPT_FILE="$RUN/prompt-opencode.md" DRACO_MODELO="$DRACO_MODELO" \
       PATH="$CODIGO/bin:$PATH" python3 "$CODIGO/lib/opencode_brain.py" "$@"
+  fi
+  # The other agents of the "Agentes de IA" app (Codex, Gemini, Grok, local, cloud)
+  if [[ $DRACO_MOTOR == agente ]]; then
+    opencode_prompt
+    exec env DRACO_PROMPT_FILE="$RUN/prompt-opencode.md" DRACO_AGENTE="$DRACO_AGENTE" \
+      PATH="$CODIGO/bin:$PATH" python3 "$CODIGO/lib/agente_brain.py" "$@"
   fi
   eval "cenv=($DRACO_CLAUDE_ENV)"
   # Permissions: everything (default), or only a voice assistant (config.py claude_voice_only_args:
@@ -145,13 +167,15 @@ continue_flag() { # --continue within the conversation memory window
 # brain-hold keeps the FIFO open until process() writes the request (or 90 s pass).
 brain_warm() {
   brain_kill
-  [[ $DRACO_MOTOR == opencode ]] && return # OpenCode takes the request on the command line
+  if [[ $DRACO_MOTOR == opencode ]]; then # its server (lib/ia_server.py) gets ready while you talk
+    opencode_prompt
+  fi
   rm -f "$RUN/brain.in" "$RUN/brain.out"
   mkfifo "$RUN/brain.in" || return
   # shellcheck disable=SC2046
   (brain $(continue_flag) --input-format stream-json <"$RUN/brain.in" >"$RUN/brain.out" 2>>"$LOG") &
   echo $! >"$RUN/brain.pid"
-  (exec 3>"$RUN/brain.in"; sleep 90) &
+  (exec 3>"$RUN/brain.in"; exec sleep 90) &
   echo $! >"$RUN/brain-hold.pid"
 }
 
@@ -161,7 +185,7 @@ brain_kill() {
   rm -f "$RUN/brain.in"
 }
 
-# Claude's event stream for request $1: from the warm one if it's there, else a new one.
+# The AI's event stream for request $1: from the warm one if it's there, else a new one.
 ask() {
   local pid
   pid=$(cat "$RUN/brain.pid" 2>/dev/null)
@@ -192,6 +216,68 @@ speak() {
   rm -f "$RUN/speak.pid"
 }
 
+# Speak while the AI is still writing: speak_mais "sentence" (the first one opens the voice),
+# speak_fim waits for everything to be said.
+# voz_abrir, while the AI thinks: the voice connects (~0.5 s) before there is anything to say.
+FALANDO="" VOZ=""
+voz_abrir() {
+  stop_speaking
+  rm -f "$RUN/fala.fifo" "$RUN/fala.disse"
+  mkfifo "$RUN/fala.fifo" || return 1
+  : >"$RUN/speech.level"
+  (
+    python3 "$TTS" say --levels "$RUN/speech.level" --fluxo <"$RUN/fala.fifo"
+    [[ -e $RUN/fala.disse ]] && ui done
+  ) &
+  VOZ=$!
+  echo "$VOZ" >"$RUN/speak.pid"
+  trap '' PIPE # the voice may be stopped (Esc) while we write
+  exec 4>"$RUN/fala.fifo"
+}
+speak_mais() {
+  if [[ -z $FALANDO ]]; then
+    [[ -n $VOZ ]] && kill -0 "$VOZ" 2>/dev/null || voz_abrir || return 1
+    FALANDO=$VOZ
+    : >"$RUN/fala.disse"
+    ensure_ui
+    ui speak "$1" "$RUN/speech.level" || notify "$1" 10000
+  else
+    ui mais "$1"
+  fi
+  printf '%s\n' "${1//$'\n'/ }" >&4 2>/dev/null
+}
+speak_fim() {
+  [[ -n $VOZ ]] || return 0
+  exec 4>&-
+  wait "$VOZ"
+  FALANDO="" VOZ=""
+  rm -f "$RUN/speak.pid" "$RUN/fala.fifo" "$RUN/fala.disse"
+}
+
+# The voice server ready before the answer comes (it leaves after 20 idle minutes).
+# As a service, so that the voice passes ahead of what else is running (draco-voz.service).
+voz_warm() {
+  [[ -S $RUN/tts.sock || ! -x $DATA/venv/bin/python ]] && return
+  [[ $CODIGO == /usr/share/draco ]] && systemctl --user start --no-block draco-voz.service 2>/dev/null && return
+  setsid -f "$DATA/venv/bin/python" "$TTS" serve >/dev/null 2>&1
+}
+
+# Everything in the memory before the first F10 (bin/draco-primeira-vez): the speech recognition,
+# the voice and the free AI. Calling it again keeps them there.
+aquecer() {
+  load_config || return
+  if [[ -S $RUN/stt.sock ]]; then
+    python3 -I "$CODIGO/lib/stt_server.py" ping >/dev/null 2>&1 # counts as use: it doesn't leave
+  else
+    systemctl --user start --no-block draco-stt.service >/dev/null 2>&1
+  fi
+  voz_warm
+  if [[ $DRACO_MOTOR == opencode && -n $DRACO_PRONTO ]]; then
+    opencode_prompt
+    python3 -I "$CODIGO/lib/ia_server.py" ligar
+  fi
+}
+
 start() {
   [[ -f $RUN/rec.pid ]] && kill -0 "$(cat "$RUN/rec.pid")" 2>/dev/null && return
   [[ -n $DRACO_SECO ]] || open_ui # abre enquanto o resto se prepara
@@ -206,6 +292,7 @@ start() {
   log "start (pid $!)"
   stt_local_start
   brain_warm
+  voz_warm
   ensure_ui
   ui listening || notify "🎙️ Ouvindo..." 60000
 }
@@ -319,14 +406,17 @@ responder() {
     fail "$(simba-t "Não entendi nada")"
     return
   fi
+  # Answering "do you want to change?", or asking to change the AI at any time
+  trocar_de_ia "$text" && return
   ui think "$text"
 
   # Stream Claude's events: show each action on screen, and shrink the orb
   # into the voice line once the first action starts.
   # The request carries the date and time, so "que dia é hoje" needs no extra step.
-  local line type desc acted=0 failed=0 now_txt
+  local line type desc acted=0 failed=0 acabou="" falado="" now_txt t0=${EPOCHREALTIME/[.,]/}
   if [[ ${DRACO_LINGUA:-pt} == pt ]]; then now_txt=$(LC_TIME=pt_BR.UTF-8 date '+%A, %d/%m/%Y, %H:%M')
   else now_txt=$(LC_TIME=en_US.UTF-8 date '+%A, %m/%d/%Y, %H:%M'); fi
+  [[ $DRACO_MOTOR == opencode || $DRACO_MOTOR == agente ]] && voz_abrir
   while IFS= read -r line; do
     type=$(jq -r '.type // empty' <<<"$line" 2>/dev/null)
     case $type in
@@ -336,27 +426,90 @@ responder() {
           ui action "$desc"
           # Shrink the orb as soon as Draco starts acting, so the screen (and
           # the OCR in the dr-* helpers) can see what it is doing.
-          ((acted)) || { acted=1; ui acted; }
+          ((acted)) || { acted=1; [[ -n $FALANDO ]] || ui acted; }
         fi
+        ;;
+      fala) # a sentence is ready (lib/opencode_brain.py): say it now, the rest is still coming
+        [[ -n $FALANDO ]] || log "primeira frase em $(((${EPOCHREALTIME/[.,]/} - t0) / 1000)) ms"
+        speak_mais "$(jq -r '.text' <<<"$line")"
         ;;
       result)
         reply=$(jq -r '.result // empty' <<<"$line")
         [[ $(jq -r '.is_error' <<<"$line") == true ]] && failed=1
+        falado=$(jq -r '.falado // empty' <<<"$line")
+        acabou=$(jq -r 'if .limite then "limite" elif .trocar then "trocar" else empty end' <<<"$line")
         break
         ;;
     esac
-  done < <(ask "[$(simba-t "agora"): $now_txt] $text")
+  done < <(exec 4>&-; ask "[$(simba-t "agora"): $now_txt] $text")
   date +%s >"$RUN/last"
-  log "resposta pronta"
+  log "resposta pronta em $(((${EPOCHREALTIME/[.,]/} - t0) / 1000)) ms"
+  if [[ -n $FALANDO && ( $falado == true || -z $reply ) ]]; then
+    speak_fim
+    return
+  fi
+  speak_fim
 
-  # Not signed in / key refused / out of credit: say so, and open the settings.
-  if ((failed)) && grep -qiE "api key|login|auth|credit|billing|balance|quota|401|403|402" <<<"$reply"; then
-    log "erro da IA (conta/chave)"
-    reply="$(simba-t "Não consegui falar com a IA: a conta ou a chave não está funcionando. Abri as configurações.")"
-    settings "$(simba-t "A IA recusou o pedido: confira a conta ou a chave.")"
+  # The usage limit is over (Claude Code only says it in its text): offer another AI.
+  if ((failed)) && [[ -z $acabou ]] && type=$(python3 "$CONFIG" limite "$DRACO_AGENTE" <<<"$reply" 2>>"$LOG"); then
+    acabou=limite reply=$type
+  fi
+  if [[ -n $acabou ]]; then
+    oferecer_troca "$reply" "$text"
+    return
+  fi
+  # Not signed in: say so, and open Draco's screen on the AIs.
+  if ((failed)) && grep -qiE "api key|login|logged|auth|credit|billing|balance|401|403|402" <<<"$reply"; then
+    log "erro da IA (conta)"
+    reply="$(simba-t "Não consegui falar com a IA: falta entrar na conta. Abri a tela para você resolver.")"
+    settings "$(simba-t "A IA recusou o pedido: entre na conta de novo ou escolha outra.")" ia
   fi
   [[ -z $reply ]] && reply="$(simba-t "Desculpe, não consegui responder.")"
   speak "$reply"
+}
+
+# "The limit is over. Change?": by voice and with two buttons on the card. For 3 minutes, the next
+# request may be the answer; the one that got no answer is kept to be answered by the new AI.
+oferecer_troca() {
+  log "IA sem limite ($DRACO_AGENTE): oferecendo trocar"
+  (umask 077; printf '%s\n' "$2" >"$RUN/trocar")
+  ui botoes "$(simba-t "Trocar de IA")" trocar "$(simba-t "Agora não")" nao-trocar
+  speak "$1 $(simba-t "Quer trocar para outra IA? Segure F10 e diga sim.")"
+}
+
+esperando_troca() { [[ -n $(find "$RUN/trocar" -newermt '-180 seconds' 2>/dev/null) ]]; }
+
+# $1: what the person said. Fails when it isn't about changing the AI.
+trocar_de_ia() {
+  local r pedido="" nome esp=()
+  if esperando_troca; then
+    esp=(--esperando)
+    pedido=$(cat "$RUN/trocar")
+  elif ! grep -qiE '\b(troc|mud|use\b|usar\b|switch|change)' <<<"$1"; then
+    return 1
+  fi
+  r=$(python3 "$CONFIG" troca "${esp[@]}" "$1" 2>>"$LOG")
+  rm -f "$RUN/trocar"
+  [[ -n $r ]] || return 1
+  brain_kill
+  case $r in
+    usar\ *)
+      python3 "$CONFIG" usar "${r#usar }" 2>>"$LOG" || return 1
+      load_config
+      nome=$(python3 "$CONFIG" nome "${r#usar }")
+      log "IA trocada para ${r#usar }"
+      if [[ -n $pedido ]]; then # and now, what had been asked
+        speak "$(simba-t "Pronto, agora é o") $nome."
+        responder "$pedido"
+      else
+        speak "$(simba-t "Pronto, agora quem responde é o") $nome."
+      fi ;;
+    abrir)
+      settings "$(simba-t "Escolha a IA que vai responder daqui em diante.")" ia
+      speak "$(simba-t "Abri as IAs disponíveis. É só tocar na que você quer.")" ;;
+    nao) speak "$(simba-t "Tudo bem. É só me chamar quando quiser trocar.")" ;;
+  esac
+  return 0
 }
 
 # Pedido digitado (menu Iniciar › "Pergunte ao Draco"): mesmo caminho da voz,
@@ -372,19 +525,20 @@ perguntar() {
   ensure_ui
   log "pedido digitado"
   brain_warm
+  voz_warm
   responder "$text"
   [[ $(cat "$RUN/job.pid" 2>/dev/null) == "$$" ]] && { rm -f "$RUN/job.pid"; brain_kill; }
 }
 
 stop() {
   [[ -f $RUN/rec.pid ]] || { log "stop sem gravação ativa"; ui hide; return; }
-  load_config
   local pid
   pid=$(cat "$RUN/rec.pid")
-  rm -f "$RUN/rec.pid"
+  rm -f "$RUN/rec.pid" # lib/stt_server.py sees this and starts on what was said so far
+  load_config guardada
   sleep 0.3 # keep the tail of the last word
   kill -INT "$pid" 2>/dev/null
-  while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+  while kill -0 "$pid" 2>/dev/null; do sleep 0.01; done
   echo $$ >"$RUN/job.pid"
   process
   [[ $(cat "$RUN/job.pid" 2>/dev/null) == "$$" ]] && { rm -f "$RUN/job.pid"; brain_kill; }
@@ -417,7 +571,17 @@ case "$1" in
   reset) rm -f "$RUN/last" && notify "$(simba-t "Conversa reiniciada.")" ;;
   say) speak "${*:2}" ;;
   perguntar) perguntar "${@:2}" ;;
-  config) settings "${*:2}" ;;
+  config) settings "" "${2:-}" ;;
+  trocar) # the button on the card
+    rm -f "$RUN/trocar"
+    stop_speaking
+    ui hide
+    settings "$(simba-t "Escolha a IA que vai responder daqui em diante.")" ia ;;
+  nao-trocar)
+    rm -f "$RUN/trocar"
+    stop_speaking
+    ui hide ;;
+  aquecer) aquecer ;;
   # primeira vez (ou depois de atualizar o Python): ambiente Python e vozes do idioma da sessão
   preparar) exec "$CODIGO/bin/draco-preparar" "${@:2}" ;;
   # reconhecimento de fala neste computador, residente (draco-stt.service)
@@ -433,6 +597,9 @@ case "$1" in
        ! systemctl --user is-enabled --quiet draco-stt.service; then
       setsid -f "$CODIGO/bin/draco-preparar" --quieto >>"$LOG" 2>&1
     fi
+    # a voz natural chega em segundo plano; até lá fala a voz simples
+    [[ $(python3 "$CONFIG" env | grep ^DRACO_VOZ=) != *natural:* || -s $DATA/models/natural/corpo.onnx ]] ||
+      setsid -f python3 "$CONFIG" voz-baixar >>"$LOG" 2>&1
     exec "$DATA/venv/bin/python" "$TTS" serve ;;
-  *) echo "uso: draco start|stop|cancel|reset|say <texto>|perguntar <texto>|config|preparar|servidor-stt|servidor-voz" >&2; exit 1 ;;
+  *) echo "uso: draco start|stop|cancel|reset|say <texto>|perguntar <texto>|config|aquecer|preparar|servidor-stt|servidor-voz" >&2; exit 1 ;;
 esac

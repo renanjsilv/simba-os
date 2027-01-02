@@ -341,6 +341,8 @@ pub fn main() -> Resultado {
     let reler = Arc::new(Mutex::new(false));
     let tray = Sync { reler: reler.clone(), ..Default::default() };
     let h = tray.assume_sni_available(true).spawn()?;
+    // arquivo novo ou alterado nas pastas da Conta: sincroniza na hora
+    std::thread::spawn(crate::vigia::vigiar);
     let mut ultimo_comando = std::time::Instant::now() - Duration::from_secs(60);
     loop {
         let st = match status_nativo() {

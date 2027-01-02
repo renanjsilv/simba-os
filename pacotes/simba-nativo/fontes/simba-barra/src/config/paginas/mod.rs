@@ -44,6 +44,9 @@ pub trait Pagina {
     // ── só nas janelas próprias (a do Draco) ──
     /// Pediram para abrir (de novo) numa parte dela.
     fn abrir_em(&mut self, _onde: &str) {}
+    /// Largura do menu ao lado (0 = sem ele), para a janela com `lw` de largura; `menu` o desenha em `r`.
+    fn lateral(&self, _lw: f32) -> f32 { 0.0 }
+    fn menu(&mut self, _: &mut Kit, _r: Ret) {}
     /// Altura do cabeçalho e do rodapé fixos.
     fn molduras(&self) -> (f32, f32) { (0.0, 0.0) }
     /// Desenham a faixa `r`; `x` e `w` são os da coluna da página.

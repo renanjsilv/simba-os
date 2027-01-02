@@ -151,6 +151,7 @@ fn abrir(cena: Box<dyn Cena>, op: Opcoes, ouvido: Option<UnixListener>) -> Resul
         b: crate::base!(&globais, &qh), sups: vec![], letras: Box::leak(Box::new(Letras::abrir("monospace"))), imagens: Imagens::default(), tema: dados::Config::ler().tema,
         cena, op, foco, nasceu: None, mouse: None, aperto: None, caiu: false, tocavel: None, surgiu: false,
     };
+    let mut relogio = Instant::now();
     loop {
         let espera = j.cena.passo();
         if let Some(c) = j.cena.fim() { j.sups.clear(); let _ = con.flush(); return Ok(c) }
@@ -159,8 +160,10 @@ fn abrir(cena: Box<dyn Cena>, op: Opcoes, ouvido: Option<UnixListener>) -> Resul
         if anima { j.sujar() }
         j.pintar();
         // animando, quem marca o ritmo é o compositor: a volta acorda com o aviso de quadro
-        laco.dispatch(if anima { Some(Duration::from_millis(50)) } else { espera }, &mut j)?;
-        if !anima && espera.is_some() { j.sujar() }
+        // com espera, só ela redesenha: o aviso de quadro também acorda a volta, e sem a conta tudo correria a 60 por segundo
+        let falta = espera.map(|e| e.saturating_sub(relogio.elapsed()));
+        laco.dispatch(if anima { Some(Duration::from_millis(50)) } else { falta }, &mut j)?;
+        if anima { relogio = Instant::now() } else if espera.is_some_and(|e| relogio.elapsed() >= e) { relogio = Instant::now(); j.sujar() }
     }
 }
 const SURGE: Duration = Duration::from_millis(160);
@@ -169,7 +172,7 @@ impl Janela {
     fn sujar(&mut self) { for (_, _, s) in &mut self.sups { s.sujo = true } }
     fn pintar(&mut self) {
         let t = self.cena.tocavel();
-        if !self.op.mouse && t != self.tocavel {
+        if !self.op.mouse && t != self.tocavel && !self.sups.is_empty() {
             self.tocavel = t;
             for (_, _, s) in &self.sups { if let Ok(r) = Region::new(&self.b.comp) {
                 if let Some(t) = t { r.add(t.x as i32, t.y as i32, t.w as i32, t.h as i32) }

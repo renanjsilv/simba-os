@@ -698,7 +698,8 @@ class Janela(Adw.ApplicationWindow):
         self.conta_desconectada_box.append(t_desc)
 
         d_desc = Gtk.Label(label=_t("Entre com sua conta Google e o Simba OS guarda no seu Drive as configurações, "
-                                     "o papel de parede e os documentos. Formatou ou trocou de computador? "
+                                     "o papel de parede e os documentos. O navegador já abre conectado com ela. "
+                                     "Formatou ou trocou de computador? "
                                      "É só entrar de novo e tudo volta."),
                            wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=58, margin_top=10)
         d_desc.add_css_class("descricao")

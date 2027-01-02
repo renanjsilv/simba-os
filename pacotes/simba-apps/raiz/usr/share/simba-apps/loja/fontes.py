@@ -43,6 +43,9 @@ UA = "SimbaLoja/1.0 (+https://github.com/simba-os)"
 
 FLATHUB_API = "https://flathub.org/api/v2"
 FDROID_REPO = "https://f-droid.org/repo"
+ESPELHOS_FDROID = (   # da lista oficial do F-Droid
+    "https://mirror.fcix.net/fdroid/repo", "https://plug-mirror.rcac.purdue.edu/fdroid/repo",
+    "https://mirrors.dotsrc.org/fdroid/repo", "https://ftp.fau.de/fdroid/repo")
 FDROID_BUSCA = "https://search.f-droid.org/api/search_apps"
 # repositórios Android no formato do F-Droid (index-v2), em ordem de preferência quando um app
 # está em mais de um. Todos distribuem os APKs com permissão dos autores (apps livres).
@@ -242,9 +245,39 @@ def baixar_imagem(url):
 
 
 def baixar_arquivo(url, destino, sha256=None, progresso=None, cancelado=lambda: False):
-    """Baixa para `destino` (com .parcial) e confere o sha256. progresso(baixado, total)."""
+    """Baixa para `destino` (com .parcial) e confere o sha256. progresso(baixado, total).
+    Com sha256, pega pedaços ao mesmo tempo do servidor e dos espelhos dele (baixar.py); sem
+    isso, ou se não der, uma conexão só."""
     destino = Path(destino)
     parcial = destino.with_name(destino.name + ".parcial")
+    if sha256:
+        import baixar
+        try:
+            if baixar.em_pedacos(enderecos(url), parcial, UA, progresso, cancelado) \
+                    and _sha256(parcial) == sha256.lower():
+                parcial.replace(destino)
+                return destino
+        except InterruptedError:
+            parcial.unlink(missing_ok=True)
+            raise
+        except OSError:
+            pass   # sem espaço, por exemplo: o caminho simples explica o erro
+    return _baixar_simples(url, destino, parcial, sha256, progresso, cancelado)
+
+
+def enderecos(url):
+    """O mesmo arquivo no servidor e nos espelhos oficiais do F-Droid (o sha256 do índice confere)."""
+    if url.startswith(FDROID_REPO + "/"):
+        return [url] + [e + url[len(FDROID_REPO):] for e in ESPELHOS_FDROID]
+    return [url]
+
+
+def _sha256(arq):
+    with open(arq, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _baixar_simples(url, destino, parcial, sha256, progresso, cancelado):
     h = hashlib.sha256()
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA})
@@ -328,7 +361,59 @@ def _app_flathub(h):
     }
 
 
+GUARDADO_SERVE = 30 * 86400   # vitrine guardada há menos que isso aparece na hora; a nova vem por trás
+_renovando = set()
+
+
+def _renovar(chave, func):
+    """Roda func() em segundo plano, uma por chave: a vitrine nova fica pronta para a próxima vez."""
+    import threading
+    if chave in _renovando:
+        return
+    _renovando.add(chave)
+
+    def corre():
+        try:
+            func()
+        except Exception:  # noqa: BLE001  (sem internet: fica a guardada)
+            pass
+        finally:
+            _renovando.discard(chave)
+    threading.Thread(target=corre, daemon=True).start()
+
+
+def _guardar(arq, dados):
+    try:
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        tmp = arq.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(dados))
+        tmp.replace(arq)
+    except OSError:
+        pass
+
+
 def flathub_colecao(nome, n=24, pagina=1):
+    """Vitrine do Flathub: a guardada aparece na hora e é renovada por trás (a cada 6 h)."""
+    arq = CACHE / f"flathub-{nome.replace('/', '-')}-{n}-{pagina}.json"
+
+    def baixar():
+        apps = _flathub_colecao(nome, n, pagina)
+        if apps:
+            _guardar(arq, {"t": time.time(), "apps": apps})
+        return apps
+    try:
+        c = json.loads(arq.read_text())
+        idade = time.time() - c["t"]
+        if c["apps"] and idade < GUARDADO_SERVE:
+            if idade > 6 * 3600:
+                _renovar(arq.name, baixar)
+            return c["apps"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return baixar()
+
+
+def _flathub_colecao(nome, n, pagina):
     """popular | trending | recently-updated | recently-added | category/<cat>"""
     d = http_json(f"{FLATHUB_API}/collection/{nome}?page={pagina}&per_page={n}")
     return [_app_flathub(h) for h in d.get("hits", []) if h.get("type", "desktop-application") != "addon"]
@@ -535,14 +620,18 @@ class RepoFdroid:
     def arq(self):
         return CACHE / f"{self.rid}.json"
 
-    def carregar(self, forcar=False):
+    def carregar(self, forcar=False, guardado=False):
         """Bloqueante. Usa o cache se for de menos de 1 dia; se não, baixa e reindexa.
-        Se a rede falhar, fica com o cache velho (se houver)."""
+        Se a rede falhar, fica com o cache velho (se houver).
+        guardado: a Loja aberta usa já o de até uma semana e baixa o novo por trás."""
         CACHE.mkdir(parents=True, exist_ok=True)
         idade = time.time() - self.arq.stat().st_mtime if self.arq.exists() else None
         if not forcar and idade is not None and idade < INDICE_VALIDADE:
             if self._ler():
                 return self.apps
+        if guardado and idade is not None and idade < 7 * 86400 and self._ler():
+            _renovar(f"indice-{self.rid}", self._atualizar)
+            return self.apps
         try:
             self._atualizar()
         except (SemInternet, ErroFonte, OSError, subprocess.SubprocessError) as e:
@@ -620,12 +709,12 @@ class IndiceFdroid:
         self.apps = None
         self.erro = None
 
-    def carregar(self, forcar=False):
+    def carregar(self, forcar=False, guardado=False):
         from concurrent.futures import ThreadPoolExecutor
 
         def um(repo):
             try:
-                repo.carregar(forcar)
+                repo.carregar(forcar, guardado)
             except (SemInternet, ErroFonte, OSError, subprocess.SubprocessError) as e:
                 repo.erro = e
         with ThreadPoolExecutor(max_workers=len(self.repos)) as ex:
@@ -899,11 +988,14 @@ def colecao_mista(nome, itens, validade=24 * 3600):
         return _colecao_mista(nome, itens, validade)
 
 
-def _colecao_mista(nome, pacotes, validade):
+def _colecao_mista(nome, pacotes, validade, renovar=False):
     arq = CACHE / f"{nome}.json"
     try:
         c = json.loads(arq.read_text())
-        if time.time() - c["t"] < validade and c.get("pacotes") == pacotes:
+        idade = time.time() - c["t"]
+        if c.get("pacotes") == pacotes and c["apps"] and idade < (GUARDADO_SERVE if not renovar else validade):
+            if idade >= validade:   # a de ontem aparece já; a de hoje fica para a próxima
+                _renovar(nome, lambda: _colecao_mista(nome, pacotes, validade, renovar=True))
             return c["apps"]
     except (OSError, ValueError, KeyError, TypeError):
         c = None
@@ -925,11 +1017,7 @@ def _colecao_mista(nome, pacotes, validade):
             raise erros[0]
         return []
     if len(erros) < len(pacotes) // 2:   # internet instável: não grava uma vitrine pela metade
-        try:
-            CACHE.mkdir(parents=True, exist_ok=True)
-            arq.write_text(json.dumps({"t": time.time(), "pacotes": pacotes, "apps": apps}))
-        except OSError:
-            pass
+        _guardar(arq, {"t": time.time(), "pacotes": pacotes, "apps": apps})
     return apps
 
 
@@ -1013,6 +1101,34 @@ def _abrir_play_cli(*a, **k):
 
 
 # ---------------------------------------------------------------- utilidades
+
+class Ritmo:
+    """Velocidade e tempo que falta, suavizados, a partir dos bytes já baixados."""
+
+    def __init__(self):
+        self.pontos = []
+
+    def texto(self, n, total, dec=","):
+        """"4,2 MB/s · faltam 2 min" ("" enquanto não dá para saber)."""
+        t = time.monotonic()
+        if self.pontos and n < self.pontos[-1][1]:
+            self.pontos = []
+        if not self.pontos or t - self.pontos[-1][0] >= 0.4:
+            self.pontos.append((t, n))
+        while len(self.pontos) > 2 and t - self.pontos[1][0] > 5:
+            self.pontos.pop(0)
+        t0, n0 = self.pontos[0]
+        if t - t0 < 1 or n <= n0:
+            return ""
+        v = (n - n0) / (t - t0)
+        falta = max(total - n, 0) / v if total else 0
+        txt = f"{tamanho(v, dec)}/s"
+        if falta >= 90:
+            txt += " · " + _t("faltam %1 min", round(falta / 60))
+        elif falta >= 3:
+            txt += " · " + _t("faltam %1 s", int(falta // 5 * 5 + 5))
+        return txt
+
 
 def tamanho(n, dec=","):
     if not n:

@@ -2,6 +2,19 @@
 
 Cada versão é uma ISO de instalação. As atualizações chegam pelo **Atualizar tudo**, sem reinstalar.
 
+## Atualização de 2 de janeiro de 2027
+
+Chega pelo **Atualizar tudo**; não é preciso reinstalar.
+
+- **Simba Web 0.4.6:** conta Google para levar favoritos, histórico e senhas, perfis e modo convidado, extensões da
+  loja do Chrome, torrent na própria lista de downloads, Inspecionar ao lado da página. Na barra lateral, cada app
+  guarda a sua largura e se ajusta para caber inteiro. Vídeos do YouTube gastam menos processador.
+- **Draco:** vozes naturais em português que rodam no próprio computador, palavras que acendem junto com a fala, tela
+  própria nas Configurações e uso das IAs do app Agentes.
+- **Loja e Android:** andamento da instalação mais claro e aplicativos de Android que abrem mais rápido.
+- **Backup:** um arquivo alterado vai para a nuvem em segundos, e mover arquivos de pasta não trava mais o backup.
+- **Área de trabalho:** ícones de jogos do Windows aparecem certos e os cliques não se perdem mais nesses jogos.
+
 ## 1.0 — 31 de dezembro de 2026
 
 A primeira versão do Simba OS, com a área de trabalho própria feita do zero em Rust.

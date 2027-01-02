@@ -8,6 +8,7 @@
     simba-loja instalados|atualizacoes abre nessa aba
 """
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -37,6 +38,7 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 import simba_canto  # noqa: E402,F401  (o canto da janela fecha)
 
+import andamento  # noqa: E402
 import fontes  # noqa: E402
 
 APP_ID = os.environ.get("LOJA_APP_ID") or "com.simba.Loja"   # outro id só em testes
@@ -196,7 +198,13 @@ window.background { background-color: @window_bg_color; }
                 transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
 .loja-captura:hover { transform: scale(1.025) translateY(-2px); box-shadow: 0 10px 24px alpha(black, .32); }
 .loja-aviso { border-radius: 12px; padding: 10px 14px; background: alpha(@warning_bg_color, .16); }
-.loja-progresso-texto { font-size: 9pt; opacity: .75; }
+.loja-progresso-texto { font-size: 9pt; opacity: .8; font-feature-settings: "tnum"; }
+.loja-etapas { font-size: 8.5pt; }
+.loja-etapa { opacity: .45; transition: opacity 250ms ease-out; }
+.loja-etapa.feita { opacity: .7; }
+.loja-etapa.agora { opacity: 1; font-weight: 700; }
+.loja-etapa-seta { opacity: .35; }
+.loja-osso { border-radius: 12px; background: alpha(currentColor, .10); animation: loja-pulsar 1.4s ease-in-out infinite; }
 .loja-erro-fonte { border-radius: 12px; padding: 8px 14px; background: alpha(@error_bg_color, .12); }
 
 /* ---------- cartão com a cor da marca (faixa do ícone) */
@@ -473,16 +481,22 @@ class Operacao:
         self.cancelar = False
         self.proc = None
         self.pode_cancelar = True
+        self.etapa = 0              # 0 preparar, 1 baixar, 2 instalar (andamento.Etapas)
 
     @property
     def chave(self):
         return (self.app["tipo"], self.app["id"])
 
-    def progresso(self, fracao, texto=None):
+    def progresso(self, fracao, texto=None, etapa=None):
         self.fracao = fracao
+        if etapa is not None:
+            self.etapa = etapa
         if texto is not None:
             self.texto = texto
         GLib.idle_add(self.loja.notificar)
+
+
+LOJA = []   # a Loja desta janela (os cartões seguem as instalações por ela)
 
 
 class Loja(GObject.Object):
@@ -496,7 +510,10 @@ class Loja(GObject.Object):
         self.updates_linux = []
         self.updates_android = []
         self.ops = {}
+        self.falhas = set()        # (tipo, id) cuja última operação não deu certo
         self.ouvintes = weakref.WeakSet()
+        self.icones = set()        # andamento.IconeVivo à vista
+        LOJA[:] = [self]
         self.indice = fontes.IndiceFdroid()
         self.indice_pronto = False
         self.indice_erro = None
@@ -507,7 +524,7 @@ class Loja(GObject.Object):
 
     # ---- avisos para a interface
     def notificar(self):
-        for o in list(self.ouvintes):
+        for o in [*self.ouvintes, *self.icones]:
             o.atualizar()
         return False
 
@@ -527,7 +544,7 @@ class Loja(GObject.Object):
             cbs, self._esperando_indice = self._esperando_indice, []
             for c in cbs:
                 c(None if self.indice_pronto else e)
-        em_fundo(self.indice.carregar, fim)
+        em_fundo(lambda: self.indice.carregar(guardado=True), fim)
 
     # ---- instalados
     def recarregar(self, fim=None):
@@ -555,6 +572,9 @@ class Loja(GObject.Object):
     def op(self, app):
         return self.ops.get((app["tipo"], app["id"]))
 
+    def falhou(self, app):
+        return (app["tipo"], app["id"]) in self.falhas
+
     # ---- ações
     def iniciar(self, app, acao):
         if self.op(app):
@@ -569,8 +589,9 @@ class Loja(GObject.Object):
 
         def terminou(r, e):
             try:
-                self.ops.pop(op.chave, None)
                 ok = e is None and bool(r and r[0])
+                (self.falhas.discard if ok else self.falhas.add)(op.chave)
+                op.progresso(1 if ok else op.fracao, _t("Concluindo…") if ok else None)
                 detalhe = (r[1] if r else "") or (str(e) if e else "")
                 if acao in ("instalar", "atualizar") and app["tipo"] == "android" and ok:
                     self.updates_android = [u for u in self.updates_android if u["id"] != app["id"]]
@@ -579,6 +600,8 @@ class Loja(GObject.Object):
 
                 def depois():
                     try:
+                        self.ops.pop(op.chave, None)
+                        self.notificar()
                         if self.ao_terminar:
                             self.ao_terminar(op, ok, e, detalhe)
                         else:   # Loja fechada no meio: o resultado não pode se perder
@@ -588,6 +611,7 @@ class Loja(GObject.Object):
                             self.app.release()   # só agora: antes disso a Loja poderia sair
                 self.recarregar(depois)
             except Exception:  # noqa: BLE001
+                self.ops.pop(op.chave, None)
                 if self.app:
                     self.app.release()
                 raise
@@ -596,35 +620,49 @@ class Loja(GObject.Object):
 
     def _linux(self, op):
         info = self.linux.get(op.app["id"]) or {}
-        argv = fontes.flatpak_argv(op.acao, op.app["id"], info.get("instalacao", "system"))
+        onde = info.get("instalacao", "system")
         op.progresso(None, {"instalar": _t("Preparando…"), "remover": _t("Removendo…"),
                             "atualizar": _t("Preparando…")}[op.acao])
+        if op.acao != "remover":
+            r = self._flatpak(op, [sys.executable, str(Path(__file__).with_name("flatpak_op.py")),
+                                   op.acao, op.app["id"], onde])
+            if r is not None:
+                return r
+        return self._flatpak(op, fontes.flatpak_argv(op.acao, op.app["id"], onde))
+
+    def _flatpak(self, op, argv):
+        """Roda e acompanha: (ok, texto), ou None se flatpak_op.py não funciona aqui (saída 3)."""
         try:
-            op.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       env={**os.environ, "LC_ALL": "C.UTF-8"})
+            op.proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       errors="replace", env={**os.environ, "LC_ALL": "C.UTF-8"})
         except OSError as e:
             return False, str(e)
-        log, buf = [], b""
-        while True:
-            b = op.proc.stdout.read1(4096) if hasattr(op.proc.stdout, "read1") else op.proc.stdout.read(4096)
-            if not b:
-                break
-            buf += b
-            partes = re.split(rb"[\r\n]", buf)
-            buf = partes.pop()
-            for l in partes:
-                l = l.decode("utf-8", "replace").strip()
-                if not l:
-                    continue
+        if op.cancelar:   # cancelado antes de haver processo para encerrar
+            op.proc.terminate()
+        log, ritmo = [], fontes.Ritmo()
+        for l in op.proc.stdout:
+            l = l.strip()
+            if not l:
+                continue
+            if not l.startswith("{"):
                 log.append(l)
-                m = re.search(r"(\d{1,3})%", l)
-                if op.acao != "remover" and m:
-                    op.progresso(min(int(m.group(1)), 100) / 100, _t("Baixando e instalando… %1%", m.group(1)))
-                elif l.lower().startswith(("installing", "updating")):
-                    op.progresso(op.fracao, _t("Instalando…") if op.acao == "instalar" else _t("Atualizando…"))
+                continue
+            try:
+                d = json.loads(l)
+                n, total = d["n"], d["total"]
+            except (ValueError, KeyError):
+                log.append(l)
+                continue
+            vel = ritmo.texto(n, total, _DEC)
+            if d.get("etapa") == 2:
+                op.progresso(n / total, _t("Instalando…") if op.acao == "instalar" else _t("Atualizando…"), etapa=2)
+            else:
+                op.progresso(n / total, _t("%1 de %2", tam(n) or "0 MB", tam(total)) + (f" · {vel}" if vel else ""), etapa=1)
         st = op.proc.wait()
         if op.cancelar:
             return False, "cancelado"
+        if st == 3:
+            return None
         return st == 0, "\n".join(log[-60:])
 
     def _play(self, op):
@@ -643,7 +681,7 @@ class Loja(GObject.Object):
                   "Feche o app Android minimizado para instalar…": _t("Feche o app Android minimizado para instalar…")}
 
         def prog(f, t):
-            op.progresso(f, textos.get(t) or _t(t))
+            op.progresso(f, textos.get(t) or _t(t), {"Baixando pela Aurora Store…": 1, "Instalando…": 2, "Instalado": 2}.get(t))
         try:
             return playmod.instalar(app["id"], prog, lambda: op.cancelar)
         except playmod.ErroPlay as e:
@@ -667,19 +705,25 @@ class Loja(GObject.Object):
         pasta.mkdir(parents=True, exist_ok=True)
         destino = pasta / f"{app['id']}_{app.get('version_code') or 0}.apk"
         total_txt = tam(app.get("tam_baixar"))
-        op.progresso(0, _t("Baixando…"))
+        op.progresso(0, _t("Baixando…"), etapa=1)
+        # o Android liga enquanto o app baixa: no fim do download ele já está pronto
+        if apkmod:
+            threading.Thread(target=lambda: apkmod.garantir_sessao(lambda: op.cancelar), daemon=True).start()
+
+        ritmo = fontes.Ritmo()
 
         def prog(n, t):
             t = t or app.get("tam_baixar") or 0
+            vel = ritmo.texto(n, t, _DEC)
             op.progresso(min(n / t, 1) * 0.6 if t else None,
-                         _t("Baixando… %1 de %2", tam(n), tam(t) or total_txt))
+                         _t("%1 de %2", tam(n) or "0 MB", tam(t) or total_txt) + (f" · {vel}" if vel else ""))
         try:
             fontes.baixar_arquivo(app["apk"], destino, app["sha256"], prog, lambda: op.cancelar)
         except InterruptedError:
             return False, "cancelado"
         try:
             op.pode_cancelar = False
-            op.progresso(0.62, _t("Ligando o Android…"))
+            op.progresso(0.62, _t("Ligando o Android…"), etapa=2)
             if not apkmod.garantir_sessao(lambda: op.cancelar, lambda s: op.progresso(0.62, s)):
                 return False, _t("O Android não iniciou.")
             op.progresso(0.7, _t("Instalando no Android…"))
@@ -715,21 +759,27 @@ class BotaoAcao(Gtk.Box):
     def __init__(self, janela, app, grande=True):
         super().__init__(spacing=8, valign=Gtk.Align.CENTER)
         self.janela, self.loja, self.app, self.grande = janela, janela.loja, app, grande
-        self.pilha = Gtk.Stack(transition_type=TRANSICAO, hhomogeneous=False, interpolate_size=True)
+        self.pilha = Gtk.Stack(transition_type=TRANSICAO, hhomogeneous=False, vhomogeneous=False, interpolate_size=True)
+        if grande:
+            self.pilha.set_size_request(-1, 62)   # a altura das etapas: o topo da página não pula
         self.append(self.pilha)
         pill = ["pill"] if grande else []
 
         # não instalado
-        self.b_instalar = Gtk.Button(css_classes=["suggested-action", *pill])
+        self.b_instalar = Gtk.Button(css_classes=["suggested-action", *pill], valign=Gtk.Align.CENTER)
         self.b_instalar.connect("clicked", lambda *_: self._instalar())
         self.pilha.add_named(self.b_instalar, "nao")
 
         # ocupado
         caixa = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
         col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-        self.barra = Gtk.ProgressBar(width_request=200 if grande else 130, valign=Gtk.Align.CENTER)
+        self.etapas = andamento.Etapas()
+        self.etapas.set_visible(grande)
+        self.barra = andamento.Barra(230 if grande else 130)
         self.l_prog = Gtk.Label(xalign=0, css_classes=["loja-progresso-texto"], ellipsize=Pango.EllipsizeMode.END,
-                                max_width_chars=28)
+                                max_width_chars=44 if grande else 28)
+        col.set_spacing(7 if grande else 4)
+        col.append(self.etapas)
         col.append(self.barra)
         col.append(self.l_prog)
         caixa.append(col)
@@ -741,10 +791,11 @@ class BotaoAcao(Gtk.Box):
 
         # instalado
         inst = Gtk.Box(spacing=8)
-        self.b_atualizar = Gtk.Button(label=_t("Atualizar"), css_classes=["suggested-action", *pill])
+        self.b_atualizar = Gtk.Button(label=_t("Atualizar"), css_classes=["suggested-action", *pill],
+                                      valign=Gtk.Align.CENTER)
         self.b_atualizar.connect("clicked", lambda *_: self.loja.iniciar(self.app, "atualizar" if
                                                                          self.app["tipo"] == "linux" else "instalar"))
-        self.b_abrir = Gtk.Button(label=_t("Abrir"), css_classes=pill)
+        self.b_abrir = Gtk.Button(label=_t("Abrir"), css_classes=pill, valign=Gtk.Align.CENTER)
         self.b_abrir.connect("clicked", lambda *_: self.loja.abrir(self.app))
         self.b_remover = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=_t("Remover"),
                                     css_classes=["circular" if grande else "flat", "destructive-action" if grande else "flat"],
@@ -754,7 +805,6 @@ class BotaoAcao(Gtk.Box):
         for b in (self.b_atualizar, self.b_abrir, self.b_remover):
             inst.append(b)
         self.pilha.add_named(inst, "sim")
-        self._pulso = None
         self.loja.ouvintes.add(self)
         self.atualizar()
 
@@ -780,12 +830,11 @@ class BotaoAcao(Gtk.Box):
             self.pilha.set_visible_child_name("ocupado")
             self.l_prog.set_label(op.texto)
             self.b_cancelar.set_visible(op.pode_cancelar)
-            if op.fracao is None:
-                if not self._pulso:
-                    self._pulso = GLib.timeout_add(150, self._pulsar)
-            else:
-                self.barra.set_fraction(op.fracao)
+            self.etapas.set_visible(self.grande and op.acao != "remover")
+            self.etapas.ir(op.etapa)
+            self.barra.estado(op.fracao)
             return
+        self.barra.parar()
         bloqueia, site = fontes.bloqueia_android_pc(app)
         if bloqueia and not loja.instalado(app):
             self.b_instalar.set_label(_t("Usar no navegador") if site else _t("Não abre no Simba"))
@@ -818,14 +867,6 @@ class BotaoAcao(Gtk.Box):
             self.b_instalar.set_label(_t("Instalar"))
             self.b_instalar.set_tooltip_text(_t("Instalar %1", app.get("nome") or ""))
         self.pilha.set_visible_child_name("nao")
-
-    def _pulsar(self):
-        op = self.loja.op(self.app)
-        if op and op.fracao is None and self.get_mapped():
-            self.barra.pulse()
-            return True
-        self._pulso = None
-        return False
 
 
 # ================================================================= ladrilhos e seções
@@ -961,9 +1002,7 @@ def cartao(app, ao_ativar, entrada=True, ordem=0):
     banda.add_overlay(Gtk.Box(css_classes=["loja-cartao-veu"]))
     ic = icone(app, 72)
     ic.add_css_class("loja-icone")
-    ic.set_halign(Gtk.Align.CENTER)
-    ic.set_valign(Gtk.Align.CENTER)
-    banda.add_overlay(ic)
+    banda.add_overlay(andamento.IconeVivo(LOJA[0], app, ic, 68) if LOJA else ic)
     v.append(banda)
     corpo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, css_classes=["loja-cartao-corpo"])
     corpo.append(Gtk.Label(label=app.get("nome") or app["id"], xalign=0, css_classes=["loja-cartao-nome"],
@@ -1770,6 +1809,22 @@ class Janela(Adw.ApplicationWindow):
         b.connect("clicked", lambda *_: self.preparar_android())
         self.and_preparar.append(b)
         c.append(self._adaptavel(self.and_preparar))
+        # Android já ligado quando a pessoa abrir um app
+        self.and_pronto = Gtk.Box(spacing=14, css_classes=["loja-aviso"], margin_top=10, visible=False)
+        self.and_pronto.append(Gtk.Image(icon_name="media-playback-start-symbolic", pixel_size=22, margin_start=6))
+        tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
+        tx.append(Gtk.Label(label=_t("Deixar o Android pronto"), xalign=0, css_classes=["heading"]))
+        tx.append(Gtk.Label(label=_t("Ele liga sozinho em segundo plano e os apps abrem depressa. Ocupa memória enquanto está ligado."),
+                            xalign=0, wrap=True))
+        self.and_pronto.append(tx)
+        opcoes = ("auto", "sempre", "nunca")
+        esc = Gtk.DropDown.new_from_strings([_t("Automático"), _t("Sempre"), _t("Nunca")])
+        esc.set_valign(Gtk.Align.CENTER)
+        esc.set_tooltip_text(_t("Automático: só se você usou apps Android nesta semana e há memória livre"))
+        if playmod and hasattr(playmod, "preferencia_pronto"):
+            esc.set_selected(opcoes.index(playmod.preferencia_pronto()))
+            esc.connect("notify::selected", lambda d, _p: playmod.gravar_preferencia_pronto(opcoes[d.get_selected()]))
+        self.and_pronto.append(esc)
         # Google Play + APK
         ban = Gtk.Box(spacing=18, css_classes=["loja-banner"], margin_top=12)
         ban.append(Gtk.Image(icon_name="simba-android", pixel_size=64))
@@ -1801,8 +1856,10 @@ class Janela(Adw.ApplicationWindow):
             Fileira(_t("Atualizados recentemente"), None, self._recentes_android, self.abrir_app,
                     lambda: self.abrir_lista(_t("Atualizados recentemente no Android"), "fdroid-recentes")),
         ]
-        for s in self.s_andr:
+        for i, s in enumerate(self.s_andr):
             c.append(s)
+            if i == 1:   # depois das vitrines principais
+                c.append(self._adaptavel(self.and_pronto))
         return rolagem(c)
 
     # ------------------------------------------------ Biblioteca (instalados + atualizações)
@@ -2494,6 +2551,7 @@ class OuvinteInstalados(GObject.Object):
         loja = self.janela.loja
         agora = (tuple(sorted(loja.linux)), tuple(sorted(loja.android)))
         self.janela.and_preparar.set_visible(loja.android_ok is False)
+        self.janela.and_pronto.set_visible(bool(loja.android_ok))
         if agora != self.antes:
             self.antes = agora
             self.janela._preencher_instalados()
@@ -2513,6 +2571,8 @@ class PaginaApp(Adw.NavigationPage):
         carregando = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER)
         carregando.append(Adw.Spinner(height_request=48))
         carregando.append(Gtk.Label(label=_t("Carregando…"), css_classes=["dim-label"]))
+        if app.get("nome") and app["nome"] != app["id"]:
+            carregando = self._montar(app, previa=True)   # veio de um cartão: ícone e nome já na hora
         self.pilha.add_named(carregando, "carregando")
         self.erro = Adw.StatusPage(icon_name="network-offline-symbolic", title=_t("Não foi possível carregar"))
         b = Gtk.Button(label=_t("Tentar de novo"), css_classes=["pill", "suggested-action"], halign=Gtk.Align.CENTER)
@@ -2520,6 +2580,9 @@ class PaginaApp(Adw.NavigationPage):
         self.erro.set_child(b)
         self.pilha.add_named(self.erro, "erro")
         self.carregar()
+        if app["tipo"] == "android" and janela.loja.android_ok and playmod and hasattr(playmod, "aquecer"):
+            # enquanto a pessoa lê a página, o Android liga em segundo plano (se há memória)
+            threading.Thread(target=lambda: playmod.aquecer(forcar=True), daemon=True).start()
 
     def carregar(self):
         self.pilha.set_visible_child_name("carregando")
@@ -2558,7 +2621,8 @@ class PaginaApp(Adw.NavigationPage):
         self.pilha.add_named(self._montar(d), "pronto")
         self.pilha.set_visible_child_name("pronto")
 
-    def _montar(self, d):
+    def _montar(self, d, previa=False):
+        """A página do app. `previa`: só o topo, com blocos pulsando no lugar do que falta chegar."""
         c = caixa_pagina()
         c.set_spacing(16)
         # herói do app: gradiente da cor do ícone + captura desfocada, como no Início
@@ -2578,7 +2642,7 @@ class PaginaApp(Adw.NavigationPage):
         caixa_heroi.append(grade)
         ic = icone(d, 128)
         ic.add_css_class("loja-heroi-icone")
-        topo.append(ic)
+        topo.append(andamento.IconeVivo(self.janela.loja, d, ic, 128))
         tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER, hexpand=True)
         tx.append(Gtk.Label(label=d.get("nome") or d["id"], xalign=0, wrap=True, css_classes=["loja-heroi-nome"],
                             selectable=False))
@@ -2595,15 +2659,33 @@ class PaginaApp(Adw.NavigationPage):
             dev.append(Gtk.Label(label=d["dev"], css_classes=["loja-heroi-resumo"], ellipsize=Pango.EllipsizeMode.END))
             linha.append(dev)
         tx.append(linha)
-        acao = BotaoAcao(self.janela, d, grande=True)
-        acao.set_halign(Gtk.Align.START)
-        acao.set_margin_top(8)
-        tx.append(acao)
+        def bloco(w, h, **k):
+            return Gtk.Box(width_request=w, height_request=h, css_classes=["loja-osso"], **k)
+        if previa:
+            tx.append(bloco(150, 42, halign=Gtk.Align.START, margin_top=8))
+        else:
+            acao = BotaoAcao(self.janela, d, grande=True)
+            acao.set_halign(Gtk.Align.START)
+            acao.set_margin_top(8)
+            tx.append(acao)
         topo.append(tx)
         janela = self.janela
+        # lado a lado, o GTK mede a altura do texto na menor largura dele: sem este mínimo o topo
+        # crescia e encolhia conforme o botão (Instalar, progresso, Abrir)
+        topo.connect("notify::orientation", lambda t, _p: tx.set_size_request(
+            430 if t.get_orientation() == Gtk.Orientation.HORIZONTAL else -1, -1))
+        topo.set_orientation(Gtk.Orientation.VERTICAL)
         topo.set_orientation(Gtk.Orientation.VERTICAL if janela.estreito else Gtk.Orientation.HORIZONTAL)
         janela.adaptaveis.append(topo)
         c.append(caixa_heroi)
+        if previa:
+            caps = Gtk.Box(spacing=14, homogeneous=True)
+            for _i in range(3):
+                caps.append(bloco(90, 190))
+            c.append(caps)
+            for w in (420, 340, 380):
+                c.append(bloco(min(w, 300) if janela.estreito else w, 14, halign=Gtk.Align.START))
+            return rolagem(c)
 
         # avisos
         avisos = []

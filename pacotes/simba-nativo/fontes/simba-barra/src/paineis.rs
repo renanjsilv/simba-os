@@ -53,9 +53,12 @@ pub fn desenhar_menu(ui: &mut Ui, m: &Menu, r0: impl Fn(f32, f32) -> Ret) {
     }
 }
 
-pub fn desenhar_icone(t: &mut Tela, i: &Icone, arq: Option<&str>, r: Ret) {
+pub fn desenhar_icone(t: &mut Tela, i: &Icone, arq: Option<&str>, r: Ret, cor: Cor) {
     match (arq, &i.imagem) {
+        // os de uma cor só acompanham o texto: brancos no arquivo, sumiam no tema claro
+        (Some(a), _) if a.contains("-symbolic.") => t.imagem_de(a, r, cor),
         (Some(a), _) => t.imagem(a, r, 1.0),
+        (_, Some(p)) if i.uma_cor => t.pixels_de(p, r, cor),
         (_, Some(p)) => t.pixels(p, r),
         _ => {}
     }
@@ -71,7 +74,8 @@ pub fn desenhar_ocultos(ui: &mut Ui, l: &[(usize, &Icone, Option<String>)], iten
     for (n, (i, ic, arq)) in l.iter().enumerate() {
         let k = ret(r.x + 6.0 + (n % col) as f32 * 42.0, r.y + 6.0 + (n / col) as f32 * 42.0, 42.0, 42.0);
         ui.toque(k.dentro(1.0), 6.0, Acao::Icone(*i));
-        desenhar_icone(ui.t, ic, arq.as_deref(), k.dentro(12.0));
+        let cor = ui.c.texto;
+        desenhar_icone(ui.t, ic, arq.as_deref(), k.dentro(12.0), cor);
     }
     for (n, (id, g)) in itens.iter().enumerate() {
         let n = n + l.len();

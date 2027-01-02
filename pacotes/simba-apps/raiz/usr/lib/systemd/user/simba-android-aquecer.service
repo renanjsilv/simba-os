@@ -1,0 +1,20 @@
+[Unit]
+# Só para pessoas: a tela de entrada (usuário de sistema) não precisa disso
+ConditionUser=!@system
+Description=Deixa o Android ligado e dormindo para quem usa apps Android (o primeiro abre depressa)
+ConditionPathExists=/usr/bin/waydroid
+ConditionPathExists=/usr/bin/adb
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+# espera a entrada na sessão assentar; `play.py aquecer` decide se vale a pena
+ExecStartPre=/usr/bin/sleep 12
+ExecStart=/usr/bin/python3 -I /usr/share/simba-apps/apk/play.py aquecer
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=300
+
+[Install]
+WantedBy=graphical-session.target

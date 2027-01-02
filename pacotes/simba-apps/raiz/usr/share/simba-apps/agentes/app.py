@@ -3775,7 +3775,7 @@ class App(Adw.Application):
     def do_command_line(self, cl):
         args = list(cl.get_arguments())
         pasta = None
-        prompt = entrar = None
+        prompt = entrar = central = None
         i = 1
         while i < len(args):
             arg = args[i]
@@ -3787,6 +3787,9 @@ class App(Adw.Application):
                 i += 2
             elif arg == "--entrar" and i + 1 < len(args):
                 entrar = args[i + 1]
+                i += 2
+            elif arg == "--central":      # a tela do Draco abre a Central na parte certa
+                central = args[i + 1] if i + 1 < len(args) else "geral"
                 i += 2
             else:
                 i += 1
@@ -3802,6 +3805,8 @@ class App(Adw.Application):
         win.maximize()
         if entrar:
             win._entrar_agente(entrar)
+        elif central:
+            win._abrir_central(central)
         elif not prompt:
             win._boas_vindas_se_primeira()
         return 0

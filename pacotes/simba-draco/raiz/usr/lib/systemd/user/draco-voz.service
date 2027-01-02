@@ -1,0 +1,11 @@
+[Unit]
+Description=Draco: a voz, pronta enquanto o Draco está em uso; sai sozinha depois de 20 min parada
+PartOf=graphical-session.target
+
+[Service]
+# a pessoa está esperando ouvir a resposta: passa na frente de compilações e afins
+CPUWeight=1000
+# ligada pelo próprio Draco ao apertar F10 (bin/draco voz_warm)
+ExecStart=/usr/bin/draco servidor-voz
+TimeoutStopSec=3
+MemoryHigh=1200M

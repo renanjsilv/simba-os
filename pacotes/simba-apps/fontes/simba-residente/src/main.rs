@@ -20,6 +20,7 @@ mod portal;
 mod remoto;
 mod remoto_vigia;
 mod sync;
+mod vigia;
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -37,6 +38,7 @@ fn main() {
     };
     let r = match funcao.as_str() {
         "sync-tray" => sync::main(),
+        "vigiar-pastas" => { vigia::vigiar(); Ok(()) } // só a vigia, para os testes
         "remoto-bandeja" => remoto::main(),
         "remoto-vigia" => remoto_vigia::main(), // Simba Remoto em segundo plano (sem o Python)
         "portal-wallpaper" => portal::main(),

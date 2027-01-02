@@ -545,7 +545,7 @@ impl Contas {
         }
         if abrir { self.abrir_pacotes() }
         k.espaco(-4.0);
-        let nota = format!("{}{}{}", t("Último backup "), quando(self.st("ultima").as_str().unwrap_or("")), t(". Logins e senhas do navegador não vão para a nuvem."));
+        let nota = format!("{}{}{}", t("Último backup "), quando(self.st("ultima").as_str().unwrap_or("")), t(". Os logins do navegador não vão para a nuvem; as senhas, só se você ligar isso no Simba Web."));
         k.paragrafo(&nota, T_CORPO, c.texto3);
     }
 
@@ -567,7 +567,7 @@ impl Contas {
         let mut cmd: Option<[&str; 3]> = None;
         let mut sair = false;
         k.cartao("contas-geral", |k| {
-            if let Resposta::Ligou(v) = k.linha(SYNC, &t("Sincronização dinâmica e backup automático"), &t("A cada 5 minutos as pastas ficam iguais em todos os seus computadores e as configurações vão para o backup."), Controle::Interruptor(auto)) {
+            if let Resposta::Ligou(v) = k.linha(SYNC, &t("Sincronização dinâmica e backup automático"), &t("Assim que um arquivo muda ele vai para a nuvem, e as pastas ficam iguais em todos os seus computadores. As configurações também vão para o backup."), Controle::Interruptor(auto)) {
                 cmd = Some(["conta", "auto", if v { "liga" } else { "desliga" }]);
             }
             if let Resposta::Ligou(v) = k.linha(WALLPAPER, &t("Sincronizar papel de parede na hora"), &t("Ao trocar o papel de parede aqui, muda na hora nos seus outros computadores."), Controle::Interruptor(fundo)) {

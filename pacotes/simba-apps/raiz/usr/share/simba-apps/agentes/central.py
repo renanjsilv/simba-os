@@ -63,6 +63,9 @@ def _botao(texto, acao, *classes, icone=None, dica=None):
     return b
 
 
+DRACO_CONFIG = Path("/usr/share/draco/lib/config.py")
+
+
 class CentralMixin:
     # ── abrir, fechar e navegar ──────────────────────────────────────────────
     def _abrir_central(self, pagina=None):
@@ -390,6 +393,53 @@ class CentralMixin:
                             lambda x=aid, n=nome: self._atualizar_agente(x, n)))
         return out
 
+    # ── o Draco, o assistente de voz, usa estes mesmos agentes ───────────────
+    def _agente_do_draco(self):
+        """Com qual agente o Draco responde ("" = o Draco não está neste computador)."""
+        if not DRACO_CONFIG.exists():
+            return ""
+        aid = "opencode"
+        try:
+            for linha in (Path.home() / ".config/draco/config.env").read_text().splitlines():
+                if linha.startswith("CEREBRO="):
+                    aid = linha[8:].strip().strip("'\"") or aid
+        except OSError:
+            pass
+        aid = {"gratis": "opencode", "assinatura": "claude"}.get(aid, aid)
+        if aid in M.LOCAIS:      # a mesma "IA local" para a pessoa
+            aid = next((x for x in M.LOCAIS if self._central_agente(x)), aid)
+        return aid
+
+    def _usar_no_draco(self, aid):
+        def fazer():
+            r = subprocess.run([sys.executable, str(DRACO_CONFIG), "usar", "local" if aid in M.LOCAIS else aid],
+                               capture_output=True)
+            GLib.idle_add(pronto, r.returncode == 0)
+
+        def pronto(ok):
+            self._toast_central(_t("O Draco agora responde com este agente") if ok else _t("Não deu para mudar o Draco"))
+            self._render_central()
+            return False
+        threading.Thread(target=fazer, daemon=True).start()
+
+    def _sugestao_draco(self):
+        """O que a pessoa escolheu no Draco e ainda não está ligado aqui."""
+        a = self._central_agente(self._agente_do_draco())
+        if not a or a.get("ativo") or not self._central_pronto({**a, "ativo": True}) or self._pref("dracoDispensado") == a["id"]:
+            return None
+        g = Adw.PreferencesGroup(title=_t("Sugestão"))
+        linha = Adw.ActionRow(title=GLib.markup_escape_text(_t("O Draco já usa o %1", a["nome"])),
+                              subtitle=_t("Ligue aqui também para usar no chat."))
+        linha.add_prefix(marcas.imagem(marcas.icone_agente(a["id"], ""), 24))
+
+        def dispensar():
+            self._gravar_pref("dracoDispensado", a["id"])
+            self._render_central()
+        linha.add_suffix(_botao(_t("Agora não"), dispensar, "flat"))
+        linha.add_suffix(_botao(_t("Ligar"), lambda: self._ativar_agente(a["id"], True), "suggested-action"))
+        g.add(linha)
+        return g
+
     # ── menu lateral ─────────────────────────────────────────────────────────
     def _preencher_central(self):
         agentes = (self.central_estado or {}).get("agentes") or []
@@ -489,7 +539,7 @@ class CentralMixin:
         def limpo(a):
             return {k: v for k, v in a.items() if k not in ("progresso", "modelos")}
         inst = [limpo(a) for a in self._central_lista_agentes()]
-        base = [p, bool(self.central_estado)]
+        base = [p, bool(self.central_estado), self._agente_do_draco(), self._pref("dracoDispensado")]
         if p == "prefs":
             return base + [self.btn_seguro.get_active(), self._pref("pastaInicial")]
         if p == "geral":
@@ -587,7 +637,7 @@ class CentralMixin:
                 linha.add_suffix(_botao(rotulo, acao) if rotulo else _pilula(_t("Na fila"), "neutro"))
                 grupo.add(linha)
         cartoes = [self._cartao_agente(a) for a in self._central_ordenados()]
-        return self._pagina_central(1180, self._abertura(_t("Seus agentes de IA"), texto), grupo,
+        return self._pagina_central(1180, self._abertura(_t("Seus agentes de IA"), texto), grupo, self._sugestao_draco(),
                                     self._cartao_ordem() if agentes else None, self._grade(cartoes),
                                     self._grupo_instalar())
 
@@ -737,6 +787,14 @@ class CentralMixin:
             combo.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
         combo.connect("notify::selected", lambda c, _p: self._modelo_linha(aid, opcoes, c.get_selected()))
         g.add(combo)
+        draco = self._agente_do_draco()
+        if draco:
+            linha = Adw.ActionRow(title=_t("Draco, o assistente de voz"),
+                                  subtitle=_t("Responde com este agente quando você segura F10.") if draco == aid else
+                                  _t("Segure F10 e fale: este agente pode responder."))
+            linha.add_suffix(_pilula(_t("Em uso"), "ok") if draco == aid else
+                             _botao(_t("Usar no Draco"), lambda: self._usar_no_draco(aid)))
+            g.add(linha)
         return g
 
     def _botao_conta(self, a):

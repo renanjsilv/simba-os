@@ -97,11 +97,12 @@ fn janela(pagina: &str, draco: bool) -> Result<(), Box<dyn std::error::Error>> {
     let comp = CompositorState::bind(&globais, &qh)?;
     let xdg = XdgShell::bind(&globais, &qh)?;
     let sup = comp.create_surface(&qh);
-    let janela = xdg.create_window(sup, if draco { WindowDecorations::RequestServer } else { WindowDecorations::RequestClient }, &qh);
+    let janela = xdg.create_window(sup, WindowDecorations::RequestClient, &qh);
     // o config.py do Draco acha a janela por este título para voltar a ela depois do login
-    janela.set_title(if draco { t("Draco: configurações") } else { t("Configurações") });
+    janela.set_title(if draco { t("Draco") } else { t("Configurações") });
     janela.set_app_id(if draco { "com.simba.Draco" } else { "com.simba.Configuracoes" });
     janela.set_min_size(Some((560, if draco { 440 } else { 420 })));
+    if draco { janela.set_maximized() }
     let vista = crate::escala::Fina::nova(&globais, &qh).vista(janela.wl_surface(), &qh);
     janela.commit();
     // acordar(): resultado de tarefa em segundo plano pede um quadro
@@ -127,7 +128,7 @@ fn janela(pagina: &str, draco: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut c = Cfg {
         registro: RegistryState::new(&globais), assentos: SeatState::new(&globais, &qh), saidas: OutputState::new(&globais, &qh), shm: Shm::bind(&globais, &qh)?, _comp: comp, _xdg: xdg,
         qh, laco: lh, janela, assento: None, teclado: None, ponteiro: None, mods: Modifiers::default(),
-        draco, vista, w: if draco { 760 } else { 1120 }, h: if draco { 640 } else { 760 }, esc: 1.0, pool: None, pronta: false, sujo: true, esperando: false, maximizada: false, fim: false,
+        draco, vista, w: if draco { 1180 } else { 1120 }, h: 760, esc: 1.0, pool: None, pronta: false, sujo: true, esperando: false, maximizada: false, fim: false,
         letras, imagens: Imagens::default(), tema: Tema::ler(), pagina_id: String::new(), pagina: if draco { paginas::draco::nova() } else { paginas::nova("inicio") }, rolo: 0.0, total: 0.0,
         entrada: Entrada::default(), mem: Memoria::default(), serie: 0, busca: String::new(), lateral_rolo: 0.0, perfil, timer: None,
         vivos: vec![], base: None, vivo_sujo: false, vivo_timer: false, enviado: Instant::now(), pausada: false, troca: Instant::now() - Duration::from_secs(9), fonte: fonte_atual(), lateral_antes: 0.0,
@@ -300,14 +301,19 @@ impl Cfg {
         let mut tela = Tela { pm, esc: e, letras: self.letras, imagens: &mut self.imagens, corte: None };
         let (lw, lh) = (self.w as f32, self.h as f32);
         let c = self.tema;
-        let raio = if self.maximizada || self.draco { 0.0 } else { c.raio_grande.min(12.0) };
+        let raio = if self.maximizada { 0.0 } else { c.raio_grande.min(12.0) };
         tela.caixa(ret(0.0, 0.0, lw, lh), raio, c.fundo);
         let compacta = lw < 880.0;
-        let lat = if self.draco { 0.0 } else if compacta { 68.0 } else { LATERAL };
+        let lat = if self.draco { self.pagina.lateral(lw) } else if compacta { 68.0 } else { LATERAL };
         let mut k = Kit { t: &mut tela, c, e: &self.entrada, m: &mut self.mem, x: 0.0, w: lat, y: 0.0, vista: ret(0.0, 0.0, lw, lh), de_novo: false, em: None, anima: false, vivos: &mut self.vivos, rolo: None, cartao: None };
         // ── barra lateral ──
         let mut ir: Option<String> = None;
         let mut enter = false;
+        if self.draco && lat > 0.0 {
+            k.t.caixa(ret(0.0, 0.0, lat, lh), raio, c.lateral);
+            k.t.caixa(ret(lat - 1.0, 0.0, 1.0, lh), 0.0, c.linha);
+            self.pagina.menu(&mut k, ret(0.0, 0.0, lat, lh));
+        }
         if !self.draco {
             k.t.caixa(ret(0.0, 0.0, lat, lh), 0.0, c.lateral);
             k.t.caixa(ret(lat - 1.0, 0.0, 1.0, lh), 0.0, c.linha);
@@ -366,7 +372,7 @@ impl Cfg {
             else if no_grupo > 1 { format!("{}  ›  {}  ›  {}", t("Configurações"), t(grupo.map_or("", |g| g.1)), t(info.titulo)) } else { format!("{}  ›  {}", t("Configurações"), t(info.titulo)) };
         let mut acao_janela = None;
         // ── abas do grupo ──
-        let col_w = (area.w - 64.0).min(if self.draco { 640.0 } else { 940.0 });
+        let col_w = (area.w - 64.0).min(940.0);
         let col_x = (area.x + (area.w - col_w) / 2.0).round();
         let buscando = !self.busca.trim().is_empty();
         let (alto, baixo) = if self.draco { self.pagina.molduras() } else { (FAIXA, 0.0) };
@@ -415,10 +421,10 @@ impl Cfg {
             self.pagina.cabecalho(&mut k, a, col_x, col_w);
             self.pagina.rodape(&mut k, b, col_x, col_w);
         }
-        if !self.draco {
+        {
         // título e abas por cima da página: o que rolou para lá some atrás deles
-        k.t.caixa(ret(col_x - 6.0, 1.0, col_w + 12.0, topo - 1.0), 0.0, c.fundo);
-        k.t.texto(&migalha, T_LEGENDA + 1.0, false, c.texto3, ret(area.x + 20.0, 0.0, area.w - 180.0, FAIXA), Al::Esq);
+        if !self.draco || baixo == 0.0 { k.t.caixa(ret(col_x - 6.0, 1.0, col_w + 12.0, topo - 1.0), 0.0, c.fundo) }
+        if !self.draco { k.t.texto(&migalha, T_LEGENDA + 1.0, false, c.texto3, ret(area.x + 20.0, 0.0, area.w - 180.0, FAIXA), Al::Esq); }
         for (i, (a, g)) in [("min", icones::MINUS), ("max", if self.maximizada { icones::WINDOW_RESTORE } else { icones::WINDOW_MAXIMIZE }), ("fechar", icones::CLOSE)].into_iter().enumerate() {
             let r = ret(lw - (3 - i) as f32 * 46.0, 0.0, 46.0, 32.0);
             let fecha = a == "fechar";
@@ -461,7 +467,7 @@ impl Cfg {
                 k.atualizar_em(30);
             }
         }
-        if !self.maximizada && !self.draco { k.t.borda(ret(0.0, 0.0, lw, lh), raio, c.linha_forte) }
+        if !self.maximizada { k.t.borda(ret(0.0, 0.0, lw, lh), raio, c.linha_forte) }
         // destaque da busca: rola até a linha (e corrige se a página ainda estava chegando); depois esquece
         let mut rolar = None;
         if let Some(d) = &mut k.m.destaque {
@@ -480,6 +486,7 @@ impl Cfg {
             if !c.animacoes || falta.abs() < 1.0 { if !k.anima { k.m.rolar = None } rolar = Some(alvo) } else { rolar = Some(self.rolo + falta * 0.28); k.anima = true }
         }
         if std::mem::take(&mut k.m.fechar) { self.fim = true }
+        if std::mem::take(&mut k.m.topo) { rolar = Some(0.0); k.m.rolar = None }
         let anda = k.m.rolar.is_some();
         let (de_novo, em, anima) = (k.de_novo || (rolar.is_some() && !anda), k.em, k.anima || anda);
         let pm = tela.pm;
@@ -512,10 +519,10 @@ impl Cfg {
             PointerEventKind::Press { button, serial, .. } => {
                 self.serie = serial;
                 // borda: redimensionar; faixa de título vazia: mover
-                if button == ESQ && !self.maximizada && !self.draco {
+                if button == ESQ && !self.maximizada {
                     if let Some(b) = self.borda(p) { if let Some(s) = &self.assento { self.janela.resize(s, serial, b) } return }
                 }
-                if button == ESQ && !self.draco && p.1 < FAIXA && p.0 > self.lateral() && p.0 < self.w as f32 - 140.0 && self.mem.aberta.is_none() {
+                if button == ESQ && p.1 < FAIXA && p.0 > self.lateral() && p.0 < self.w as f32 - 140.0 && self.mem.aberta.is_none() {
                     if let Some(s) = &self.assento { self.janela.move_(s, serial) }
                     return;
                 }
@@ -527,13 +534,13 @@ impl Cfg {
                 let v = if vertical.absolute != 0.0 { vertical.absolute as f32 } else { vertical.discrete as f32 * 48.0 };
                 if let Some(l) = &mut self.mem.aberta { l.rolo += v }
                 else if let Some(i) = self.mem.interna.as_mut().filter(|i| i.2 > 0.0 && i.0.tem(p)) { i.1 = (i.1 + v).clamp(0.0, i.2) }
-                else if p.0 < self.lateral() { self.lateral_rolo = (self.lateral_rolo + v).clamp(0.0, (GRUPOS.len() as f32 * 35.0 + 140.0 - self.h as f32).max(0.0)) } else { self.mem.rolar = None; self.rolo += v }
+                else if p.0 < self.lateral() && !self.draco { self.lateral_rolo = (self.lateral_rolo + v).clamp(0.0, (GRUPOS.len() as f32 * 35.0 + 140.0 - self.h as f32).max(0.0)) } else { self.mem.rolar = None; self.rolo += v }
             }
             _ => {}
         }
         self.sujo = true;
     }
-    fn lateral(&self) -> f32 { if self.draco { 0.0 } else if (self.w as f32) < 880.0 { 68.0 } else { LATERAL } }
+    fn lateral(&self) -> f32 { if self.draco { self.pagina.lateral(self.w as f32) } else if (self.w as f32) < 880.0 { 68.0 } else { LATERAL } }
     fn borda(&self, (x, y): (f32, f32)) -> Option<ResizeEdge> {
         let (w, h, m) = (self.w as f32, self.h as f32, 6.0);
         let (l, r, t, b) = (x < m, x > w - m, y < m, y > h - m);

@@ -2,19 +2,24 @@
 """Draco settings: which AI answers, which service transcribes, voice and timings.
 
 Lives in ~/.config/draco: config.env (plain settings, KEY="value") and chaves/<provider>
-(API keys, 0600). The settings window (Super+F10, Configurações › Draco)
-and the draco script both go through this file.
+(keys of the cloud transcription, 0600). The settings window (Super+F10) and the draco script
+both go through this file. The AIs are the ones of the "Agentes de IA" app (lib/agentes.py).
 
   config.py status             everything, as JSON (for the settings window)
   config.py pronto             exit 0 if an AI is configured (else 1)
   config.py env                shell exports for the draco script (eval "$(config.py env)")
   config.py set <CHAVE> <valor>
-  config.py chave <provedor>   store the API key from $DRACO_CHAVE or stdin ("" removes it)
-  config.py testar <provedor>  check that it works, as JSON {"ok": bool, "msg": "..."}
-  config.py login              open a terminal to sign in to a Claude subscription
-  config.py modelos <provedor> [--atualizar]
-                               the models it offers right now, as JSON (cached 6 h)
-  config.py modelo <provedor> <id>   choose one (saved per provider: MODELO_<PROVEDOR>)
+  config.py chave <serviço>    store the API key from $DRACO_CHAVE or stdin ("" removes it)
+  config.py usar <agente>      this AI answers from now on
+  config.py testar <agente|serviço>  check that it works, as JSON {"ok": bool, "msg": "..."}
+  config.py modelos <agente|serviço> [--atualizar]   the models it offers, as JSON
+  config.py modelo <agente|serviço> <id>   choose one only for Draco (MODELO_<ID>; "" = automatic)
+  (for the speech recognition, `testar`, `modelos` and `modelo` take --fala: "local" is also an AI)
+  config.py limite <agente>    stdin = the AI's error: if its usage limit is over, notes it, prints
+                               what to say and exits 0
+  config.py troca [--esperando] <texto>   did the person ask to change the AI? prints "usar <id>",
+                               "abrir" or "nao"; exit 1 = no, it is an ordinary request
+  config.py voz-baixar         download the natural voice (progress in voz-baixando)
   config.py ouvir [segundos]   record the mic (default 5 s) and transcribe it with the chosen
                                service, as JSON {"ok", "msg", "texto", "tempo"} (the "Testar" button)
 """
@@ -39,52 +44,27 @@ FREE_OUT = os.path.join(HOME, ".cache", "draco", "gratis-esgotados.json")  # mod
 # Free models that handled Draco's tools best, in order; any other "-free" one comes after.
 FREE_PREFERRED = ["deepseek-v4.1-flash-free", "glm-5.3-flash-free", "minimax-m3.1-flash-free",
                   "mimo-v2.6-flash-free", "nemotron-3.5-super-vl-free"]
-PROXY_PORT = 47821  # lib/anthropic_proxy.py: OpenAI-only services behind Claude Code
 
-# The brain is Claude Code; besides Anthropic itself it runs on any service with an
-# Anthropic-compatible endpoint (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN).
-BRAINS = [
-    # Free models through OpenCode (lib/opencode_brain.py runs it instead of Claude Code):
-    # no account and no key, so it is the one-click start on a new install.
-    {"id": "gratis", "nome": "Grátis", "desc": "Modelos abertos gratuitos via OpenCode, sem conta nem chave",
-     "gratis": True, "semConta": True, "recomendado": True, "motor": "opencode",
-     "aviso": "No modo grátis o provedor pode usar suas conversas para melhorar os modelos. "
-              "Para mais privacidade e respostas melhores, conecte sua conta."},
-    {"id": "assinatura", "nome": "Assinatura Claude", "desc": "Pro ou Max: entra com a sua conta, sem chave",
-     "login": True},
-    {"id": "anthropic", "nome": "API da Anthropic", "desc": "Claude pago por uso",
-     "url_chave": "https://console.anthropic.com/settings/keys"},
-    {"id": "openrouter", "nome": "OpenRouter", "desc": "Claude e outros modelos com uma chave só",
-     "base": "https://openrouter.ai/api", "url_chave": "https://openrouter.ai/settings/keys"},
-    # OpenAI format only: Claude Code reaches it through lib/anthropic_proxy.py
-    {"id": "nvidia", "nome": "NVIDIA", "desc": "Grátis: Kimi, GLM, DeepSeek e outros modelos abertos (até 40 pedidos/min)",
-     "proxy": "https://integrate.api.nvidia.com/v1", "url_chave": "https://build.nvidia.com/settings/api-keys",
-     "gratis": True},
-    {"id": "zai", "nome": "Z.ai (GLM)", "desc": "GLM, plano de código barato",
-     "base": "https://api.z.ai/api/anthropic", "url_chave": "https://z.ai/manage-apikey/apikey-list"},
-    {"id": "deepseek", "nome": "DeepSeek", "desc": "DeepSeek, bem barato",
-     "base": "https://api.deepseek.com/anthropic", "url_chave": "https://platform.deepseek.com/api_keys"},
-    {"id": "kimi", "nome": "Moonshot (Kimi)", "desc": "Kimi K2",
-     "base": "https://api.moonshot.ai/anthropic", "url_chave": "https://platform.moonshot.ai/console/api-keys"},
-]
+# The AIs Draco had before (2027-01) -> the same one in the "Agentes de IA" app. The services with
+# a key of their own left; their keys stay in chaves/ untouched.
+ANTIGAS = {"gratis": "opencode", "assinatura": "claude", "anthropic": "opencode", "openrouter": "opencode",
+           "nvidia": "opencode", "zai": "opencode", "deepseek": "opencode", "kimi": "opencode"}
 # Transcription: OpenAI-style /audio/transcriptions with verbose_json word timestamps
 # (lib/transcript.py needs them to find "Draco"), or Whisper on this computer.
 STTS = [
-    {"id": "groq", "nome": "Groq", "desc": "Whisper large, rápido e grátis (recomendado)", "recomendado": True,
+    # Parakeet on this computer (lib/stt_server.py, draco-stt.service; MODELO_LOCAL). With a
+    # cloud service chosen, it is also the automatic reserve (no network, slow, key refused).
+    {"id": "local", "nome": "Neste computador", "desc": "Sem internet nem chave; quase tão preciso quanto a nuvem",
+     "recomendado": True},
+    {"id": "groq", "nome": "Groq", "desc": "Whisper large, rápido e grátis, pela internet",
      "base": "https://api.groq.com/openai/v1", "modelo": "whisper-large-v3-turbo",
      "url_chave": "https://console.groq.com/keys"},
     {"id": "openai", "nome": "OpenAI", "desc": "Whisper da OpenAI, pago por uso",
      "base": "https://api.openai.com/v1", "modelo": "whisper-1",
      "url_chave": "https://platform.openai.com/api-keys"},
-    # Parakeet on this computer (lib/stt_server.py, draco-stt.service; MODELO_LOCAL). With a
-    # cloud service chosen, it is also the automatic reserve (no network, slow, key refused).
-    {"id": "local", "nome": "Neste computador", "desc": "Sem internet nem chave; quase tão preciso quanto a nuvem"},
 ]
-# Model chosen per provider (MODELO_<ID>); empty = this default. Claude: measured on
-# Draco's own requests, Opus ~2 s slower per request than Sonnet and Haiku no faster
-# once a tool is involved, so Sonnet ("sonnet" = always the newest Sonnet).
-DEFAULT_MODEL = {"assinatura": "sonnet", "anthropic": "sonnet", "nvidia": "moonshotai/kimi-k2.6",
-                 "groq": "whisper-large-v3-turbo", "openai": "whisper-1", "local": "parakeet"}
+# Model chosen per transcription service (MODELO_<ID>); empty = this default.
+DEFAULT_MODEL = {"groq": "whisper-large-v3-turbo", "openai": "whisper-1", "local": "parakeet"}
 # Speech recognition on this computer, measured on an i5-8250U (pt-BR, 124 clips of 2-10 s;
 # ~/.cache/stt-bench). Parakeet stays loaded (draco-stt.service) and transcribes while F10
 # is held; the Whisper ones load on every request (lib/stt_local.py).
@@ -124,48 +104,60 @@ EDGE_POR_LINGUA = {
 }
 EDGE_VOICES = EDGE_POR_LINGUA.get(LING, EDGE_POR_LINGUA["en"])
 PIPER_PREFIXO = {"pt": "pt_BR-", "en": "en_US-"}.get(LING, LING + "_")
-VOZ_PADRAO = {"pt": ("pt_BR-faber-medium", "pt_BR-faber-medium"), "en": ("edge:en-US-AndrewNeural", "en_US-ryan-medium")}
+# The natural one (lib/pocket.py) speaks as soon as it is downloaded; until then, the local one.
+VOZ_PADRAO = {"pt": ("natural:rafael", "pt_BR-faber-medium"), "en": ("edge:en-US-AndrewNeural", "en_US-ryan-medium")}
 # Out of the box (new install, nothing chosen yet): the free AI (OpenCode, no account;
 # draco-preparar installs it) and speech recognition on this computer (Parakeet).
-DEFAULTS = {"CEREBRO": "gratis", "TRANSCRICAO": "local", "VOZ": "pt_BR-faber-medium", "VOZ_LOCAL": "pt_BR-faber-medium",
+DEFAULTS = {"CEREBRO": "opencode", "TRANSCRICAO": "local", "VOZ": "natural:rafael", "VOZ_LOCAL": "pt_BR-faber-medium",
             "VOZ_EN": VOZ_PADRAO["en"][0], "VOZ_LOCAL_EN": VOZ_PADRAO["en"][1],
             "MEMORIA": "10",
             "PERMISSAO": "total",  # "total" | "voz" (see VOICE_ONLY_TOOLS)
-            **{f"MODELO_{p['id'].upper()}": "" for p in BRAINS + STTS}}
+            "APRESENTADO": "",     # "1" once the person went through the first-use screen
+            **{f"MODELO_{p['id'].upper()}": "" for p in STTS if p["id"] != "local"}, "MODELO_LOCAL": ""}
 LIMITS = {"MEMORIA": (0, 120)}
 # Settings of the removed "Draco" wake word (2026-11): dropped from config.env on the next save.
 OBSOLETE = ("ESPERA", "SILENCIO", "LIMIAR")
 
 
 def provider(pid):
-    return next((p for p in BRAINS + STTS if p["id"] == pid), None)
+    return next((p for p in STTS if p["id"] == pid), None)
+
+
+def ag():
+    """The app's agents (lib/agentes.py); imported only when needed (~0.15 s)."""
+    import agentes
+    return agentes
+
+
+def model_key(pid, stt=False):
+    """Where the chosen model is kept. MODELO_LOCAL is the speech recognition (it came first), so
+    the local AI uses MODELO_IA_LOCAL."""
+    return f"MODELO_{pid.upper()}" if stt else ag().chave(pid)
 
 
 def migrate():
-    """Before the settings existed: the Groq key was ~/.local/share/draco/groq.key and the
-    brain was always the Claude subscription. Carry both over once. Later: one model for
-    all (MODELO / CEREBRO_MODELO) became one per provider."""
-    if os.path.exists(ENV):
-        cfg = load(raw=True)
-        old = {k: cfg[k] for k in ("MODELO", "CEREBRO_MODELO") if k in cfg}
-        if old:
-            changes = {}
-            if old.get("MODELO") and old["MODELO"] != "sonnet":
-                changes["MODELO_ASSINATURA"] = changes["MODELO_ANTHROPIC"] = old["MODELO"]
-            if old.get("CEREBRO_MODELO") and cfg.get("CEREBRO"):
-                changes[f"MODELO_{cfg['CEREBRO'].upper()}"] = old["CEREBRO_MODELO"]
-            save(changes, drop=tuple(old))
+    """Carry over what older versions wrote: the Groq key was ~/.local/share/draco/groq.key; the AIs
+    were a list of Draco's own (ANTIGAS) and now are the ones of the "Agentes de IA" app."""
+    if not os.path.exists(ENV):
+        old = os.path.join(DATA, "groq.key")
+        if os.path.exists(old) and not get_key("groq"):
+            set_key("groq", open(old).read().strip())
+            save({"TRANSCRICAO": "groq"})
         return
-    changes = {}
-    old = os.path.join(DATA, "groq.key")
-    if os.path.exists(old) and not get_key("groq"):
-        set_key("groq", open(old).read().strip())
-    if get_key("groq"):
-        changes["TRANSCRICAO"] = "groq"
-    if claude_login()[0]:
-        changes["CEREBRO"] = "assinatura"
-    if changes:
-        save(changes)
+    cfg = load(raw=True)
+    antigas = [k for k in (*(f"MODELO_{a.upper()}" for a in ANTIGAS), "MODELO", "CEREBRO_MODELO") if k in cfg]
+    if not antigas and cfg.get("CEREBRO", "opencode") not in ANTIGAS:
+        return
+    changes = {"APRESENTADO": cfg.get("APRESENTADO") or "1"}   # already in use: no first-use screen
+    if cfg.get("CEREBRO") in ANTIGAS:
+        changes["CEREBRO"] = ANTIGAS[cfg["CEREBRO"]]
+    if cfg.get("MODELO_ASSINATURA"):
+        changes["MODELO_CLAUDE"] = cfg["MODELO_ASSINATURA"]
+    if cfg.get("MODELO_GRATIS"):
+        changes["MODELO_OPENCODE"] = cfg["MODELO_GRATIS"]
+    if cfg.get("VOZ") == "pt_BR-faber-medium":   # the old default, written by any save: now it is Rafael
+        changes["VOZ"] = VOZ_PADRAO["pt"][0]
+    save(changes, drop=antigas)
 
 
 def load(raw=False):
@@ -217,20 +209,6 @@ def set_key(pid, value):
     os.replace(path + ".tmp", path)
 
 
-def claude_login():
-    """(signed in to a claude.ai subscription?, detail)"""
-    if not os.path.exists(CLAUDE):
-        return False, "Claude Code não está instalado"
-    try:
-        out = subprocess.run([CLAUDE, "auth", "status"], capture_output=True, text=True, timeout=15).stdout
-        st = json.loads(out)
-    except (subprocess.SubprocessError, ValueError, OSError):
-        return False, "não consegui ver o login"
-    if st.get("loggedIn") and st.get("authMethod") == "claude.ai":
-        return True, st.get("email") or "conectado"
-    return False, "falta entrar na conta"
-
-
 def opencode_bin():
     # o do sistema (pacote da ISO) primeiro; depois o do mise; por último o PATH, sem o atalho
     # preguiçoso de ~/.local/bin (ele baixa pelo mise e falhava na 1ª inicialização)
@@ -249,12 +227,13 @@ def opencode_bin():
     return achado
 
 
-def free_models(refresh=False):
-    """The free OpenCode models right now ("opencode/<id>-free"), best first; cached 6 h."""
+def free_models(refresh=False, velha=False):
+    """The free OpenCode models right now ("opencode/<id>-free"), best first; cached 6 h
+    (velha: any age will do, the person is waiting for an answer)."""
     path = os.path.join(CACHE, "gratis-lista.json")
     if not refresh:
         try:
-            if time.time() - os.path.getmtime(path) < 6 * 3600:
+            if velha or time.time() - os.path.getmtime(path) < 6 * 3600:
                 with open(path) as f:
                     return json.load(f)
         except (OSError, ValueError):
@@ -266,14 +245,23 @@ def free_models(refresh=False):
         out = subprocess.run([oc, "models", "--standalone"], capture_output=True, text=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         out = ""
-    ids = [l.strip() for l in out.splitlines() if l.strip().startswith("opencode/") and l.strip().endswith("-free")]
+    return save_free_models([l.strip() for l in out.splitlines()])
+
+
+def save_free_models(ids):
+    """Keep the free ones of `ids` ("opencode/<id>"), best first. Draco's AI server calls this every
+    time it starts (ia_server.py), so a request never waits for the slow `opencode models` (~5 s)."""
+    path = os.path.join(CACHE, "gratis-lista.json")
+    ids = [i for i in ids if i.startswith("opencode/") and i.endswith("-free")]
     rank = lambda m: (FREE_PREFERRED.index(m.split("/", 1)[1]) if m.split("/", 1)[1] in FREE_PREFERRED
                       else len(FREE_PREFERRED), m)
     ids.sort(key=rank)
     if ids:
         os.makedirs(CACHE, exist_ok=True)
-        with open(path, "w") as f:
+        tmp = f"{path}.{os.getpid()}"
+        with open(tmp, "w") as f:
             json.dump(ids, f)
+        os.replace(tmp, path)
     return ids
 
 
@@ -297,7 +285,7 @@ def free_mark_out(model, seconds=3600):
 def free_model(skip=()):
     """The best free model not out of quota (nor in skip); "" if none."""
     out = _free_out()
-    lst = free_models()
+    lst = free_models(velha=True)
     for m in lst:
         if m not in out and m not in skip:
             return m
@@ -316,15 +304,16 @@ def install_opencode():
 
 
 def brain_state(cfg, check_login=True):
-    pid = cfg.get("CEREBRO", "")
-    p = provider(pid)
-    if not p or p not in BRAINS:
-        return False, "nenhuma IA escolhida"
-    if p.get("motor") == "opencode":
-        return (True, "grátis, sem conta") if opencode_bin() else (False, "falta instalar o OpenCode")
-    if p.get("login"):
-        return claude_login() if check_login else (True, "")
-    return (True, "chave salva") if get_key(pid) else (False, "falta a chave")
+    """(can it answer?, text). check_login=False: only what is already known, without running the
+    tool (`config.py env`, at every F10). Out of its limit still counts: it says so by voice."""
+    a = cfg.get("CEREBRO", "")
+    if a == "opencode":   # the quick way in, without loading the app's engine
+        return (True, _t("Grátis, sem conta")) if opencode_bin() else (False, _t("Ainda não está neste computador"))
+    A = ag()
+    if not a or not A.existe(a):
+        return False, _t("nenhuma IA escolhida")
+    estado, msg = A.situacao(a, verificar=check_login)
+    return estado in ("pronto", "esgotado"), msg
 
 
 VENV_PY = os.path.join(DATA, "venv", "bin", "python")
@@ -342,44 +331,18 @@ def stt_state(cfg):
 
 
 def model_of(cfg, pid):
+    """The model of a transcription service."""
     return cfg.get(f"MODELO_{pid.upper()}") or DEFAULT_MODEL.get(pid, "")
 
 
-def ensure_proxy():
-    """Start lib/anthropic_proxy.py if it isn't listening (it exits by itself when idle)."""
-    import socket
-    with socket.socket() as s:
-        s.settimeout(0.2)
-        if s.connect_ex(("127.0.0.1", PROXY_PORT)) == 0:
-            return
-    subprocess.Popen(["setsid", "-f", sys.executable, os.path.join(CODIGO, "lib", "anthropic_proxy.py"),
-                      "--porta", str(PROXY_PORT)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(40):
-        time.sleep(0.05)
-        with socket.socket() as s:
-            if s.connect_ex(("127.0.0.1", PROXY_PORT)) == 0:
-                return
-
-
-def brain_env(cfg, start_proxy=True):
-    """Environment for running Claude Code on the chosen provider."""
-    pid = cfg.get("CEREBRO", "")
-    p = provider(pid) or {}
-    env = {}
-    model = model_of(cfg, pid)
-    if pid == "anthropic":
-        env["ANTHROPIC_API_KEY"] = get_key(pid)
-    elif p.get("base"):
-        env.update(ANTHROPIC_BASE_URL=p["base"], ANTHROPIC_AUTH_TOKEN=get_key(pid), ANTHROPIC_API_KEY="")
-    elif p.get("proxy"):
-        if start_proxy:
-            ensure_proxy()
-        env.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{PROXY_PORT}/{pid}", ANTHROPIC_AUTH_TOKEN=get_key(pid),
-                   ANTHROPIC_API_KEY="")
-    if model:
-        env["ANTHROPIC_MODEL"] = model
-        if pid not in ("assinatura", "anthropic"):
-            env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+def brain_env(cfg):
+    """Environment to run Claude Code as the chosen account, with Draco's model."""
+    A, a = ag(), cfg.get("CEREBRO", "")
+    if A.M.base(a) != "claude" or not A.existe(a):
+        return {}
+    env, m = dict(A.M.contas.ambiente(a)), A.modelo(a, cfg)
+    if m:
+        env["ANTHROPIC_MODEL"] = m
     return env
 
 
@@ -404,33 +367,80 @@ def number(cfg, k):
 def voices():
     d = os.path.join(DATA, "voices")
     names = sorted(f[:-5] for f in os.listdir(d) if f.endswith(".onnx") and f.startswith(PIPER_PREFIXO)) if os.path.isdir(d) else []
-    return ([{"id": "edge:" + v, "nome": n, "tipo": "natural", "desc": _t(desc)} for v, n, desc in EDGE_VOICES] +
-            [{"id": n, "nome": n.split("-")[1].capitalize() if "-" in n else n, "tipo": "local", "desc": ""} for n in names])
+    out = []
+    if LING == "pt":
+        import pocket
+        out = [{"id": "natural:" + v, "nome": n, "tipo": "natural", "desc": _t(desc), "pronta": pocket.pronto(v)}
+               for v, (n, desc) in pocket.VOZES.items()]
+    return (out + [{"id": "edge:" + v, "nome": n, "tipo": "internet", "desc": _t(desc), "pronta": True} for v, n, desc in EDGE_VOICES] +
+            [{"id": n, "nome": n.split("-")[1].capitalize() if "-" in n else n, "tipo": "simples", "desc": "", "pronta": True} for n in names])
+
+
+VOZ_BAIXANDO = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "draco", "voz-baixando")
+
+
+def voice_progress():
+    """0..1 while the natural voice is being downloaded; None when it isn't."""
+    try:
+        pid, feito = open(VOZ_BAIXANDO).read().split()
+        return float(feito) if os.path.exists(f"/proc/{pid}") else None
+    except (OSError, ValueError):
+        return None
+
+
+def voice_download():
+    """The natural voice's files (also called by draco-preparar)."""
+    import pocket
+    if voice_progress() is not None:
+        return 0
+    os.makedirs(os.path.dirname(VOZ_BAIXANDO), exist_ok=True)
+
+    def andamento(feito, total):
+        with open(VOZ_BAIXANDO + ".n", "w") as f:
+            f.write(f"{os.getpid()} {feito / max(total, 1):.3f}")
+        os.replace(VOZ_BAIXANDO + ".n", VOZ_BAIXANDO)
+    andamento(0, 1)
+    try:
+        pocket.baixar(andamento)
+    except (OSError, ValueError) as e:
+        print(f"voz natural: {e}", file=sys.stderr)
+        return 1
+    finally:
+        os.unlink(VOZ_BAIXANDO)
+    restart_voice()
+    return 0
 
 
 def status():
     cfg = load()
-    b_ok, b_msg = brain_state(cfg)
     s_ok, s_msg = stt_state(cfg)
+    A = ag()
+    lst, atual = A.lista(cfg), cfg.get("CEREBRO", "")
+    eu = next((a for a in lst if a["id"] == atual), None)
 
-    def card(p, kind):
-        c = {k: v for k, v in p.items()}
-        c["tipo"] = kind
-        c["tem_chave"] = bool(get_key(p["id"]))
-        c["precisa_chave"] = not p.get("login") and not p.get("semConta") and p["id"] != "local"
-        c["modelo"] = model_of(cfg, p["id"])
-        c["tem_modelos"] = True
-        return c
+    def card(p):
+        return {**p, "tem_chave": bool(get_key(p["id"])), "precisa_chave": p["id"] != "local",
+                "modelo": model_of(cfg, p["id"])}
     return {
-        "pronto": b_ok,
-        "cerebro": {"id": cfg["CEREBRO"], "ok": b_ok, "msg": b_msg},
+        "pronto": bool(eu and eu["estado"] in ("pronto", "esgotado")), "apresentado": cfg.get("APRESENTADO") == "1",
+        "cerebro": atual, "agentes": lst,
         "transcricao": {"id": cfg["TRANSCRICAO"], "ok": s_ok, "msg": s_msg},
-        "cerebros": [card(p, "cerebro") for p in BRAINS],
-        "transcricoes": [card(p, "transcricao") for p in STTS],
-        "voz": cfg.get(VOZ_KEY) or DEFAULTS.get(VOZ_KEY, ""), "vozes": voices(), "lingua": LING,
-        "memoria": number(cfg, "MEMORIA"),
+        "transcricoes": [card(p) for p in STTS],
+        "voz": cfg.get(VOZ_KEY) or DEFAULTS.get(VOZ_KEY, ""), "vozes": voices(), "vozBaixando": voice_progress(),
+        "lingua": LING, "memoria": number(cfg, "MEMORIA"),
         "permissao": "voz" if cfg.get("PERMISSAO") == "voz" else "total",
     }
+
+
+def opencode_auto():
+    """OpenCode without a model chosen for Draco: one of the person's own services if that is what
+    the app uses, else "" (the best free one, lib/opencode_brain.py)."""
+    try:
+        with open(os.path.join(HOME, ".config", "agentes", "config.json")) as f:
+            m = (json.load(f).get("modelos") or {}).get("opencode") or ""
+    except (OSError, ValueError, AttributeError):
+        m = ""
+    return "" if not m or m.endswith("-free") else m
 
 
 def env():
@@ -440,9 +450,13 @@ def env():
     s = stt()
     out.update(DRACO_STT_URL=s[0], DRACO_STT_KEY=s[1], DRACO_STT_MODELO=s[2]) if s else \
         out.update(DRACO_STT_URL="", DRACO_STT_KEY="", DRACO_STT_MODELO="")
-    out["DRACO_CLAUDE_ENV"] = " ".join(f"{k}={shlex.quote(v)}" for k, v in brain_env(cfg).items())
-    out["DRACO_MODELO"] = model_of(cfg, cfg.get("CEREBRO", ""))
-    out["DRACO_MOTOR"] = (provider(cfg.get("CEREBRO", "")) or {}).get("motor", "claude")
+    a = cfg.get("CEREBRO", "")
+    livre = a == "opencode" and not cfg.get("MODELO_OPENCODE")
+    A = None if livre else ag()
+    out["DRACO_AGENTE"] = a
+    out["DRACO_MOTOR"] = "opencode" if livre else A.motor_de(a)
+    out["DRACO_MODELO"] = opencode_auto() if livre else A.modelo(a, cfg) if A.existe(a) else ""
+    out["DRACO_CLAUDE_ENV"] = " ".join(f"{k}={shlex.quote(v)}" for k, v in brain_env(cfg).items()) if out["DRACO_MOTOR"] == "claude" else ""
     out["DRACO_PERMISSAO"] = "voz" if cfg.get("PERMISSAO") == "voz" else "total"
     out["DRACO_STT_LOCAL"] = model_of(cfg, "local")
     if out["DRACO_PERMISSAO"] == "voz":
@@ -468,152 +482,59 @@ def claude_voice_only_args():
             "--disallowedTools", "Read,Edit,Write,NotebookEdit"]
 
 
+def draco_skills():
+    """Draco's own skills (workdir) and the one about the desktop."""
+    try:
+        nomes = sorted(os.listdir(os.path.join(DATA, "workdir", ".claude", "skills")))
+    except OSError:
+        nomes = []
+    return nomes + ["simba"]
+
+
 def opencode_permission(cfg=None):
     """OpenCode's "permission" config for the current PERMISSAO (lib/opencode_brain.py)."""
     cfg = cfg or load()
     if cfg.get("PERMISSAO") != "voz":
-        return "allow"
+        # Everything allowed, but out of every request what a voice answer never uses: the skills made
+        # for the other agents (documents, design...) and the tools for plans and sub-agents. Their
+        # descriptions were most of what the AI had to read before its first word.
+        return {"*": "allow", "skill": {"*": "deny", **{s: "allow" for s in draco_skills()}},
+                **{t: "deny" for t in ("task", "subagent", "todowrite", "todoread", "question", "plan_enter", "plan_exit")}}
     return {"*": "deny", "bash": {"*": "deny", **{p: "allow" for p in voice_only_bash()}},
             "webfetch": "allow", "websearch": "allow", "todowrite": "allow", "todoread": "allow"}
 
 
-def http(url, headers, timeout=10, body=None):
-    import urllib.error  # here: ~140 ms to import, and only the key test needs it
-    import urllib.request
-    req = urllib.request.Request(url, headers=headers, data=json.dumps(body).encode() if body else None)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, ""
-    except urllib.error.HTTPError as e:
-        return e.code, e.read(300).decode(errors="ignore")
-    except (urllib.error.URLError, OSError) as e:
-        return 0, str(e)
-
-
-# ---------------------------------------------------------------- available models
-
 def http_json(url, headers, timeout=15):
-    import urllib.error
+    """(status, data, text of the error)"""
+    import urllib.error  # here: ~140 ms to import
     import urllib.request
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "draco/1.0", **headers}),
                                     timeout=timeout) as r:
-            return r.status, json.load(r)
+            return r.status, json.load(r), ""
     except urllib.error.HTTPError as e:
-        return e.code, None
-    except (urllib.error.URLError, OSError, ValueError):
-        return 0, None
+        return e.code, None, e.read(300).decode(errors="ignore")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return 0, None, str(e)
 
 
-CLAUDE_ALIASES = [
-    {"id": "sonnet", "nome": "Sonnet (sempre o mais novo)", "tags": ["recomendado"]},
-    {"id": "opus", "nome": "Opus (sempre o mais novo)", "tags": ["mais inteligente"]},
-    {"id": "haiku", "nome": "Haiku (sempre o mais novo)", "tags": ["mais leve"]},
-]
-# Services with their own model list (with a key); without one, OpenRouter's public list
-# of the same family is shown instead (names may differ a little: marked "aproximada").
-OWN_LIST = {"zai": "https://api.z.ai/api/paas/v4/models", "deepseek": "https://api.deepseek.com/models",
-            "kimi": "https://api.moonshot.ai/v1/models"}
-OPENROUTER_PREFIX = {"zai": "z-ai/", "deepseek": "deepseek/", "kimi": "moonshotai/"}
-# NVIDIA lists embeddings, safety filters, vision-only and base models too: not chat models.
-NVIDIA_SKIP = ("embed", "rerank", "guard", "safety", "reward", "deplot", "fuyu", "kosmos", "neva", "vila", "nvclip",
-               "parse", "retriever", "detector", "calibration", "translate", "codegemma", "starcoder", "codellama",
-               "gemma-2b", "recurrentgemma", "llama2-70b", "mixtral-8x22b-v0.1", "-vision-", "phi-3-vision", "cosmos")
-NVIDIA_GOOD = ("moonshotai/kimi", "z-ai/glm-5.3", "deepseek-ai/deepseek-v4", "nvidia/nemotron-3-super",
-               "nvidia/nemotron-3-ultra", "mistralai/mistral-large-2")
-
-
-def claude_list(headers):
-    code, data = http_json("https://api.anthropic.com/v1/models?limit=100",
-                           {"anthropic-version": "2023-06-01", **headers})
-    if code != 200 or not data:
-        return None
-    return [{"id": m["id"], "nome": m.get("display_name") or m["id"], "tags": []} for m in data.get("data", [])]
-
-
-def openrouter_all():
-    code, data = http_json("https://openrouter.ai/api/v1/models", {})
-    return data.get("data", []) if code == 200 and data else None
-
+# ---------------------------------------------------------------- available models
 
 def fetch_models(pid):
-    """(models, source, error) for one provider, live from its API."""
+    """(models, source, error) of one transcription service."""
     key = get_key(pid)
-    if pid == "gratis":
-        ids = free_models(refresh=True)
-        if not ids:
-            return [], "", "não consegui ver os modelos grátis (o OpenCode está instalado?)"
-        out = [{"id": "", "nome": "Automático (o melhor disponível)", "tags": ["recomendado"]}]
-        out += [{"id": m, "nome": m.split("/", 1)[1].removesuffix("-free"), "tags": ["grátis"]} for m in ids]
-        return out, "OpenCode (grátis)", None
-    if pid == "assinatura":
-        try:
-            with open(os.path.join(HOME, ".claude", ".credentials.json")) as f:
-                tok = json.load(f)["claudeAiOauth"]["accessToken"]
-            full = claude_list({"Authorization": f"Bearer {tok}", "anthropic-beta": "oauth-2025-04-20"})
-        except (OSError, KeyError, ValueError):
-            full = None
-        return CLAUDE_ALIASES + (full or []), "sua conta", None if full else "não consegui buscar a lista completa"
-    if pid == "anthropic":
-        full = claude_list({"x-api-key": key}) if key else None
-        return CLAUDE_ALIASES + (full or []), "API da Anthropic", None if full else "salve a chave para ver a lista completa"
-    if pid == "openrouter":
-        data = openrouter_all()
-        if data is None:
-            return [], "", "não consegui falar com o OpenRouter"
-        out = []
-        sonnets = sorted(m["id"] for m in data if m["id"].startswith("anthropic/claude-sonnet") and ":" not in m["id"])
-        for m in data:
-            if "tools" not in (m.get("supported_parameters") or []) or m["id"].endswith(":batch"):
-                continue  # Draco needs tool calling; batch variants are for offline jobs
-            tags = []
-            if sonnets and m["id"] == sonnets[-1]:
-                tags.append("recomendado")
-            if m["id"].endswith(":free") or str((m.get("pricing") or {}).get("prompt")) in ("0", "0.0"):
-                tags.append("grátis")
-            out.append({"id": m["id"], "nome": m.get("name") or m["id"], "tags": tags})
-        out.sort(key=lambda m: ("recomendado" not in m["tags"], "grátis" not in m["tags"], m["nome"].lower()))
-        return out, "OpenRouter (só os que usam ferramentas)", None
-    if pid in OWN_LIST:
-        if key:
-            code, data = http_json(OWN_LIST[pid], {"Authorization": f"Bearer {key}"})
-            if code == 200 and data:
-                return [{"id": m["id"], "nome": m["id"], "tags": []} for m in data.get("data", [])], provider(pid)["nome"], None
-        data = openrouter_all() or []
-        pre = OPENROUTER_PREFIX[pid]
-        out, seen = [], set()
-        for m in data:
-            mid = m["id"][len(pre):].split(":")[0] if m["id"].startswith(pre) else None
-            if mid and mid not in seen:
-                seen.add(mid)
-                out.append({"id": mid, "nome": (m.get("name") or mid).split(":")[0], "tags": []})
-        return out, "lista aproximada (OpenRouter)", None if key else "salve a chave para ver a lista exata"
-    if pid == "nvidia":
-        code, data = http_json("https://integrate.api.nvidia.com/v1/models", {})
-        if code != 200 or not data:
-            return [], "", "não consegui falar com a NVIDIA"
-        out = []
-        for m in data.get("data", []):
-            mid = m["id"]
-            if any(x in mid for x in NVIDIA_SKIP):
-                continue
-            out.append({"id": mid, "nome": mid.split("/", 1)[-1], "tags": ["recomendado"] if mid.startswith(NVIDIA_GOOD) else []})
-        out.sort(key=lambda m: ("recomendado" not in m["tags"], m["nome"].lower()))
-        return out, "NVIDIA (grátis)", None
     if pid == "local":
         return [{"id": m["id"], "nome": m["nome"], "tags": m["tags"], "desc": m["desc"]} for m in LOCAL_MODELS], \
             "Neste computador", None
-    if pid in ("groq", "openai"):
-        p = provider(pid)
-        if key:
-            code, data = http_json(p["base"] + "/models", {"Authorization": f"Bearer {key}"})
-            if code == 200 and data:
-                # word timestamps (to find "Draco") only come from the Whisper models
-                ws = sorted((m["id"] for m in data.get("data", []) if m["id"].startswith("whisper")), reverse=True)
-                return [{"id": w, "nome": w, "tags": ["recomendado"] if w == p["modelo"] else []} for w in ws], p["nome"], None
-        return [{"id": p["modelo"], "nome": p["modelo"], "tags": ["recomendado"]}], p["nome"], \
-            None if key else "salve a chave para ver a lista"
-    return [], "", "esse provedor não tem modelos para escolher"
+    p = provider(pid)
+    if key:
+        code, data, _ = http_json(p["base"] + "/models", {"Authorization": f"Bearer {key}"})
+        if code == 200 and data:
+            # word timestamps (to find "Draco") only come from the Whisper models
+            ws = sorted((m["id"] for m in data.get("data", []) if m["id"].startswith("whisper")), reverse=True)
+            return [{"id": w, "nome": w, "tags": ["recomendado"] if w == p["modelo"] else []} for w in ws], p["nome"], None
+    return [{"id": p["modelo"], "nome": p["modelo"], "tags": ["recomendado"]}], p["nome"], \
+        None if key else "salve a chave para ver a lista"
 
 
 def models(pid, refresh=False):
@@ -637,10 +558,11 @@ def models(pid, refresh=False):
     return res
 
 
-def test(pid):
+def test(pid, stt=False):
+    """Does it work? An AI answers a tiny real question; a transcription service checks the key."""
+    if not stt:
+        return test_brain(pid)
     p = provider(pid)
-    if not p:
-        return {"ok": False, "msg": "provedor desconhecido"}
     if pid == "local":
         if not local_stt_ok():
             return {"ok": False, "msg": "falta preparar o Draco (draco preparar)"}
@@ -652,77 +574,55 @@ def test(pid):
             return {"ok": True, "msg": "pronto, na memória" if r.returncode == 0 else "pronto (o serviço draco-stt está parado)"}
         ok = subprocess.run([VENV_PY, "-c", "import faster_whisper"], capture_output=True).returncode == 0
         return {"ok": ok, "msg": "pronto" if ok else "falta o faster-whisper (draco preparar)"}
-    if p.get("login"):
-        ok, msg = claude_login()
-        return {"ok": ok, "msg": f"conectado ({msg})" if ok else msg}
-    if p.get("motor") == "opencode":
-        if not install_opencode():
-            return {"ok": False, "msg": "não consegui instalar o OpenCode; verifique a conexão com a internet"}
-        env = {**os.environ, "DRACO_MODELO": model_of(load(), pid)}
-        try:
-            r = subprocess.run([sys.executable, os.path.join(CODIGO, "lib", "opencode_brain.py"), "Responda apenas: ok"],
-                               capture_output=True, text=True, timeout=120, env=env, cwd=DATA if os.path.isdir(DATA) else HOME)
-            linhas = [l for l in (r.stdout or "").strip().splitlines() if l.strip().startswith("{") and l.strip().endswith("}")]
-            if not linhas:
-                err = (r.stderr or r.stdout or "").strip()
-                return {"ok": False, "msg": f"o modelo grátis não respondeu: {err[-140:]}" if err else "o modelo grátis não respondeu (saída vazia)"}
-            res = json.loads(linhas[-1])
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "msg": "tempo esgotado ao testar o modelo grátis (120 s)"}
-        except Exception as e:
-            return {"ok": False, "msg": f"erro ao testar o modelo grátis: {str(e)[:140]}"}
-        if res.get("is_error"):
-            return {"ok": False, "msg": (res.get("result") or "falhou")[:160]}
-        return {"ok": True, "msg": "funcionando, grátis"}
     key = get_key(pid)
     if not key:
         return {"ok": False, "msg": "falta a chave"}
-    ua = {"User-Agent": "draco/1.0"}
-    if p in STTS:
-        code, body = http(p["base"] + "/models", {"Authorization": f"Bearer {key}", **ua})
-    elif pid == "anthropic":
-        code, body = http("https://api.anthropic.com/v1/models",
-                          {"x-api-key": key, "anthropic-version": "2023-06-01", **ua})
-    else:
-        # A quick look first (a refused key makes Claude Code retry for a long time)...
-        if p.get("proxy"):
-            model = model_of(load(), pid)
-            code, body = http(p["proxy"] + "/chat/completions",
-                              {"Authorization": f"Bearer {key}", "content-type": "application/json", **ua}, timeout=30,
-                              body={"model": model, "max_tokens": 1, "messages": [{"role": "user", "content": "oi"}]})
-            if code in (404, 410):
-                return {"ok": False, "msg": f"o modelo {model} não está disponível agora; escolha outro"}
-        else:
-            code, body = http(p["base"].rstrip("/") + "/v1/messages",
-                          {"Authorization": f"Bearer {key}", "x-api-key": key, "anthropic-version": "2023-06-01",
-                           "content-type": "application/json", **ua}, timeout=15,
-                          body={"model": model_of(load(), pid) or "claude-sonnet-4-5", "max_tokens": 1,
-                                "messages": [{"role": "user", "content": "oi"}]})
-        if code in (401, 403):
-            return {"ok": False, "msg": "chave recusada"}
-        if code == 402:
-            return {"ok": False, "msg": "conta sem crédito"}
-        if code == 0:
-            return {"ok": False, "msg": f"sem conexão com {p['nome']}"}
-        # ...then the real thing: ask Claude Code a tiny question through this provider.
-        if not os.path.exists(CLAUDE):
-            return {"ok": False, "msg": "Claude Code não está instalado"}
-        cfg = load()
-        cfg["CEREBRO"] = pid
-        run_env = {**os.environ, **brain_env(cfg)}
-        try:
-            r = subprocess.run([CLAUDE, "-p", "--tools", "", "--strict-mcp-config", "Responda apenas: ok"],
-                               capture_output=True, text=True, timeout=60, env=run_env, cwd=DATA)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "msg": "não respondeu em 60 s"}
-        out = (r.stdout + r.stderr).strip()
-        return {"ok": r.returncode == 0 and bool(r.stdout.strip()),
-                "msg": "funcionando" if r.returncode == 0 and r.stdout.strip() else (out[:160] or "falhou")}
+    code, _, body = http_json(p["base"] + "/models", {"Authorization": f"Bearer {key}"})
     if code == 200:
         return {"ok": True, "msg": "chave válida"}
     if code in (401, 403):
         return {"ok": False, "msg": "chave recusada"}
     return {"ok": False, "msg": f"erro {code or 'de conexão'}: {body[:120]}"}
+
+
+def test_brain(a):
+    A = ag()
+    if not A.existe(a):
+        return {"ok": False, "msg": _t("IA desconhecida")}
+    if a == "opencode":
+        if not install_opencode():
+            return {"ok": False, "msg": _t("Não consegui instalar o OpenCode; verifique a internet.")}
+        env = {**os.environ, "DRACO_MODELO": A.modelo(a, load())}
+        try:
+            r = subprocess.run([sys.executable, os.path.join(CODIGO, "lib", "opencode_brain.py"), "Responda apenas: ok"],
+                               capture_output=True, text=True, timeout=120, env=env, cwd=DATA if os.path.isdir(DATA) else HOME)
+            res = json.loads([l for l in r.stdout.splitlines() if l.startswith("{")][-1])
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "msg": _t("Não respondeu em %1 s.", 120)}
+        except (ValueError, IndexError, OSError):
+            return {"ok": False, "msg": _t("Terminou sem responder.")}
+        return {"ok": not res.get("is_error"), "msg": _t("Funcionando") if not res.get("is_error") else (res.get("result") or "")[:160]}
+    if a == "local":      # Draco's own way in; testing also leaves the model awake for the first question
+        from local_brain import Local
+        t, cfg = time.monotonic(), load()
+        try:
+            ia = Local(A.M.ia_local, A.modelo(a, cfg), cfg.get("PERMISSAO") == "voz", os.environ.get("USER", ""))
+            if not A.M.ia_local.iniciar_servidor():
+                return {"ok": False, "msg": _t("A IA local não abriu.")}
+            ia.aquecer()
+        except (OSError, ValueError, RuntimeError) as e:
+            return {"ok": False, "msg": str(e)[:200]}
+        return {"ok": True, "msg": _t("Funcionando (respondeu em %1 s)", f"{time.monotonic() - t:.0f}")}
+    r = A.M.testar(A.real(a), limite=90)
+    return {"ok": r["ok"], "msg": _t("Funcionando (respondeu em %1 s)", str(r["seg"]).replace(".", ",")) if r["ok"] else r["texto"][:200]}
+
+
+def use(a):
+    """This AI answers from now on. In the app it isn't turned on by itself: the Central suggests it."""
+    A = ag()
+    if not A.existe(a):
+        sys.exit(f"IA desconhecida: {a}")
+    save({"CEREBRO": a})
 
 
 def mic_name():
@@ -810,71 +710,6 @@ def restart_voice():
     subprocess.run(["pkill", "-f", "draco/tts.py serve"], capture_output=True)
 
 
-def login():
-    """Sign in to claude.ai: `claude auth login` opens the browser and finishes by itself
-    when the browser calls back, so no terminal (its "paste the code" prompt is only a
-    fallback and looked like the login was stuck). Blocks until it ends, so the settings
-    window can verify right after. The window floats over the browser: hide it and
-    maximize the browser during the login, then bring it back."""
-    win, drwin = "^Draco: configurações$", os.path.join(CODIGO, "bin", "dr-win")
-    sh = lambda *a: subprocess.run([drwin, *a], capture_output=True)
-    # Numa instalação nova o Claude Code ainda não existe (vive no mise da pessoa): instala
-    # antes, pelo mesmo caminho do app Agentes de IA, senão o botão não fazia nada.
-    if not os.path.exists(CLAUDE):
-        subprocess.Popen(["notify-send", "-a", "Draco", "-i", "dialog-information", "Draco",
-                          "Instalando o Claude Code… o login abre no navegador em seguida."])
-        try:
-            subprocess.run(["agentes", "instalar", "claude"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900)
-        except (OSError, subprocess.SubprocessError):
-            pass
-        if not os.path.exists(CLAUDE):
-            subprocess.Popen(["notify-send", "-a", "Draco", "-u", "critical", "Draco",
-                              "Não consegui instalar o Claude Code. Verifique a internet e tente de novo."])
-            return
-    janelas = lambda: {c["address"] for c in json.loads(subprocess.run(
-        ["simbactl", "clients", "-j"], capture_output=True, text=True).stdout or "[]")
-        if c.get("class") in ("simba-web", "brave-browser")}
-    # open the login in its own browser window (xdg-open shim), so closing it later
-    # leaves the user's other tabs alone
-    shim = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "draco-login-bin")
-    os.makedirs(shim, exist_ok=True)
-    with open(os.path.join(shim, "xdg-open"), "w") as f:
-        f.write('#!/bin/sh\nexec simba-web --nova-janela "$@" >/dev/null 2>&1\n')
-    os.chmod(os.path.join(shim, "xdg-open"), 0o755)
-    env = {**os.environ, "PATH": shim + ":" + os.environ.get("PATH", ""),
-           "BROWSER": os.path.join(shim, "xdg-open")}
-    before = janelas()
-    subprocess.Popen(["notify-send", "-a", "Draco", "-i", "dialog-information", "Draco",
-                      "Entre na sua conta Claude no navegador que abriu."])
-    p = subprocess.Popen([CLAUDE, "auth", "login"], stdin=subprocess.DEVNULL, env=env,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    new = set()
-    for _ in range(100):
-        new = janelas() - before
-        if new or p.poll() is not None:
-            break
-        time.sleep(0.1)
-    sh("hide", win)
-    for a in new:
-        subprocess.run(["simbactl", "dispatch", f'simba.dsp.focus({{ window = "address:{a}" }})'],
-                       capture_output=True)
-        subprocess.run(["simbactl", "dispatch", 'simba.dsp.window.fullscreen({ mode = "maximized" })'], capture_output=True)
-    try:
-        ok = p.wait(timeout=600) == 0
-    except subprocess.TimeoutExpired:
-        p.kill(); ok = False
-    if not ok:
-        subprocess.Popen(["notify-send", "-a", "Draco", "-u", "critical", "Draco",
-                          "Não consegui entrar na conta Claude. Tente de novo."])
-    if ok:
-        time.sleep(1.5)  # let the "you're signed in" page show for a moment
-        for a in new:
-            subprocess.run(["simbactl", "dispatch", f'simba.dsp.window.close({{ window = "address:{a}" }})'],
-                           capture_output=True)
-    sh("focus", win)
-
-
 def main():
     migrate()
     args = sys.argv[1:]
@@ -891,20 +726,36 @@ def main():
             sys.exit(f"configuração desconhecida: {k}")
         if k == "VOZ":
             k = VOZ_KEY      # a voz escolhida vale para o idioma atual
-        save({k: v, **({VOZ_LOCAL_KEY: v} if k == VOZ_KEY and not v.startswith("edge:") else {})})
+        save({k: v, **({VOZ_LOCAL_KEY: v} if k == VOZ_KEY and not v.startswith(("edge:", "natural:")) else {})})
         if k == VOZ_KEY:
             restart_voice()
     elif cmd == "chave":
         if not provider(args[1]):
-            sys.exit("provedor desconhecido")
+            sys.exit("serviço desconhecido")
         # the key comes in $DRACO_CHAVE (settings window) or stdin, never on the command line
         set_key(args[1], os.environ["DRACO_CHAVE"] if "DRACO_CHAVE" in os.environ else sys.stdin.read())
         try:
             os.unlink(os.path.join(CACHE, f"{args[1]}.json"))  # a new key may see other models
         except OSError:
             pass
+    elif cmd == "usar":
+        use(args[1])
     elif cmd == "testar":
-        print(json.dumps(test(args[1]), ensure_ascii=False))
+        print(json.dumps(test(args[1], "--fala" in args), ensure_ascii=False))
+    elif cmd == "limite":
+        frase = ag().limite(args[1], sys.stdin.read())
+        if not frase:
+            sys.exit(1)
+        print(frase)
+    elif cmd == "troca":
+        r = ag().pedido_de_troca(" ".join(x for x in args[1:] if x != "--esperando"), "--esperando" in args, load())
+        if not r:
+            sys.exit(1)
+        print(" ".join(r).strip())
+    elif cmd == "nome":
+        print(ag().nome(args[1]))
+    elif cmd == "voz-baixar":
+        sys.exit(voice_download())
     elif cmd == "ouvir":
         sec = 5.0
         pid = None
@@ -914,16 +765,14 @@ def main():
             except ValueError:
                 pid = a
         print(json.dumps(listen_test(sec, pid), ensure_ascii=False))
-    elif cmd == "login":
-        login()
     elif cmd == "modelos":
-        if not provider(args[1]):
-            sys.exit("provedor desconhecido")
-        print(json.dumps(models(args[1], "--atualizar" in args), ensure_ascii=False))
+        r = models(args[1], "--atualizar" in args) if "--fala" in args else \
+            ag().modelos(args[1], load(), "--atualizar" in args)
+        print(json.dumps(r, ensure_ascii=False))
     elif cmd == "modelo":
-        if not provider(args[1]):
-            sys.exit("provedor desconhecido")
-        save({f"MODELO_{args[1].upper()}": args[2] if len(args) > 2 else ""})
+        fala = "--fala" in args
+        args = [x for x in args if x != "--fala"]
+        save({model_key(args[1], fala): args[2] if len(args) > 2 else ""})
     else:
         sys.exit(__doc__)
 

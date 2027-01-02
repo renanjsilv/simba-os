@@ -2,6 +2,7 @@
 # draco-preparar [--quieto] — prepara o Draco para este usuário (o pacote traz só o código):
 #   ~/.local/share/draco/venv   ambiente Python com as dependências de requirements.txt
 #   ~/.local/share/draco/voices vozes Piper do idioma da sessão (pt: Faber; en: Ryan)
+#   ~/.local/share/draco/models/natural  voz natural em português (Pocket TTS, ONNX, ~145 MB)
 #   ~/.local/share/draco/models/parakeet  reconhecimento de fala local (Parakeet Ultra, ONNX
 #                               w4a8/int8, ~400 MB; servido por draco-stt.service)
 # O Whisper local (reserva antiga, MODELO_LOCAL=tiny/base/small) é baixado sozinho no primeiro uso. Rodar de novo só completa o que faltar.
@@ -11,6 +12,9 @@ DATA="$HOME/.local/share/draco"
 Q=${1:-}
 msg() { [[ $Q == --quieto ]] || printf '%s\n' "$*"; }
 mkdir -p "$DATA"/{voices,models,workdir}
+# um de cada vez: no primeiro login a voz e o aquecimento (draco-primeira-vez) chamam juntos
+exec 9>"$DATA/.preparar.lock"
+flock 9
 
 if [[ ! -x $DATA/venv/bin/python ]] || ! "$DATA/venv/bin/python" -c 'import piper, faster_whisper, onnx_asr' 2>/dev/null; then
   msg "$(simba-t "Preparando o ambiente do Draco (alguns minutos, só na primeira vez)…")"
@@ -33,6 +37,10 @@ for v in "${vozes[@]}"; do
       mv "$DATA/voices/$n.$ext.part" "$DATA/voices/$n.$ext"
   done
 done
+# A voz natural em português (lib/pocket.py), ~145 MB, uma vez só; sem ela fala a voz simples.
+if [[ $lingua == pt ]]; then
+  python3 "$CODIGO/lib/config.py" voz-baixar || msg "$(simba-t "falha ao baixar a voz natural; a voz simples fala enquanto isso")"
+fi
 # Parakeet: o reconhecimento de fala local (lib/stt_server.py), ~400 MB, uma vez só.
 # Parakeet Ultra (moondream, pós-treino do NVIDIA Parakeet TDT 0.6B v3), exportado em ONNX por
 # Olicorne, licença CC-BY-4.0. Codificador w4a8 (pesos de 4 bits): mesma taxa de erro do int8
@@ -44,17 +52,21 @@ PK_REV=b27f93c2238aa35e138996c005a62f1e8430f801
 PK_REPO="https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx/resolve/$PK_REV"
 mkdir -p "$PK"
 # modelo de outra revisão (ou o Parakeet v3 original das versões anteriores): baixa de novo
-if [[ $(cat "$PK/REVISAO" 2>/dev/null) != "$PK_REV" ]]; then
+# (BAIXANDO = download desta revisão interrompido: continua de onde parou)
+if [[ $(cat "$PK/REVISAO" 2>/dev/null) != "$PK_REV" && $(cat "$PK/BAIXANDO" 2>/dev/null) != "$PK_REV" ]]; then
   rm -f "$PK"/*.onnx "$PK"/*.part "$PK"/config.json "$PK"/vocab.txt
+  echo "$PK_REV" >"$PK/BAIXANDO"
 fi
 while read -r destino origem sha; do
   [[ -s $PK/$destino ]] && continue
   [[ $destino == encoder* ]] && msg "$(simba-t "Baixando o reconhecimento de fala (~400 MB, só na primeira vez)…")"
-  if curl -fsSL --retry 3 -C - -o "$PK/$destino.part" "$PK_REPO/$origem" &&
-     { [[ $sha == - ]] || echo "$sha  $PK/$destino.part" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
+  curl -fsSL --retry 3 -C - -o "$PK/$destino.part" "$PK_REPO/$origem"
+  rc=$?
+  if ((rc == 0)) && { [[ $sha == - ]] || echo "$sha  $PK/$destino.part" | sha256sum -c --quiet - >/dev/null 2>&1; }; then
     mv "$PK/$destino.part" "$PK/$destino"
   else
-    rm -f "$PK/$destino.part"
+    # a internet caiu no meio: guarda o pedaço e continua dele na próxima vez
+    case $rc in 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56) ;; *) rm -f "$PK/$destino.part" ;; esac
     msg "$(simba-t "falha ao baixar") $origem"
   fi
 done <<'LISTA'
@@ -66,6 +78,7 @@ encoder-model.int8.onnx w4a8/encoder-model.w4a8.onnx 500fe613585f866a9c96bfcea11
 LISTA
 if [[ -s $PK/encoder-model.int8.onnx && -s $PK/decoder_joint-model.int8.onnx && -s $PK/nemo128.onnx ]]; then
   echo "$PK_REV" >"$PK/REVISAO"
+  rm -f "$PK/BAIXANDO"
   systemctl --user try-restart draco-stt.service >/dev/null 2>&1 || true
 fi
 systemctl --user enable --now draco-stt.service >/dev/null 2>&1 || true
@@ -73,7 +86,7 @@ systemctl --user enable --now draco-stt.service >/dev/null 2>&1 || true
 if [[ $(python3 -I "$CODIGO/lib/config.py" env 2>/dev/null | grep -o "DRACO_MOTOR=[a-z]*") == DRACO_MOTOR=opencode ]] &&
    ! python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import config; sys.exit(0 if config.opencode_bin() else 1)' "$CODIGO/lib"; then
   msg "$(simba-t "Instalando a IA grátis (OpenCode)…")"
-  agentes instalar opencode </dev/null >/dev/null 2>&1 || msg "$(simba-t "falha ao instalar o OpenCode")"
+  agentes instalar opencode </dev/null >/dev/null 2>&1 9>&- || msg "$(simba-t "falha ao instalar o OpenCode")"
 fi
 # Aquecimento do Claude Code ligado de verdade (enable): antes era só iniciado e, numa
 # instalação nova, parava a cada reinício.

@@ -13,9 +13,13 @@ pub struct Modelo {
     pub extras: std::collections::HashMap<&'static str, Value>, pub cor_vidro: Option<Cor>, pub livre: f32, pub revela: bool, pub zona_revela: Ret,
     /// prévias e animações dependem do compositor e das preferências
     pub miniaturas: bool, pub anima: bool,
+    /// Apps que a pessoa mandou abrir e ainda não mostraram janela.
+    pub abrindo: Vec<Abrindo>,
     /// ordem dos abertos não fixados (só nesta sessão) e o arraste em andamento
     pub ordem: Vec<String>, pub arrasto: Option<(usize, f32)>,
 }
+pub struct Abrindo { pub id: String, desde: std::time::Instant, janelas: usize, limite: f32 }
+
 impl Modelo {
     pub fn opcoes(&self, id: &str) -> Value {
         self.cfg.esquerda.iter().chain(&self.cfg.centro).chain(&self.cfg.direita).find(|m| m["id"] == id).cloned().unwrap_or(Value::Null)
@@ -36,9 +40,25 @@ impl Modelo {
             if id.is_empty() { id = format!("classe:{}", j.classe) }
             match l.iter_mut().find(|g| g.id == id) { Some(g) => g.janelas.push(j.clone()), None => if o["abertos"] != false { l.push(Grupo { id, fixado: false, janelas: vec![j.clone()] }) } }
         }
+        if o["abertos"] != false { for a in &self.abrindo { if !l.iter().any(|g| g.id == a.id) { l.push(Grupo { id: a.id.clone(), fixado: false, janelas: vec![] }) } } }
         for g in &mut l { g.janelas.sort_by_key(|j| j.recente) }
         l[n..].sort_by_key(|g| self.ordem.iter().position(|x| *x == g.id).unwrap_or(usize::MAX));
         l
+    }
+    /// Há quanto tempo o app está abrindo (o ícone dele pulsa na barra).
+    pub fn abrindo_ha(&self, id: &str) -> Option<f32> { self.abrindo.iter().find(|a| a.id == id).map(|a| a.desde.elapsed().as_secs_f32()) }
+    /// Anota que o app foi mandado abrir.
+    pub fn comecou(&mut self, id: &str) {
+        self.abrindo.retain(|a| a.id != id);
+        let tinha = self.mundo.janelas.iter().any(|j| self.apps.da_classe(&j.classe) == id);
+        self.abrindo.push(Abrindo { id: id.into(), desde: std::time::Instant::now(), janelas: self.mundo.janelas.len(), limite: if tinha { 2.0 } else { 12.0 } });
+    }
+    /// Esquece os que já mostraram janela (ou demoraram demais). Diz se algum saiu.
+    pub fn abriram(&mut self) -> bool {
+        let (n, tot) = (self.abrindo.len(), self.mundo.janelas.len());
+        for a in &mut self.abrindo { a.janelas = a.janelas.min(tot) }   // fechou outra janela enquanto isso
+        self.abrindo.retain(|a| tot <= a.janelas && a.desde.elapsed().as_secs_f32() < a.limite);
+        self.abrindo.len() != n
     }
     pub fn nome(&self, g: &Grupo) -> String {
         self.apps.app(&g.id).map(|a| a.nome.clone()).or(g.janelas.first().map(|j| j.classe.clone())).unwrap_or(g.id.clone())
@@ -207,11 +227,22 @@ fn modulo(ui: &mut Ui, m: &mut Modelo, o: &Value, r: Ret, tela: &str) {
                 if foco || em || i == de { ui.t.caixa(if v { ret(3.0, k.y + 2.0, a - 6.0, k.h - 4.0) } else { ret(k.x + 2.0, 3.0, k.w - 4.0, a - 6.0) }, 7.0, fg.alfa(if foco { 0.12 } else { 0.08 })) }
                 let l = (m.celula() - 16.0).min(cel[i] - 6.0);
                 let ic = if rotulos { ret(k.x + 8.0, ((a - l) / 2.0).round(), l, l) } else { ret(k.x + ((k.w - l) / 2.0).round(), k.y + ((k.h - l) / 2.0).round(), l, l) };
-                let aceso = if foco || em { 1.0 } else if !it.janelas.is_empty() { 0.88 } else { 0.62 };
+                // abrindo: o ícone dá pulinhos e um risco corre embaixo até a janela aparecer
+                let abre = m.abrindo_ha(&it.id);
+                let salto = match abre { Some(t) if m.anima => ((t * std::f32::consts::PI / 0.55).sin().abs() * 4.0) * (m.cfg.lado == Lado::Baixo || m.cfg.lado == Lado::Cima) as u8 as f32, _ => 0.0 };
+                let ic = ret(ic.x, ic.y - salto, ic.w, ic.h);
+                let aceso = if abre.is_some() || foco || em { 1.0 } else if !it.janelas.is_empty() { 0.88 } else { 0.62 };
                 if mono { let c = if foco { m.cfg.tema.acento } else { fg.alfa(aceso) }; ui.t.simbolo(m.glifo(it), l, c, ic) }
                 else if let Some(p) = m.icone(it) { ui.t.imagem(&p, ic, 1.0) }
                 if rotulos && k.w > l + 24.0 { ui.t.texto(&m.rotulo(it), 11.0, false, fg.alfa(if foco { 1.0 } else { 0.8 }), ret(ic.dir() + 7.0, 0.0, k.dir() - ic.dir() - 13.0, a), Al::Esq); }
-                if !it.janelas.is_empty() {
+                if let Some(t) = abre {
+                    let (w, s) = (8.0, if m.anima { (t * std::f32::consts::PI / 0.55).sin() * 7.0 } else { 0.0 });
+                    let c = m.cfg.tema.acento;
+                    ui.t.caixa(match m.cfg.lado {
+                        Lado::Baixo => ret(k.x + (k.w - w) / 2.0 + s, 0.0, w, 2.0), Lado::Cima => ret(k.x + (k.w - w) / 2.0 + s, a - 2.0, w, 2.0),
+                        Lado::Esq => ret(a - 2.0, k.y + (k.h - w) / 2.0 + s, 2.0, w), Lado::Dir => ret(0.0, k.y + (k.h - w) / 2.0 + s, 2.0, w),
+                    }, 1.0, c);
+                } else if !it.janelas.is_empty() {
                     let (w, c) = if foco { (14.0, m.cfg.tema.acento) } else { (6.0, fg.alfa(0.55)) };
                     // o risco fica do lado de dentro da tela… menos em cima, onde fica embaixo do ícone
                     let q = match m.cfg.lado {
@@ -260,7 +291,7 @@ fn modulo(ui: &mut Ui, m: &mut Modelo, o: &Value, r: Ret, tela: &str) {
                 acende(ui, k, 6.0, Acao::Icone(i));
                 let ic = m.icones[i].clone();
                 let arq = m.icone_da_bandeja(&ic);
-                paineis::desenhar_icone(ui.t, &ic, arq.as_deref(), ret(k.x + ((k.w - 16.0) / 2.0).round(), k.y + ((k.h - 16.0) / 2.0).round(), 16.0, 16.0));
+                paineis::desenhar_icone(ui.t, &ic, arq.as_deref(), ret(k.x + ((k.w - 16.0) / 2.0).round(), k.y + ((k.h - 16.0) / 2.0).round(), 16.0, 16.0), fg);
                 p += 28.0;
             }
         }

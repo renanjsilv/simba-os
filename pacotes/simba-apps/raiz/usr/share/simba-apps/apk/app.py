@@ -38,7 +38,7 @@ ROOT = BASE / "android-root"
 APPS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
 ICONES_WD = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "waydroid/data/icons"
 ANDROID_SDK = 33  # LineageOS 20 = Android 13
-UNIDADE_SESSAO = "simba-android-sessao"
+UNIDADE_SESSAO = "simba-android-sessao"   # a mesma do janelas.ligar_android
 
 
 # ---------------------------------------------------------------- Android (sem interface)
@@ -88,19 +88,19 @@ def lista_apps():
 
 def garantir_sessao(cancelado=lambda: False, aviso=lambda s: None, limite=240):
     """Liga o Android do usuário (se preciso) e espera ele terminar de iniciar."""
-    if not sessao_ativa():
+    import janelas   # noqa: PLC0415
+    if janelas.ligar_android():
         aviso(_t("Iniciando o Android…"))
-        subprocess.run(["systemctl", "--user", "reset-failed", UNIDADE_SESSAO], capture_output=True)
-        subprocess.run(["systemd-run", "--user", "--collect", f"--unit={UNIDADE_SESSAO}",
-                        "-p", "Description=Android (Waydroid) do Simba OS",
-                        "waydroid", "session", "start"], capture_output=True)
-    fim = time.time() + limite
+    adb, fim = janelas.Adb(), time.time() + limite
     while time.time() < fim:
         if cancelado():
             return False
-        if sessao_ativa() and lista_apps():
-            return True
-        time.sleep(2)
+        if janelas.sessao_dbus() not in ("STOPPED", None) or sessao_ativa():
+            janelas.descongelar()
+            # pelo adb é bem mais rápido; no 1º preparo ele ainda não foi autorizado
+            if (adb.sh("getprop", "sys.boot_completed", timeout=5) or "").strip() == "1" or lista_apps():
+                return True
+        time.sleep(0.5)
     return False
 
 
@@ -192,7 +192,7 @@ def instalar_apk(caminho, pacote=None, progresso=None, cancelado=lambda: False, 
     while time.time() < fim and not cancelado():
         descongelar()
         if d.exists() and d.stat().st_mtime > antes:
-            time.sleep(1.5)  # o ícone é gravado logo depois
+            time.sleep(0.6)  # o ícone é gravado logo depois
             # "App Settings" do atalho do Waydroid no idioma da pessoa
             subprocess.run(["simba-nomes-apps", str(APPS)], capture_output=True)
             return True, saida
@@ -200,7 +200,7 @@ def instalar_apk(caminho, pacote=None, progresso=None, cancelado=lambda: False, 
         if pacote in apps and instalado_em is None:
             instalado_em = time.time()
         # o Android já tem o app mas o atalho não veio: espera um pouco e cria o nosso
-        if instalado_em and time.time() - instalado_em > 12:
+        if instalado_em and time.time() - instalado_em > 5:
             if _tem_tela_inicial(caminho):
                 if icone_png is None:
                     try:
@@ -209,7 +209,7 @@ def instalar_apk(caminho, pacote=None, progresso=None, cancelado=lambda: False, 
                         icone_png = None
                 criar_atalho_menu(pacote, apps.get(pacote) or nome or pacote, icone_png)
             return True, saida
-        time.sleep(1)
+        time.sleep(0.4)
     if ja_instalado and pacote in (lista_apps() or {}):
         return True, saida
     return False, saida
@@ -351,11 +351,16 @@ def rodar_janela(apk=None, so_preparar=False):
     .apk-erro { border-radius: 12px; padding: 12px 14px; background: alpha(@error_bg_color, .14); }
     .apk-etapa-feita { opacity: .55; }
     .apk-pergunta { font-size: 13pt; font-weight: 600; }
+    .apk-ponto { min-width: 0; min-height: 0; padding: 8px 5px; }
+    .apk-bolinha { min-width: 7px; min-height: 7px; border-radius: 99px; background: alpha(currentColor, .25);
+                   transition: min-width 250ms ease, background 250ms ease; }
+    .atual .apk-bolinha { min-width: 22px; background: alpha(currentColor, .8); }
     """
 
     class Janela(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title=_t("Instalar app Android"))
+            titulo = _t("Preparando o Android") if so_preparar else _t("Instalar app Android")
+            super().__init__(application=app, title=titulo)
             self.set_default_size(560, 600)
             self.apk = apk
             self.info = None
@@ -373,7 +378,7 @@ def rodar_janela(apk=None, so_preparar=False):
 
             tv = Adw.ToolbarView()
             hb = Adw.HeaderBar()
-            hb.set_title_widget(Adw.WindowTitle(title=_t("Instalar app Android")))
+            hb.set_title_widget(Adw.WindowTitle(title=titulo))
             tv.add_top_bar(hb)
             self.pilha = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
             tv.set_content(self.pilha)
@@ -431,7 +436,14 @@ def rodar_janela(apk=None, so_preparar=False):
         def _pagina_progresso(self):
             c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=32, margin_end=32,
                         margin_top=20, margin_bottom=24)
-            topo = Gtk.Box(spacing=14)
+            # primeira vez: enquanto o Android se prepara, a apresentação dele no lugar da lista
+            import apresentacao   # noqa: PLC0415
+            self.p_apresenta = apresentacao.criar(Gtk)
+            self.p_apresenta.set_visible(False)
+            self.p_apresenta.set_vexpand(True)
+            self.p_apresenta.set_valign(Gtk.Align.CENTER)
+            c.append(self.p_apresenta)
+            topo = self.p_topo = Gtk.Box(spacing=14)
             self.p_icone = self._cabeca(64)
             topo.append(self.p_icone)
             tx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, spacing=2)
@@ -443,6 +455,8 @@ def rodar_janela(apk=None, so_preparar=False):
             c.append(topo)
             self.p_barra = Gtk.ProgressBar(margin_top=8)
             c.append(self.p_barra)
+            self.p_agora = Gtk.Label(css_classes=["apk-sub"], wrap=True, visible=False, justify=Gtk.Justification.CENTER)
+            c.append(self.p_agora)
             self.p_lista = Gtk.ListBox(css_classes=["boxed-list"], selection_mode=Gtk.SelectionMode.NONE, margin_top=10)
             self.linhas = {}
             for eid, titulo in ETAPAS:
@@ -458,11 +472,25 @@ def rodar_janela(apk=None, so_preparar=False):
                 self.p_lista.append(r)
                 self.linhas[eid] = r
             sc = Gtk.ScrolledWindow(child=self.p_lista, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.p_rolo = sc
             c.append(sc)
             self.b_parar = Gtk.Button(label=_t("Cancelar"), css_classes=["pill"])
             self.b_parar.connect("clicked", lambda *_: self._cancelar())
-            c.append(self._botoes(self.b_parar))
+            self.b_etapas = Gtk.ToggleButton(label=_t("Ver etapas"), css_classes=["pill", "flat"], visible=False)
+            self.b_etapas.connect("toggled", lambda b: self._mostrar_etapas(b.get_active()))
+            c.append(self._botoes(self.b_etapas, self.b_parar))
             self.pilha.add_named(c, "progresso")
+
+        def _apresentar(self):
+            """Troca a lista de etapas pela apresentação (a lista fica no botão "Ver etapas")."""
+            self.b_etapas.set_visible(True)
+            self._mostrar_etapas(self.b_etapas.get_active())
+
+        def _mostrar_etapas(self, sim):
+            self.p_apresenta.set_visible(not sim)
+            self.p_agora.set_visible(not sim)
+            self.p_topo.set_visible(sim)
+            self.p_rolo.set_visible(sim)
 
         def _pagina_pronto(self):
             c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=32, margin_end=32,
@@ -586,6 +614,7 @@ def rodar_janela(apk=None, so_preparar=False):
                 r.set_subtitle(sub)
             if estado == "rodando":
                 self.p_status.set_label(r.get_title())
+                self.p_agora.set_label(f"{r.get_title()} · {sub}" if sub else r.get_title())
 
         def _comecar(self):
             self.cancelado = False
@@ -602,6 +631,7 @@ def rodar_janela(apk=None, so_preparar=False):
                     self.linhas[eid].set_visible(False)
                 self._sessao()
                 return
+            self._apresentar()
             self._pulsar = GLib.timeout_add(120, self._pulso)
             if precisa_migrar(est) and not getattr(self, "_ligou_antes", False):
                 # a troca do Google Play pelo microG desfaz, com o Android LIGADO, as atualizações

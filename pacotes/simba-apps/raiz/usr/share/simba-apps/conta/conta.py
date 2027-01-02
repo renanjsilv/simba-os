@@ -2922,6 +2922,12 @@ def guardar_simba_web(dest):
         shutil.copy2(SIMBA_WEB / "simba.json", dest / "simba.json")
 
 
+def _web_sincroniza_sozinho():
+    """O navegador já leva os favoritos ao Drive com a mesma conta: somar de novo aqui traria de volta os apagados."""
+    c = ler_json(SIMBA_WEB / "conta.json", {})
+    return bool(c.get("origem") and c.get("confirmada") and c.get("favoritos"))
+
+
 def _juntar_web(arvore, historico, tudo=False):
     """Soma favoritos [{nome, url | filhos}] e histórico [(url, título, vezes, quando em ms)] aos do
     Simba Web e devolve quantos favoritos entraram. O que esta máquina já viu e apagou não volta,
@@ -2956,7 +2962,7 @@ def _juntar_web(arvore, historico, tudo=False):
     try:
         con.executescript(WEB_TABELAS)
         with con:
-            n = por(arvore, 0)
+            n = 0 if not tudo and _web_sincroniza_sozinho() else por(arvore, 0)
             novos = [h for h in historico if tudo or h[3] > ate]
             con.executemany("INSERT INTO historico VALUES(?,?,?,?) ON CONFLICT(url) DO UPDATE SET "
                             "vezes=max(vezes,excluded.vezes), quando=max(quando,excluded.quando)", novos)

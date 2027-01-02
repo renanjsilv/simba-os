@@ -3,3 +3,8 @@
 # certo gravado à mão no dconf, por isso só instalações novas mostravam só o "x".
 [org.gnome.desktop.wm.preferences]
 button-layout='appmenu:minimize,maximize,close'
+
+# Ícones do Simba desde o primeiro instante: sem isto, antes de o tema ser aplicado (conta nova)
+# valia o Adwaita do GNOME, com a lixeira verde.
+[org.gnome.desktop.interface]
+icon-theme='Yaru-grey'

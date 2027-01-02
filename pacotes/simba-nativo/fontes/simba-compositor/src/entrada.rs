@@ -112,6 +112,8 @@ impl Simba {
         for id in self.ordem.iter().rev() {
             let j = &self.jans[id];
             if !self.visivel(j) { continue }
+            // guia do Wine para prender o mouse do jogo: cobre a tela, não desenha nada e não pode segurar o clique
+            if smithay::wayland::seat::WaylandFocus::wl_surface(&j.window).is_none() { continue }
             let origem = j.geo.loc - j.window.geometry().loc;
             if let Some((s, d)) = j.window.surface_under(p - origem.to_f64(), WindowSurfaceType::ALL) {
                 return Alvo::Superficie { s, em: (origem + d).to_f64(), janela: Some(*id), painel: false };

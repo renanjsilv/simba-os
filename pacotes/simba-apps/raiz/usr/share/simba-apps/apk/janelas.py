@@ -99,7 +99,20 @@ def _run(argv, timeout=20):
         return None
 
 
+ENDERECOS = Path("/var/lib/misc/dnsmasq.waydroid0.leases")   # o mesmo arquivo que o `waydroid status` lê
+
+
 def ip_android():
+    """Endereço do Android ligado, ou None. Lê o arquivo direto: o `waydroid status` custa 400 ms
+    de processador, e é chamado várias vezes justo enquanto o Android liga."""
+    try:
+        campos = ENDERECOS.read_text().split()
+        ip = campos[2] if len(campos) > 2 else ""
+        if ip[:1].isdigit():
+            return ip if sessao_dbus() not in ("STOPPED", None) else None
+        return None   # ligando: ainda sem rede
+    except OSError:
+        pass
     r = _run(["waydroid", "status"])
     for l in (r.stdout if r else "").splitlines():
         if l.startswith("IP address:"):
@@ -108,13 +121,35 @@ def ip_android():
     return None
 
 
+def responde(ip, porta=5555, limite=0.4):
+    import socket   # noqa: PLC0415
+    try:
+        with socket.create_connection((ip, porta), timeout=limite):
+            return True
+    except OSError:
+        return False
+
+
 class Adb:
     def __init__(self):
         self.alvo = None
 
     def conectar(self):
+        # o último endereço que respondeu quase sempre é o de agora: sem perguntar ao Waydroid
+        try:
+            alvo = ALVO.read_text().strip()
+        except OSError:
+            alvo = ""
+        if alvo:
+            self.alvo = alvo
+            if self._estado() == "device":
+                return True
         ip = ip_android()
         if not ip:
+            self.alvo = None
+            return False
+        if not responde(ip):   # ainda ligando: o `adb connect` ficaria segundos esperando
+            self.alvo = None
             return False
         self.alvo = f"{ip}:5555"
         for _ in range(2):
@@ -155,6 +190,43 @@ class Adb:
                 continue
             return None
         return None
+
+
+def sessao_dbus():
+    """Estado da sessão do Android pelo serviço do Waydroid (~15 ms, contra ~300 ms do
+    `waydroid status`): "RUNNING", "FROZEN", "STOPPED"... ou None se não deu para saber."""
+    r = _run(["gdbus", "call", "--system", "-d", "id.waydro.Container", "-o", "/ContainerManager",
+              "-m", "id.waydro.ContainerManager.GetSession"], timeout=5)
+    if not r or r.returncode:
+        return None
+    m = re.search(r"'state': '([A-Z]+)'", r.stdout)
+    return m.group(1) if m else "STOPPED"
+
+
+UNIDADE_SESSAO = "simba-android-sessao"
+LIGAR = PASTA / "ligar.json"   # {"s": segundos que o Android levou para ligar da última vez}
+
+
+def tempo_de_ligar():
+    try:
+        return min(max(float(json.loads(LIGAR.read_text())["s"]), 5), 90)
+    except (OSError, ValueError, KeyError, TypeError):
+        return 20.0
+
+
+def ligar_android():
+    """Liga a sessão do Android se está desligada (não espera). True se teve de ligar."""
+    if sessao_dbus() not in ("STOPPED", None):
+        return False
+    try:   # conexão adb da sessão anterior: responderia "device" sem ninguém do outro lado
+        _run(["adb", "disconnect", ALVO.read_text().strip()], timeout=5)
+        ALVO.unlink()
+    except OSError:
+        pass
+    _run(["systemctl", "--user", "reset-failed", UNIDADE_SESSAO], timeout=10)
+    _run(["systemd-run", "--user", "--collect", f"--unit={UNIDADE_SESSAO}",
+          "-p", "Description=Android (Waydroid) do Simba OS", "waydroid", "session", "start"], timeout=20)
+    return True
 
 
 def descongelar():
@@ -248,6 +320,18 @@ def pedido():
 
 
 # ---------------------------------------------------------------- Android: o que está na frente
+
+def desenhou(adb, pkg):
+    """A tela do app já apareceu (o Android marcou o primeiro desenho)? False também sem adb."""
+    out = adb.sh("dumpsys", "activity", "activities", timeout=10) or ""
+    m = re.search(r"topResumedActivity=\S+ u0 " + re.escape(pkg) + "/", out)
+    if not m:
+        return False
+    for bloco in re.split(r"\* Hist\s+#", out)[1:]:
+        if f" {pkg}/" in bloco.split("\n", 1)[0]:
+            return "reportedDrawn=true" in bloco or "nowVisible=true" in bloco
+    return False
+
 
 def topo(adb):
     """Atividade na frente ("pacote/atividade") ou None se não deu para saber (sem adb, sem a
@@ -408,21 +492,34 @@ def imersao(adb):
         adb.sh("settings", "put", "global", "policy_control", IMERSAO)
 
 
+def soltar_resolucao(adb):
+    """Tira a resolução forçada que tenha ficado gravada: a tela do Android é sempre a da janela.
+    Com ela o app aparece deitado e espremido e, na próxima vez que o Android liga, a interface
+    dele cai no meio e a partida demora uns 10 s a mais. False: o Android não respondeu."""
+    forcado = adb.sh("settings", "get", "global", "display_size_forced")
+    if forcado is None:
+        return False
+    if forcado.strip() not in ("", "null"):
+        if adb.sh("wm", "size", "reset") is None:
+            return False
+        log(f"resolução forçada retirada ({forcado.strip()})")
+    return True
+
+
 def ajustar_tela(adb):
     mon = monitor()
     if not mon:
         return False
     # pelo monitor, não pela tela do Android (ela muda junto com a janela)
     dens = max(120, round(mon[3] * 160 / ALTURA_DP))
-    atual = (adb.sh("settings", "get", "secure", "display_density_forced") or "").strip()
-    if atual != str(dens):
+    atual = adb.sh("settings", "get", "secure", "display_density_forced")
+    if atual is None:
+        return False   # ainda ligando: quem chama tenta de novo na próxima janela
+    if atual.strip() != str(dens):
         adb.sh("wm", "density", str(dens))
         log(f"escala do Android: {dens} dpi")
-    # resolução forçada que tenha ficado gravada: a tela do Android é sempre a da janela
-    forcado = (adb.sh("settings", "get", "global", "display_size_forced") or "").strip()
-    if forcado not in ("", "null"):
-        adb.sh("wm", "size", "reset")
-        log(f"resolução forçada retirada ({forcado})")
+    if not soltar_resolucao(adb):
+        return False
     adb.sh("settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     imersao(adb)
     # o app decide a própria orientação (forçar deitado foi desfeito a pedido do usuário)
@@ -438,6 +535,23 @@ MODO = PASTA / "modo.json"   # {"orientacao": "retrato"|"paisagem", "max": bool}
 # desenvolvedor pensou) e a escolha da pessoa no botão girar, que vale mais
 ORIENTACOES = PASTA / "orientacoes.json"   # {pkg: {"apk": ..., "mtime": ..., "escolha": ...}}
 DADOS_ANDROID = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "waydroid/data/app"
+
+
+FRENTE = PASTA / "frente"   # pacote do app na janela única: a barra mostra o nome e o ícone dele
+
+
+def gravar_frente(pkg):
+    try:
+        if FRENTE.exists() and FRENTE.read_text().strip() == (pkg or ""):
+            if time.time() - FRENTE.stat().st_mtime > 3600:
+                os.utime(FRENTE)   # a data diz quando foi o último uso (play.vale_aquecer)
+            return
+        PASTA.mkdir(parents=True, exist_ok=True)
+        novo = FRENTE.with_suffix(".novo")
+        novo.write_text((pkg or "") + "\n")
+        novo.replace(FRENTE)
+    except OSError:
+        pass
 
 
 def modo():
@@ -765,6 +879,8 @@ def vigiar_tela_unica(adb, android, _ult={"t": 0, "vezes": 0}):
     top = topo(adb)
     if not e_casca(adb, top):
         _ult["vezes"] = 0
+        if top:
+            gravar_frente(top.split("/")[0])
         return   # um app na frente, ou não sei: não arrisca
     # Duas leituras seguidas (~0,4 s): um app que troca de tarefa no splash (abre a atividade
     # principal numa tarefa nova) passa um instante pela tela inicial — fechar na 1ª leitura
@@ -1047,6 +1163,16 @@ _acordar = threading.Event()
 _conferir = {"t": 0.0}
 
 
+_ligada = {"t": -99.0, "v": False}
+
+
+def sessao_ligada():
+    """O Android está ligado (mesmo dormindo)? Conferido a cada 15 s."""
+    if time.monotonic() - _ligada["t"] > 15:
+        _ligada.update(t=time.monotonic(), v=sessao_dbus() not in ("STOPPED",))
+    return _ligada["v"]
+
+
 def guardar_tamanho():
     """Laço do vigia: devolve o tamanho-alvo às janelas Android que alguém redimensionou/pôs em
     tela cheia (Super+↑, arrastar a borda...) — sem isso a próxima troca de app derruba o
@@ -1097,7 +1223,8 @@ def guardar_tamanho():
                 android = []
             # sem janela Android: dorme até uma abrir (evento do compositor, ver servico) — antes
             # perguntava ao simbactl a cada 3 s; os 3 s ficam para a faxina e os atalhos
-            _acordar.wait(0.4 if android else 3)
+            # (3 s sem Android nenhum ligado eram 1% de CPU o dia inteiro, à toa)
+            _acordar.wait(0.4 if android else 3 if sessao_ligada() else 20)
 
     threading.Thread(target=laco, daemon=True).start()
 

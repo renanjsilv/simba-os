@@ -94,9 +94,13 @@ class Base(unittest.TestCase):
         self.patch(janelas, "publicar_tamanho", lambda a=None: None)
         self.patch(janelas, "aplicar_todas", lambda forcar_posicao=False: None)
         self.patch(janelas, "_disp", lambda cmd: None)
+        self.patch(janelas, "ENDERECOS", janelas.PASTA / "nao-existe.leases")
+        self.patch(janelas, "responde", lambda ip, porta=5555, limite=0.4: True)
         self.patch(time, "sleep", lambda s: None)
         self.patch(play, "pronto", lambda adb, espera=120: True)
         self.patch(play, "legado_fechar", lambda: None)
+        self.patch(play, "cartao", lambda pkg: None)
+        self.patch(play, "esperar_desenho", lambda adb, pkg, limite=4: None)
         self.janelas = []   # janelas Android "abertas" no compositor falso
         self.patch(janelas, "janelas_android", lambda estrito=False: list(self.janelas))
         self.patch(janelas, "topo", lambda adb: None)
@@ -669,7 +673,7 @@ class Instalar(Base):
 class Abrir(Base):
     def test_abre_aurora_sem_login(self):
         adb = FakeAdb({"am start": "Starting: Intent", "pm path com.aurora.store": "package:/system/app/A.apk"})
-        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "ligar", lambda *a, **k: play.Adb())
         self.patch(play, "Adb", lambda: adb)
         self.patch(play, "mostrar_janela", lambda espera=6: True)
         self.patch(janelas, "imersao", lambda a: None)
@@ -687,7 +691,7 @@ class Abrir(Base):
             return "Error: Activity class {com.aurora.store/.ComposeActivity} does not exist." \
                 if "ComposeActivity" in c else "Starting: Intent"
         adb = FakeAdb({"am start": start, "pm path com.aurora.store": "package:/system/app/A.apk"})
-        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "ligar", lambda *a, **k: play.Adb())
         self.patch(play, "Adb", lambda: adb)
         self.patch(play, "mostrar_janela", lambda espera=6: True)
         self.patch(janelas, "imersao", lambda a: None)
@@ -698,7 +702,7 @@ class Abrir(Base):
         self.assertIn("-d market://details?id=com.whatsapp -p com.aurora.store", starts[1])
 
     def test_sem_aurora(self):
-        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "ligar", lambda *a, **k: play.Adb())
         self.patch(play, "Adb", lambda: FakeAdb())
         with self.assertRaises(play.ErroPlay) as c:
             play.abrir()
@@ -733,7 +737,7 @@ class Lojas(Base):
 class Lancar(Base):
     def setUp(self):
         super().setUp()
-        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "ligar", lambda *a, **k: play.Adb())
         self.patch(play, "nome_app", lambda pkg: "Pou")
         self.mostrou = []
         self.patch(play, "mostrar_janela", lambda espera=6: self.mostrou.append(True) or True)
@@ -943,6 +947,47 @@ class Fechar(Base):
 
 # ======================================================================== adb
 
+class PartidaLeve(Base):
+    """Saber se o Android acordou sem o `waydroid status` (400 ms de processador cada)."""
+
+    def test_endereco_vem_do_arquivo(self):
+        f = janelas.PASTA / "enderecos"
+        f.write_text("1798822017 00:16:3e:f9:d3:03 192.168.240.112 WayDroid-x86-64-Device 01:00\n")
+        self.patch(janelas, "ENDERECOS", f)
+        self.patch(janelas, "_run", lambda argv, timeout=20: self.fail(argv))
+        for estado, ip in (("RUNNING", "192.168.240.112"), ("FROZEN", "192.168.240.112"), ("STOPPED", None), (None, None)):
+            self.patch(janelas, "sessao_dbus", lambda e=estado: e)
+            self.assertEqual(janelas.ip_android(), ip)
+        f.write_text("")   # ligando, ainda sem rede
+        self.assertIsNone(janelas.ip_android())
+
+    def test_sem_rede_nao_chama_adb_connect(self):
+        feitos = []
+        self.patch(janelas, "ip_android", lambda: "10.0.0.2")
+        self.patch(janelas, "responde", lambda ip, porta=5555, limite=0.4: False)
+        self.patch(janelas, "_run", lambda argv, timeout=20: feitos.append(argv))
+        self.assertFalse(janelas.Adb().conectar())
+        self.assertFalse([c for c in feitos if "connect" in c])
+
+
+class ResolucaoPresa(Base):
+    """Resolução forçada gravada: app deitado e espremido, e partida 10 s mais lenta."""
+
+    def test_tira(self):
+        adb = FakeAdb({"settings get global display_size_forced": "1941,1200\n"})
+        self.assertTrue(janelas.soltar_resolucao(adb))
+        self.assertIn("wm size reset", adb.cmds)
+
+    def test_sem_nada_gravado_nao_mexe(self):
+        adb = FakeAdb({"settings get global display_size_forced": "null\n"})
+        self.assertTrue(janelas.soltar_resolucao(adb))
+        self.assertNotIn("wm size reset", adb.cmds)
+
+    def test_android_ligando_tenta_de_novo(self):
+        self.patch(janelas, "monitor", lambda: (0, 0, 1366, 736))
+        self.assertFalse(janelas.ajustar_tela(FakeAdb({"settings get": None})))
+
+
 class AdbOffline(Base):
     def test_offline_reconecta_com_disconnect(self):
         import subprocess
@@ -1143,7 +1188,7 @@ class Orientacao(Base):
         adb = FakeAdb({"cmd package resolve-activity": "com.jogo/.Main\n",
                        "am start": lambda c: ordem.append(("am",)) or "Starting: Intent"})
         self.patch(play, "Adb", lambda: adb)
-        self.patch(play, "_sessao", lambda: True)
+        self.patch(play, "ligar", lambda *a, **k: play.Adb())
         self.patch(play, "nome_app", lambda p: "Jogo")
         self.patch(play, "mostrar_janela", lambda espera=6: True)
         self.patch(janelas, "imersao", lambda a: None)
@@ -1156,6 +1201,108 @@ class Orientacao(Base):
                 pass
         self.assertTrue(play.lancar("com.jogo", Aviso()))
         self.assertEqual(ordem, [("ori", "com.jogo"), ("am",)])
+
+
+class Cartao(Lancar):
+    """O cartão animado (simba-barra abrindo) acompanha a abertura."""
+    # os avisos sem cartão já são conferidos em Lancar
+    test_android_sem_resposta_nao_diz_desinstalado = test_app_desinstalado = None
+
+    def setUp(self):
+        super().setUp()
+        self.recados, self.cartoes, self.tem = [], [], True
+        self.patch(play, "diz", lambda r: self.recados.append(r) or self.tem)
+        self.patch(play, "cartao", self.cartoes.append)
+
+    def _adb(self, start="Starting: Intent"):
+        adb = FakeAdb({"cmd package resolve-activity": "com.pou/.Main\n", "am start": start})
+        self.patch(play, "Adb", lambda: adb)
+        return adb
+
+    def test_sai_quando_o_app_aparece(self):
+        self._adb()
+        self.assertTrue(play.lancar("com.pou", self.Aviso()))
+        self.assertEqual(self.cartoes, ["com.pou"])
+        self.assertEqual([r for r in self.recados if r], ["abrindo", "pronto"])
+        self.assertEqual(janelas.FRENTE.read_text(), "com.pou\n")
+
+    def test_erro_fica_no_cartao_sem_notificacao(self):
+        self._adb("Error: Activity class does not exist.")
+        self.assertFalse(play.lancar("com.pou", self.Aviso()))
+        self.assertTrue(self.recados[-1].startswith("erro "))
+        self.assertFalse([a for a in self.avisos if a != "fechado"])
+
+    def test_sem_cartao_o_erro_vira_notificacao(self):
+        self._adb("Error: Activity class does not exist.")
+        self.tem = False
+        self.assertFalse(play.lancar("com.pou", self.Aviso()))
+        self.assertEqual(self.avisos[-1][2], True)
+
+    def test_app_ja_na_frente_nao_mostra_cartao(self):
+        self._adb()
+        self.janelas = [{"class": "Waydroid"}]
+        janelas.gravar_frente("com.pou")
+        self.assertTrue(play.lancar("com.pou", self.Aviso()))
+        self.assertEqual(self.cartoes, [])
+        self.assertTrue(play.lancar("com.outro", self.Aviso()) in (True, False))
+        self.assertEqual(self.cartoes, ["com.outro"])
+
+
+LIGAR_ORIGINAL = play.ligar
+
+
+class Ligar(Base):
+    def setUp(self):
+        super().setUp()
+        self.recados, self.runs = [], []
+        self.patch(play, "diz", lambda r: self.recados.append(r) or True)
+        self.patch(janelas, "_run", lambda argv, timeout=20: self.runs.append(" ".join(argv)))
+        self.adb = FakeAdb({"getprop sys.boot_completed": "1\n"})
+        self.patch(play, "Adb", lambda: self.adb)
+
+    def test_ja_ligado_nao_religa(self):
+        self.patch(janelas, "sessao_dbus", lambda: "FROZEN")
+        self.assertIs(LIGAR_ORIGINAL(), self.adb)
+        self.assertEqual((self.recados, self.runs), ([], []))
+
+    def test_desligado_liga_avisa_e_aprende_o_tempo(self):
+        estados = iter(["STOPPED", "STOPPED", "RUNNING", "RUNNING"])
+        self.patch(janelas, "sessao_dbus", lambda: next(estados))
+        self.assertIs(LIGAR_ORIGINAL(), self.adb)
+        self.assertEqual(self.recados, ["ligando 20"])
+        self.assertTrue(any("waydroid session start" in r for r in self.runs))
+        self.assertIn("s", json.loads(janelas.LIGAR.read_text()))
+        self.assertEqual(janelas.tempo_de_ligar(), 5)   # nunca menos que 5 s de previsão
+
+    def test_que_nao_responde_desiste(self):
+        self.patch(janelas, "sessao_dbus", lambda: "RUNNING")
+        self.adb.respostas = {}
+        self.assertIsNone(LIGAR_ORIGINAL(limite=0.05))
+
+    def test_aquecer_so_quando_vale(self):
+        pref = _TMP / "cfg/simba/android.json"
+        self.patch(play, "PREFERENCIAS", pref)
+        self.patch(janelas, "sessao_dbus", lambda: "STOPPED")
+        ligou = []
+        self.patch(play, "ligar", lambda *a, **k: ligou.append(1) or self.adb)
+        self.assertTrue(play.aquecer())      # nunca abriu app Android: não liga
+        self.assertEqual(ligou, [])
+        play.gravar_preferencia_pronto("sempre")
+        play.aquecer()
+        self.assertEqual(ligou, [1])
+        play.gravar_preferencia_pronto("nunca")
+        play.aquecer()
+        play.aquecer(forcar=True)            # nem a Loja passa por cima do "nunca"
+        self.assertEqual(ligou, [1])
+
+    def test_desenhou(self):
+        saida = ("  topResumedActivity=ActivityRecord{1 u0 com.pou/.Main t5}\n"
+                 "  * Hist  #0: ActivityRecord{1 u0 com.pou/.Main t5}\n     reportedDrawn=%s reportedVisible=true\n"
+                 "  * Hist  #0: ActivityRecord{2 u0 com.simba.inicio/.Inicio t1}\n     reportedDrawn=true\n")
+        for v, r in (("true", True), ("false", False)):
+            self.assertEqual(janelas.desenhou(FakeAdb({"dumpsys activity": saida % v}), "com.pou"), r)
+        self.assertFalse(janelas.desenhou(FakeAdb({"dumpsys activity": saida % "true"}), "com.outro"))
+        self.assertFalse(janelas.desenhou(FakeAdb(), "com.pou"))
 
 
 # ======================================================================== android-root (microG)

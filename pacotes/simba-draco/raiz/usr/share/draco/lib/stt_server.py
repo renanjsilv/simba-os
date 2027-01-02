@@ -32,6 +32,7 @@ import time
 
 RUN = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "draco")
 SOCK = os.path.join(RUN, "stt.sock")
+REC = os.path.join(RUN, "rec.pid")
 DATA = os.path.expanduser("~/.local/share/draco")
 MODEL_DIR = os.environ.get("DRACO_STT_MODELO_DIR", os.path.join(DATA, "models", "parakeet"))
 RATE = 16000
@@ -179,6 +180,8 @@ class Session:
         self.done = threading.Event()            # recording over (fim)
         self.cancelled = False
         self.decodes = 0
+        self.ahead = None                        # (commit_at, end, words): decoded ahead at the release
+        self.recording = os.path.exists(REC)     # `draco stop` removes this file when F10 is released
         self.noise, self.noise_at = None, 0       # noise floor (dBFS) and when it was measured
         self.thread = threading.Thread(target=self.run, daemon=True) if background else None
         if self.thread:
@@ -262,9 +265,12 @@ class Session:
             return self.total
         return min(self.total, self.commit_at + (int(loud[-1]) + 1) * FRAME + int(0.25 * RATE))
 
-    def decode(self, a, b):
+    def decode(self, a, b, silence=0.0):
         self.decodes += 1
-        return [w for w, _ in self.e.recognize(self.audio(a, b))]
+        audio = self.audio(a, b)
+        if silence:
+            audio = self.np.concatenate([audio, self.np.zeros(int(silence * RATE), self.np.float32)])
+        return [w for w, _ in self.e.recognize(audio)]
 
     def step(self):
         """Commit the phrase that ends at the last pause, if there is one."""
@@ -277,6 +283,20 @@ class Session:
             self.words += self.decode(self.commit_at, cut)
         self.commit_at = cut
 
+    def released(self):
+        return self.recording and not os.path.exists(REC)
+
+    def decode_ahead(self):
+        """F10 was released but 0.3 s more are being recorded (the end of the last word): with
+        0.1 s of silence already in, decode now; finish() uses it if nothing else was said."""
+        end = self.total
+        db = self.frames_db(max(self.commit_at, end - RATE // 10), end)
+        if self.ahead or len(db) < 4 or bool((db > self.threshold()).any()):
+            return
+        if self.has_speech(self.commit_at, end):
+            self.ahead = (self.commit_at, end, self.decode(self.commit_at, self.speech_end(), 0.15))
+            # + 0.15 s: as much silence after the last word as finish() would give it
+
     def run(self):
         last = 0
         while not self.done.is_set() and not self.cancelled:
@@ -288,7 +308,14 @@ class Session:
                 except Exception as ex:  # noqa: BLE001 — keep the session alive; fim decodes all
                     log("erro ao decodificar:", ex)
                 continue
-            self.done.wait(0.1)
+            if self.released():
+                try:
+                    self.decode_ahead()
+                except Exception as ex:  # noqa: BLE001
+                    log("erro ao adiantar:", ex)
+                self.done.wait(0.02)
+                continue
+            self.done.wait(0.05)
         if self.cancelled and self.fh:
             self.fh.close()
 
@@ -304,7 +331,14 @@ class Session:
             self.fh.close()
         during = self.decodes
         rest = (self.total - self.commit_at) / RATE
-        if rest > 0.1:  # always: with no clear silence in the recording, has_speech can't judge
+        ahead = self.ahead
+        if ahead and ahead[0] == self.commit_at and \
+                not (self.frames_db(ahead[1], self.total) > self.threshold()).any():
+            self.words += ahead[2]
+        elif self.commit_at and self.words and \
+                int((self.frames_db(self.commit_at, self.total) > self.threshold()).sum()) < 3:
+            pass   # only silence since the last pause (F10 was held a little longer)
+        elif rest > 0.1:  # always: with no clear silence in the recording, has_speech can't judge
             self.words += self.decode(self.commit_at, self.speech_end())
         text = join(strip_fillers(self.words))
         log(f"fim: {self.total / RATE:.1f} s de áudio, {during} frases já transcritas durante a gravação, "

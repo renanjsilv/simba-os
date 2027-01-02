@@ -108,6 +108,8 @@ pub struct Memoria {
     pub interna: Option<(Ret, f32, f32)>,
     /// a página pediu para fechar a janela
     pub fechar: bool,
+    /// a página trocou de assunto: volta ao alto
+    pub topo: bool,
 }
 /// Peça animada: (o que é, x, y na página). O bit 0x8000 marca as da página, esquecidas ao trocar dela.
 pub type Peca = (u16, i32, i32);

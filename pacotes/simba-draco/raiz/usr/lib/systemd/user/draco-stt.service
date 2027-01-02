@@ -10,7 +10,7 @@ ExecStart=/usr/bin/draco servidor-stt
 Restart=on-failure
 RestartSec=5
 # o modelo é carregado uma vez (~5 s, ~1 GB); ao transcrever, prioridade sobre o resto
-CPUWeight=200
+CPUWeight=1000
 MemoryHigh=2G
 
 [Install]

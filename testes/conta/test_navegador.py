@@ -56,6 +56,14 @@ class Navegador(unittest.TestCase):
         lista, _ = C.listar_arquivos({"categorias": {"config": True}, "pastas_personalizadas": []})
         self.assertEqual(lista, [".config/foot/foot.ini"])
 
+    def test_navegador_que_sincroniza_sozinho(self):
+        arvore, hist = [{"nome": "A", "url": "https://a.com/"}], [("https://a.com/", "A", 3, 1000)]
+        (C.SIMBA_WEB / "conta.json").write_text(json.dumps({"origem": "sistema", "confirmada": True, "favoritos": True}))
+        self.assertEqual(C._juntar_web(arvore, hist), 0)
+        self.assertEqual(favoritos(), {})
+        self.assertEqual(sql("SELECT vezes FROM historico"), [(3,)])   # o histórico continua vindo
+        self.assertEqual(C._juntar_web(arvore, [], tudo=True), 1)      # restaurar a pedido traz tudo
+
     def test_vai_e_volta(self):
         C._juntar_web([{"nome": "P", "filhos": [{"nome": "A", "url": "https://a.com/"}]}, {"nome": "B", "url": "https://b.com/"}],
                       [("https://a.com/", "A", 3, 1000)], tudo=True)

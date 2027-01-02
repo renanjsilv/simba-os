@@ -9,7 +9,7 @@ const CAMINHO: &str = "/StatusNotifierWatcher";
 const ITEM: &str = "org.kde.StatusNotifierItem";
 
 #[derive(Clone)]
-pub struct Icone { pub dono: String, pub caminho: String, pub id: String, pub titulo: String, pub icone: String, pub pasta: String, pub imagem: Option<Pixmap>, pub menu: String, pub so_menu: bool, pub passivo: bool }
+pub struct Icone { pub dono: String, pub caminho: String, pub id: String, pub titulo: String, pub icone: String, pub pasta: String, pub imagem: Option<Pixmap>, pub uma_cor: bool, pub menu: String, pub so_menu: bool, pub passivo: bool }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opcao { pub id: i32, pub rotulo: String, pub ativo: bool, pub separa: bool, pub marcado: Option<bool>, pub filhos: Vec<Opcao> }
 
@@ -56,6 +56,20 @@ fn imagem(v: Option<&OwnedValue>) -> Option<Pixmap> {
     }
     Some(p)
 }
+/// Desenho só em branco, preto ou um cinza, com fundo vazado (Hydra): pode acompanhar a cor do texto.
+fn uma_cor(p: &Pixmap) -> bool {
+    let (mut menor, mut maior, mut vazados) = (255u8, 0u8, 0usize);
+    for q in p.pixels() {
+        if q.alpha() < 16 { vazados += 1; continue }
+        if q.alpha() < 128 { continue }
+        let c = q.demultiply();
+        let (x, y) = (c.red().min(c.green()).min(c.blue()), c.red().max(c.green()).max(c.blue()));
+        if y - x > 24 { return false }
+        // na borda suave o tom não conta: há programas que já mandam a cor escurecida pela transparência
+        if q.alpha() >= 240 { menor = menor.min(x); maior = maior.max(y) }
+    }
+    menor <= maior && maior - menor <= 24 && vazados * 10 >= p.pixels().len()
+}
 fn ler(c: &Connection, n: &str) -> Option<Icone> {
     let (dono, caminho) = partes(n);
     let p = Proxy::new(c, dono.as_str(), caminho.as_str(), "org.freedesktop.DBus.Properties").ok()?;
@@ -66,8 +80,9 @@ fn ler(c: &Connection, n: &str) -> Option<Icone> {
     let urgente = s("Status") == "NeedsAttention" && !s("AttentionIconName").is_empty();
     // título da dica: (ícone, imagens, título, texto)
     let dica = m.get("ToolTip").and_then(|v| if let Value::Structure(e) = &**v { e.fields().get(2).and_then(|f| if let Value::Str(s) = f { Some(s.to_string()) } else { None }) } else { None }).filter(|s| !s.is_empty());
+    let imagem = imagem(m.get("IconPixmap"));
     Some(Icone { id: s("Id"), titulo: dica.or(Some(s("Title"))).filter(|s| !s.is_empty()).unwrap_or(s("Id")), icone: s(if urgente { "AttentionIconName" } else { "IconName" }), pasta: s("IconThemePath"),
-        imagem: imagem(m.get("IconPixmap")), menu: s("Menu"), so_menu: sim("ItemIsMenu"), passivo: s("Status") == "Passive", dono, caminho })
+        uma_cor: imagem.as_ref().is_some_and(uma_cor), imagem, menu: s("Menu"), so_menu: sim("ItemIsMenu"), passivo: s("Status") == "Passive", dono, caminho })
 }
 
 /// Fica de olho na bandeja; `avisar` recebe a lista inteira a cada mudança.

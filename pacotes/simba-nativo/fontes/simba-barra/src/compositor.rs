@@ -31,12 +31,20 @@ impl Janela { pub fn minimizada(&self) -> bool { self.area == MINIMIZADAS } }
 
 #[derive(Default, PartialEq)]
 pub struct Mundo { pub janelas: Vec<Janela>, pub ativa: String, pub monitores: Vec<(i64, String, String, bool)> }
+/// Pacote do app Android na frente; `None` se ninguém gravou.
+fn app_android() -> Option<String> {
+    let s = std::fs::read_to_string(crate::dados::estado().join("simba-android/frente")).ok()?;
+    let p = s.trim();
+    (!p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "._".contains(c))).then(|| p.into())
+}
 impl Mundo {
     pub fn ler() -> Mundo {
         let t = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
         let mut janelas: Vec<Janela> = json("clients").as_array().into_iter().flatten().map(|c| {
-            let classe = t(c, "class");
-            Janela { endereco: t(c, "address"), classe: if classe.is_empty() { t(c, "initialClass") } else { classe }, titulo: t(c, "title"),
+            let (mut classe, mut titulo) = (t(c, "class"), t(c, "title"));
+            // a janela única do Android vale pelo app que está nela (gravado pelo play.py/janelas.py)
+            if classe == "Waydroid" { if let Some(p) = app_android() { (classe, titulo) = (format!("waydroid.{p}"), crate::abrindo::nome_do_app(&p).unwrap_or(titulo)) } }
+            Janela { endereco: t(c, "address"), classe: if classe.is_empty() { t(c, "initialClass") } else { classe }, titulo,
                 area: t(&c["workspace"], "name"), monitor: c["monitor"].as_i64().unwrap_or(0), recente: c["focusHistoryID"].as_i64().unwrap_or(99) }
         }).filter(|j| !j.classe.is_empty()).collect();
         // ordem estável na barra: o endereço não muda com o foco

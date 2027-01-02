@@ -1,0 +1,11 @@
+[Unit]
+Description=Draco: IA grátis (OpenCode) pronta enquanto o Draco está em uso; sai sozinha depois de 15 min
+PartOf=graphical-session.target
+
+[Service]
+# a pessoa está esperando a resposta: passa na frente de compilações e afins
+CPUWeight=1000
+# ligado pelo próprio Draco ao apertar F10 (lib/ia_server.py ligar)
+ExecStart=/usr/bin/python3 -I /usr/share/draco/lib/ia_server.py serve
+TimeoutStopSec=8
+MemoryHigh=1200M

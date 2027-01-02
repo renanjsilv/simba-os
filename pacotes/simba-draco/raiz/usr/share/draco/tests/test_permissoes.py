@@ -25,7 +25,8 @@ def check(name, cond):
 # Permissions
 total = config.opencode_permission({"PERMISSAO": "total"})
 voz = config.opencode_permission({"PERMISSAO": "voz"})
-check("opencode: modo total libera tudo", total == "allow")
+check("opencode: modo total libera tudo", total["*"] == "allow" and "bash" not in total and "shell" not in total)
+check("opencode: só as habilidades do Draco", total["skill"]["*"] == "deny" and total["skill"]["simba"] == "allow")
 check("opencode: só voz nega o resto", voz["*"] == "deny" and voz["bash"]["*"] == "deny")
 check("opencode: só voz deixa mídia e lembretes", voz["bash"].get("dr-midia *") == "allow"
       and voz["bash"].get("dr-lembrete *") == "allow")

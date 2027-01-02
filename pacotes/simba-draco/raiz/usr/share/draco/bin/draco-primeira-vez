@@ -1,0 +1,55 @@
+#!/bin/bash
+# draco-primeira-vez — depois de instalar o sistema, deixa o Draco pronto para a pessoa testar:
+# prepara tudo (esperando a internet, se o Wi-Fi ainda não foi ligado) e mantém a escuta, a voz e a
+# IA na memória até o primeiro pedido (no máximo PRONTO_MAX). Depois vale a economia de sempre.
+# draco-primeira-vez.service, em todo login; a marca guarda o machine-id, então uma cópia dos
+# arquivos (ISO própria, conta restaurada) noutra instalação conta como primeira vez de novo.
+set -uo pipefail
+CODIGO=${DRACO_CODIGO:-/usr/share/draco}
+DRACO=${DRACO_BIN:-/usr/bin/draco}
+DATA="$HOME/.local/share/draco"
+RUN="${XDG_RUNTIME_DIR:-/tmp}/draco"
+MARCA="$HOME/.local/state/draco/primeira-vez"
+PRONTO_MAX=${DRACO_PRONTO_MAX:-10800}
+PASSO=${DRACO_AQUECER_PASSO:-15}
+maquina=$(cat /etc/machine-id 2>/dev/null)
+[[ $(cat "$MARCA" 2>/dev/null) == "$maquina" ]] && exit 0
+
+marcar() { mkdir -p "${MARCA%/*}" && printf '%s\n' "$maquina" >"$MARCA"; }
+essencial() { # o que precisa para ouvir, pensar e falar
+  [[ -x $DATA/venv/bin/python && -s $DATA/models/parakeet/REVISAO ]] &&
+    python3 "$CODIGO/lib/config.py" pronto
+}
+voz_natural() { # já tem a voz escolhida (ou ela não é das que se baixam)?
+  python3 - "$CODIGO/lib" <<'P'
+import sys
+sys.path.insert(0, sys.argv[1])
+import config, pocket
+v = config.load().get(config.VOZ_KEY, "")
+sys.exit(0 if not v.startswith("natural:") or pocket.pronto(v[8:]) else 1)
+P
+}
+
+novo="" espera=10 tentativas=0
+until essencial && { voz_natural || ((tentativas >= 5)); }; do
+  novo=1
+  "$CODIGO/bin/draco-preparar" --quieto
+  essencial && voz_natural && break
+  essencial && ((tentativas++)) # só falta a voz natural: a simples fala enquanto isso
+  sleep "$espera"
+  ((espera = espera < 60 ? espera + 10 : 60))
+done
+
+"$DRACO" aquecer
+if [[ -n $novo ]]; then
+  for _ in {1..120}; do [[ -S $RUN/stt.sock && -S $RUN/tts.sock ]] && break; sleep 0.5; done
+  notify-send -a Draco -t 12000 "Draco" "$(simba-t "O Draco está pronto. Segure F10 e fale.")" 2>/dev/null
+fi
+# pouca memória: aquece uma vez e deixa o descanso normal (20 min) agir
+(($(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo) < 6000)) && { marcar; exit 0; }
+fim=$((SECONDS + PRONTO_MAX))
+while ((SECONDS < fim)) && [[ ! -s $RUN/last ]]; do
+  sleep "$PASSO"
+  "$DRACO" aquecer
+done
+marcar

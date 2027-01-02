@@ -1,0 +1,14 @@
+[Unit]
+Description=Draco: depois de instalar, prepara e deixa tudo na memória até o primeiro uso
+PartOf=graphical-session.target
+After=graphical-session.target
+# no sistema ao vivo do pendrive não baixa nada
+ConditionPathExists=!/run/archiso
+
+[Service]
+ExecStart=/usr/share/draco/bin/draco-primeira-vez
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=graphical-session.target
